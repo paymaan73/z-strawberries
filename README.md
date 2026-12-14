@@ -48,13 +48,13 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Interrupt** | `POST /jobs/{id}/interrupt` stops the job and keeps its side effects. |
 | **Safe delete** | A running job can not be deleted (`409 Conflict`). Stop or interrupt it first. |
 | **Side effect tracking** | `ctx.http(...)` and `ctx.sql(...)` record kind, name, start time, duration, result and undo status. |
-| **Hub topics** | Publish one event to a topic; every subscriber enqueues its own job (fan-out), each in its own queue with its own handler. |
+| **Hub topics** | Publish one event to a topic; every subscriber enqueues its own job (fan-out), each in its own queue with its own handler. Create, change and remove topics and subscribers at run time from the dashboard, the API or the command line; changes are stored and survive restarts. |
 | **Races** | Start two jobs together. The first to succeed wins; the loser is cancelled and reverted. |
 | **Scheduling** | Run after a delay, at a point in time (`runAt`), every N seconds, or on a cron expression (UTC). |
 | **Flows** | A parent job with child jobs. The parent runs after all children succeed. If one child fails, the parent fails and the running siblings are stopped and reverted. |
 | **Retries and timeouts** | Per-queue max attempts with exponential backoff, and a per-queue timeout. |
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
-| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `queues`, `topics`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
+| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `queues`, `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
 | **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON. |
 | **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
@@ -87,7 +87,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
     <td><img src="docs/images/enqueue.png" alt="New job"><br>
       <sub><b>New job:</b> pick queue and handler, fill the payload as fields, run now, later, repeated or on cron.</sub></td>
     <td><img src="docs/images/topics.png" alt="Topics"><br>
-      <sub><b>Hub topics:</b> one event, several subscribers.</sub></td>
+      <sub><b>Hub topics:</b> add, change and remove subscribers, publish an event, see the jobs it created.</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/images/api-docs.png" alt="API reference"><br>
@@ -142,8 +142,12 @@ z-strawberries enqueue reports slow_report --cron "0 9 * * 1"
 z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
 z-strawberries queues                       # lanes, running, waiting, counts
-z-strawberries topics
-z-strawberries publish user_signed_up email=a@b.c app_id=7
+z-strawberries topics                       # hub topics and their subscribers
+z-strawberries topic create order_paid --description "An order was paid"
+z-strawberries subscribe order_paid receipt emails send_email template=receipt
+z-strawberries unsubscribe order_paid receipt
+z-strawberries topic order_paid             # subscribers and the jobs its events created
+z-strawberries publish order_paid order=1001 email=a@b.c
 z-strawberries scheduled
 z-strawberries help
 ```

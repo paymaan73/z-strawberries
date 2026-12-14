@@ -14,6 +14,7 @@ final class CliApi(base: String, apiKey: Option[String], client: Client):
   def get(path: String): IO[CliError, String]                 = call(Method.GET, path, None)
   def post(path: String, body: String = "{}"): IO[CliError, String] = call(Method.POST, path, Some(body))
   def delete(path: String): IO[CliError, String]              = call(Method.DELETE, path, None)
+  def put(path: String, body: String): IO[CliError, String]   = call(Method.PUT, path, Some(body))
 
   /** Reads JSON into a model type. */
   def as[A: JsonDecoder](text: String): IO[CliError, A] =
