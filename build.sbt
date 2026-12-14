@@ -1,0 +1,68 @@
+// z-strawberries build: `shared` (JVM + JS model), `server` (JVM engine + API), `dashboard` (JS UI).
+ThisBuild / version      := "0.1.0"
+ThisBuild / scalaVersion := "3.3.7"
+ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature")
+
+val zioVersion    = "2.1.23"
+val schemaVersion = "1.7.5"
+
+// The model: case classes with JSON codecs and Schemas, compiled for JVM and for JS.
+lazy val shared = crossProject(JVMPlatform, JSPlatform)
+  .crossType(CrossType.Pure)
+  .in(file("shared"))
+  .settings(
+    libraryDependencies ++= Seq(
+      "dev.zio" %%% "zio-json"              % "0.7.44",
+      "dev.zio" %%% "zio-schema"            % schemaVersion,
+      "dev.zio" %%% "zio-schema-derivation" % schemaVersion
+    )
+  )
+
+lazy val sharedJVM = shared.jvm
+lazy val sharedJS  = shared.js
+
+// The server: job engine, append-only log store, HTTP API.
+lazy val server = project
+  .in(file("server"))
+  .enablePlugins(JavaAppPackaging)
+  .dependsOn(sharedJVM)
+  .settings(
+    executableScriptName := "z-strawberries",
+    Compile / mainClass  := Some("zstrawberries.Main"),
+    libraryDependencies ++= Seq(
+      "dev.zio"            %% "zio"                               % zioVersion,
+      "dev.zio"            %% "zio-streams"                       % zioVersion,
+      "dev.zio"            %% "zio-http"                          % "3.8.1",
+      "dev.zio"            %% "zio-schema-json"                   % schemaVersion,
+      "dev.zio"            %% "zio-logging"                       % "2.3.1",
+      "dev.zio"            %% "zio-metrics-connectors-prometheus" % "2.3.1",
+      // H2 only stands for "your app's database" in the ctx.sql demos.
+      "com.h2database"      % "h2"                                % "2.3.232",
+      "com.cronutils"       % "cron-utils"                        % "9.2.1",
+      "dev.zio"            %% "zio-test"                          % zioVersion % Test,
+      "dev.zio"            %% "zio-test-sbt"                      % zioVersion % Test
+    ),
+    run / fork          := true,
+    run / connectInput  := false,
+    run / javaOptions  ++= Seq("-Xmx512m"),
+    run / baseDirectory := (ThisBuild / baseDirectory).value, // ./data is in the root
+    Test / fork         := true,
+    Test / parallelExecution := false
+  )
+
+// The dashboard: Laminar UI compiled to one JavaScript file that the server serves.
+lazy val dashboard = project
+  .in(file("dashboard"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(sharedJS)
+  .settings(
+    scalaJSUseMainModuleInitializer := true,
+    libraryDependencies ++= Seq(
+      "com.raquo" %%% "laminar" % "17.2.0"
+    )
+  )
+
+lazy val root = project
+  .in(file("."))
+  .aggregate(sharedJVM, sharedJS, server, dashboard)
+  .settings(name := "z-strawberries", publish / skip := true)
