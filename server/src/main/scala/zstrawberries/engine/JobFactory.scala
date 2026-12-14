@@ -28,7 +28,9 @@ object JobFactory:
       error = None,
       createdAt = now,
       updatedAt = now,
-      timeZone = plan.flatMap(_.timeZone)
+      timeZone = plan.flatMap(_.timeZone),
+      retry = req.retry,
+      idempotencyKey = req.idempotencyKey.map(_.trim).filter(_.nonEmpty)
     )
 
   /** One run of a recurring job: a normal job that remembers its template as parent. */
@@ -44,6 +46,8 @@ object JobFactory:
       everySeconds = None,
       cron = None,
       timeZone = None,
+      idempotencyKey = None, // each run is its own job
+      checkpoints = Map.empty,
       createdAt = now,
       updatedAt = now
     )

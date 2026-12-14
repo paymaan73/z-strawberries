@@ -23,6 +23,7 @@ object Cli:
       |  watch [ID]                                  live timeline of one job or of all jobs
       |  enqueue QUEUE HANDLER [k=v ...] [--key K] [--delay SEC] [--at "YYYY-MM-DD HH:MM"]
       |          [--every SEC] [--cron "M H D M W"] [--tz ZONE]
+      |          [--idempotency-key K] [--retry RULES]
       |                                              enqueue or schedule a job
       |  reschedule ID (--delay SEC | --at "YYYY-MM-DD HH:MM" | --every SEC | --cron "M H D M W")
       |          [--tz ZONE]                         give a scheduled job a new time
@@ -56,6 +57,10 @@ object Cli:
       |The server is $ZSTRAWBERRIES_URL (default http://localhost:8080). The API key is
       |$ZSTRAWBERRIES_API_KEY, or else the first of the server's own keys
       |($ZSTRAWBERRIES_API_KEYS / _FILE), so it works as is next to the server.
+      |--retry is a list of rules by error code, separated by ";":
+      |  CODE=retry[:N]   CODE=fail[:QUEUE/HANDLER]   CODE=fix:QUEUE/HANDLER[:N]
+      |  for example "user_not_found=fix:default/create_customer;card_declined=fail;*=retry:5"
+      |--idempotency-key: the same key again returns the same job, nothing new is enqueued.
       |--tz is a time zone like Asia/Tehran or Europe/Berlin for --at and --cron; --at
       |defaults to this computer's zone, --cron to UTC.
       |--json prints the server's raw answer, for scripts.""".stripMargin
@@ -189,8 +194,31 @@ object Cli:
     for
       p <- payload(pairs)
       t <- timing(o)
+      r <- ZIO.fromEither(o.get("retry").fold(Right(Nil))(retryRules)).mapError(CliError(_, 2))
     yield EnqueueRequest(queue, handler, p, o.get("key"), t.delaySeconds, None, t.everySeconds, t.cron,
-      t.runAtLocal, t.timeZone)
+      t.runAtLocal, t.timeZone, r, o.get("idempotency-key"))
+
+  // "user_not_found=fix:default/create_customer:3;card_declined=fail;*=retry:5"
+  private def retryRules(text: String): Either[String, List[RetryRule]] =
+    text.split(';').toList.map(_.trim).filter(_.nonEmpty).foldLeft[Either[String, List[RetryRule]]](Right(Nil)) {
+      (acc, part) =>
+        acc.flatMap { done =>
+          part.split("=", 2) match
+            case Array(code, spec) if code.trim.nonEmpty =>
+              val bits     = spec.trim.split(':').toList
+              val attempts = bits.drop(1).flatMap(_.toIntOption).headOption
+              val followUp = bits.drop(1).find(_.contains('/')).map(_.split("/", 2)).collect {
+                case Array(q, h) => FollowUp(q, h)
+              }
+              val action = bits.headOption.map(_.toLowerCase) match
+                case Some("retry") => Right(OnError.Retry)
+                case Some("fail")  => Right(OnError.Fail)
+                case Some("fix")   => Right(OnError.FixThenRetry)
+                case other         => Left(s"--retry: '${other.getOrElse("")}' should be retry, fail or fix")
+              action.map(a => done :+ RetryRule(code.trim, a, attempts, followUp = followUp))
+            case _ => Left(s"--retry: '$part' should look like CODE=retry:3")
+        }
+    }
 
   // --delay / --at / --every / --cron with --tz. --at is a wall-clock time, sent with its
   // zone (--tz, or this computer's zone); the server turns it into an instant.

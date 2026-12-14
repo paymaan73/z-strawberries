@@ -338,3 +338,14 @@ select.zone { max-width: 260px; border: 1px solid #E6D3CE; border-radius: 8px; p
 .reschedule .when-picker { margin: 10px 0 4px; }
 .reschedule .form-end { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
 tr.edit-row td { padding-top: 0; background: none; }
+
+/* Retry rules and saved progress */
+.retry-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; align-items: start; }
+.retry-grid h3 { font-size: 14px; margin: 0 0 4px; }
+.retry-grid tr.matched td { background: #FFF4E5; }
+.rules { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); }
+.rules strong { color: var(--text); display: block; margin-bottom: 2px; }
+.rules-editor { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.rule-row { display: grid; grid-template-columns: 1.2fr 1.2fr 0.6fr 1fr 1fr auto; gap: 8px; width: 100%; }
+.rule-row input, .rule-row select { height: 36px; min-width: 0; }
+@media (max-width: 900px) { .retry-grid, .rule-row { grid-template-columns: 1fr; } }

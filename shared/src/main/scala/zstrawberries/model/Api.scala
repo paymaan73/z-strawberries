@@ -14,7 +14,9 @@ final case class EnqueueRequest(
     everySeconds: Option[Long] = None,
     cron: Option[String] = None,
     runAtLocal: Option[String] = None,  // "2026-12-31T09:30", a wall-clock time in timeZone
-    timeZone: Option[String] = None     // IANA zone like "Asia/Tehran" for runAtLocal and cron; default UTC
+    timeZone: Option[String] = None,    // IANA zone like "Asia/Tehran" for runAtLocal and cron; default UTC
+    retry: List[RetryRule] = Nil,       // rules for this job, checked before its queue's
+    idempotencyKey: Option[String] = None // enqueue at most once: the same key returns the same job
 ) derives JsonCodec, Schema
 
 /** A new time for a scheduled job. Give exactly one of delaySeconds, runAt, runAtLocal

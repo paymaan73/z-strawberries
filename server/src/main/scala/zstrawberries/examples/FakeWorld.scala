@@ -8,6 +8,7 @@ import zstrawberries.engine.AppDb
 
 final class FakeWorld(
     charges: Ref[Map[String, String]],
+    byKey: Ref[Map[String, String]], // idempotency key -> charge id
     railsCalls: Ref[Vector[String]],
     db: AppDb
 ):
@@ -16,12 +17,16 @@ final class FakeWorld(
       Method.POST / "fake" / "smtp" -> handler { (req: Request) =>
         ZIO.sleep(20.millis).as(Response.json("""{"sent":true}"""))
       },
-      // Charge returns a charge id; refund marks that charge refunded.
+      // Charge returns a charge id; refund marks that charge refunded. A body ending in
+      // " key=K" is idempotent, like Stripe's Idempotency-Key: the same key, the same charge.
       Method.POST / "fake" / "payments" / "charge" -> handler { (req: Request) =>
         for
           body <- req.body.asString.orDie
-          id   <- Random.nextIntBetween(10000, 99999).map(n => s"ch_$n")
-          _    <- charges.update(_ + (id -> s"charged $body"))
+          key   = body.split(" key=", 2).lift(1)
+          seen <- ZIO.foreach(key)(k => byKey.get.map(_.get(k))).map(_.flatten)
+          id   <- seen.fold(Random.nextIntBetween(10000, 99999).map(n => s"ch_$n"))(ZIO.succeed(_))
+          _    <- ZIO.when(seen.isEmpty)(charges.update(_ + (id -> s"charged ${body.split(" key=")(0)}")))
+          _    <- ZIO.foreachDiscard(key)(k => byKey.update(_ + (k -> id)))
         yield Response.text(id)
       },
       Method.POST / "fake" / "payments" / "refund" -> handler { (req: Request) =>
@@ -59,5 +64,6 @@ object FakeWorld:
   def make(db: AppDb): UIO[FakeWorld] =
     for
       charges <- Ref.make(Map.empty[String, String])
+      keys    <- Ref.make(Map.empty[String, String])
       calls   <- Ref.make(Vector.empty[String])
-    yield FakeWorld(charges, calls, db)
+    yield FakeWorld(charges, keys, calls, db)

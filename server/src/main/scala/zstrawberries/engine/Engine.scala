@@ -29,10 +29,16 @@ object Engine:
       recorder    <- Recorder.make(store)
       running     <- RunningJobs.make
       completions <- Completions.make
-      runner       = Runner(store, recorder, running, completions, handlers, tools)
+      jobsLater   <- Promise.make[Nothing, Jobs]
+      runner       = Runner(store, recorder, running, completions, handlers, tools, jobsLater)
       queues      <- QueueManager.make(setup.queues, store, recorder, runner, running)
       scheduler   <- JobScheduler.make(store, recorder, queues)
-      jobs         = Jobs(store, queues, scheduler, running, recorder, handlers)
+      once        <- Semaphore.make(1)
+      jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once)
+      _           <- jobsLater.succeed(jobs)
+      _           <- ZIO.foreachDiscard(setup.queues)(q =>
+                       ZIO.fromEither(RetryPolicy.check(q.retry, q.name, n => setup.queues.exists(_.name == n),
+                         handlers.get(_).isDefined)).orDieWith(e => IllegalArgumentException(s"queue ${q.name}: $e")))
       flows        = Flows(jobs, queues, store, recorder, running, completions)
       races        = Races(jobs, queues, runner, running, store, recorder)
       topics      <- Topics.make(setup.topics, store, jobs, queues, handlers.names.toSet)
