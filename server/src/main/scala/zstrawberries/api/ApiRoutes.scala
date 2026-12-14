@@ -8,6 +8,13 @@ import zstrawberries.engine.Engine
 import zstrawberries.model.*
 
 object ApiRoutes:
+  /** Backup and restore: single-server mode (a cluster keeps its state on every node). */
+  def backups(engine: Engine): Routes[Any, Response] =
+    Routes(
+      Endpoints.backup.implement(queue => engine.backups.backup(queue, ApiDocs.version)),
+      Endpoints.restore.implement((queue, b) => engine.backups.restore(b, queue))
+    )
+
   def routes(engine: Engine): Routes[Any, Response] =
     val jobs = engine.jobs
     Routes(

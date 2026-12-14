@@ -374,3 +374,19 @@ tr.edit-row td { padding-top: 0; background: none; }
 .console-input { flex: 1; background: transparent; border: 0; outline: none; color: #FFFFFF; font: inherit; padding: 4px 0; }
 .console-input::placeholder { color: #6E6462; }
 .console-hint { color: #A79E9B; font-size: 12px; padding-top: 4px; }
+
+/* Backup */
+.backup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.backup-grid .panel { display: flex; flex-direction: column; gap: 12px; }
+.backup-grid h2 { margin: 0; }
+.backup-grid .muted { margin: 0; }
+.backup-grid .button { align-self: flex-start; }
+.dropzone { display: block; border: 2px dashed var(--pale); border-radius: 10px; padding: 22px; text-align: center;
+  cursor: pointer; background: var(--bg); color: var(--muted); }
+.dropzone:hover { border-color: var(--red); background: var(--cream); }
+.dropzone strong { color: var(--text); }
+.dropzone input { display: none; }
+.backup-preview .facts { margin: 0; }
+.status-count { display: inline-flex; align-items: center; gap: 2px; margin-right: 10px; }
+@media (max-width: 900px) { .backup-grid { grid-template-columns: 1fr; } }
+.backup-preview .field { margin-top: 14px; }

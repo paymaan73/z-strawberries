@@ -14,6 +14,13 @@ object ServerApi:
   def queueNames: EventStream[List[String]] =
     queues.map(_.toOption.toList.flatten.map(_.config.name))
 
+  def backupText(queue: Option[String]): EventStream[Reply[String]] =
+    Http.text("/backup" + queue.fold("")(q => s"?queue=${encodeURIComponent(q)}"))
+
+  /** The backup file's text is sent as it is, not decoded and encoded again. */
+  def restore(backupText: String, queue: Option[String]): EventStream[Reply[RestoreResult]] =
+    Http.post("/restore" + queue.fold("")(q => s"?queue=${encodeURIComponent(q)}"), backupText)
+
   def console(line: String): EventStream[Reply[ConsoleResponse]] =
     Http.post("/console", ConsoleRequest(line).toJson)
 
