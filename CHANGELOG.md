@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Command line tool in the same binary: `z-strawberries jobs`, `job`, `watch` (live
+  timeline), `enqueue` (with `--delay`, `--at`, `--every`, `--cron`), `stop`, `interrupt`,
+  `delete`, `queues`, `topics`, `publish`, `scheduled`, `handlers`, `cluster`; `--json` for
+  scripts. Job ids can be shortened.
+- Library logs that use SLF4J now go to the server's log output.
 - API keys: `ZSTRAWBERRIES_API_KEYS` / `ZSTRAWBERRIES_API_KEYS_FILE`. The API, `/events` and
   `/metrics` then require `Authorization: Bearer <key>`; the dashboard has a sign-in form.
   The Ruby, Python and Go clients send `ZSTRAWBERRIES_API_KEY`.

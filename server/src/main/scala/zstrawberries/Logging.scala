@@ -3,6 +3,7 @@ package zstrawberries
 
 import zio.*
 import zio.logging.*
+import zio.logging.slf4j.bridge.Slf4jBridge
 
 object Logging:
   private val format =
@@ -12,4 +13,5 @@ object Logging:
   def layer(level: String): ZLayer[Any, Nothing, Unit] =
     val minimum = LogLevel.levels.find(_.label.equalsIgnoreCase(level)).getOrElse(LogLevel.Info)
     val config  = ConsoleLoggerConfig(format, LogFilter.LogLevelByNameConfig(minimum))
-    Runtime.removeDefaultLoggers >>> consoleLogger(config)
+    // Libraries that log through SLF4J go to the same output.
+    Runtime.removeDefaultLoggers >>> consoleLogger(config) >+> Slf4jBridge.initialize

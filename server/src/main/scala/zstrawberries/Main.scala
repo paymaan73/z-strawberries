@@ -1,4 +1,5 @@
 // Starts z-strawberries: log store, engine, demo handlers, HTTP API, dashboard and metrics.
+// With arguments it is the command line tool instead: `z-strawberries jobs`, `... help`.
 package zstrawberries
 
 import zio.*
@@ -6,6 +7,7 @@ import zio.http.*
 import zio.metrics.connectors.MetricsConfig
 import zio.metrics.connectors.prometheus
 import zstrawberries.api.*
+import zstrawberries.cli.Cli
 import zstrawberries.engine.*
 import zstrawberries.examples.*
 import zstrawberries.store.LogStore
@@ -30,6 +32,15 @@ object Main extends ZIOAppDefault:
     yield ()
 
   def run =
+    getArgs.map(_.toList).flatMap {
+      case Nil | List("serve") => server
+      case args =>
+        Cli.run(args, config.baseUrl, config.apiKeys.headOption)
+          .provide(Client.default)
+          .flatMap(code => exit(ExitCode(code)))
+    }
+
+  private def server =
     app.provide(
       Server.defaultWithPort(config.port),
       Client.default,

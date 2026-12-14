@@ -39,6 +39,7 @@ lazy val server = project
       // H2 only stands for "your app's database" in the ctx.sql demos.
       "com.h2database"      % "h2"                                % "2.3.232",
       "com.cronutils"       % "cron-utils"                        % "9.2.1",
+      "dev.zio"            %% "zio-logging-slf4j2-bridge"         % "2.3.1", // library logs
       "dev.zio"            %% "zio-test"                          % zioVersion % Test,
       "dev.zio"            %% "zio-test-sbt"                      % zioVersion % Test
     ),
