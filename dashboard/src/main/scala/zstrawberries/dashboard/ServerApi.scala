@@ -26,6 +26,16 @@ object ServerApi:
 
   def system: EventStream[Reply[SystemInfo]] = Http.get("/system")
 
+  def org: EventStream[Reply[OrgInfo]] = Http.get("/org")
+
+  def createProject(req: NewProject): EventStream[Reply[ProjectInfo]] = Http.post("/projects", req.toJson)
+
+  def changeProject(name: String, change: ProjectChange): EventStream[Reply[ProjectInfo]] =
+    Http.put(s"/projects/${encodeURIComponent(name)}", change.toJson)
+
+  def deleteProject(name: String): EventStream[Reply[Ack]] =
+    Http.delete(s"/projects/${encodeURIComponent(name)}?confirm=${encodeURIComponent(name)}")
+
   def handlers: EventStream[Reply[List[String]]] = Http.get("/handlers")
 
   def topics: EventStream[Reply[List[TopicInfo]]] = Http.get("/topics")

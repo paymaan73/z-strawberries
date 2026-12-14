@@ -1,0 +1,163 @@
+/* The look of the dashboard: a color E Ink monitor. Paper and ink, high contrast, flat (no
+   shadows, gradients or motion, which E Ink shows badly), sharp lines, and a few muted inks
+   that carry meaning: green for succeeded, red for failed, blue for running, teal for
+   scheduled, ochre for waiting. dashboard.css has the layout; this file the look. */
+html {
+  --paper: #F2F0EA;
+  --sheet: #FAF9F5;
+  --ink: #141414;
+  --ink-2: #3C3C3A;
+  --rule: #9E9B93;
+  --rule-soft: #CFCCC3;
+  --tint: #E6E3DA;
+  --e-red: #A3352B;    --e-red-bg: #EBD3CD;
+  --e-green: #2E6B34;  --e-green-bg: #D4E3CF;
+  --e-blue: #2D4F86;   --e-blue-bg: #D3DBE8;
+  --e-teal: #23646B;   --e-teal-bg: #CFE0E0;
+  --e-ochre: #8A6514;  --e-ochre-bg: #EADFC3;
+  --e-violet: #5B4789; --e-violet-bg: #DCD6E8;
+  --e-brown: #7A4A22;  --e-brown-bg: #E6D9CB;
+
+  --red: var(--ink);
+  --red-dark: var(--ink);
+  --cream: var(--tint);
+  --pale: var(--rule);
+  --green: var(--e-green);
+  --bg: var(--paper);
+  --text: var(--ink);
+  --muted: var(--ink-2);
+  --line: var(--rule-soft);
+  --card: var(--sheet);
+}
+
+/* No motion, no depth: E Ink redraws slowly and has no shadows. */
+html *, html *::before, html *::after {
+  box-shadow: none !important;
+  text-shadow: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+/* The one exception: the strawberry in the header slowly fades out and in while live updates
+   work, like a breathing status light. Grey and still when the server is out of reach. */
+html .brand img.live { animation: eink-breathe 3.2s ease-in-out infinite !important; filter: none; }
+html .brand img.offline { filter: grayscale(1) contrast(1.2); opacity: .5; }
+@keyframes eink-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .25; }
+}
+html a.tile:hover, html a.card:hover, html .bk-scope:hover { transform: none; }
+
+/* Type: darker and a little heavier, so it reads like print. Headings in a book face. */
+html body { background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased; }
+html h1, html h2, html h3, html .stat strong, html .tile strong {
+  font-family: "Iowan Old Style", "Charter", "Georgia", "Times New Roman", serif;
+  letter-spacing: -0.005em;
+}
+html h1 { font-size: 27px; font-weight: 700; }
+html .lead, html .muted, html small { color: var(--ink-2); }
+html a { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+html a.card, html a.tile, html .top nav a, html .brand, html a.button,
+html .bk-scope, html .pj-project a { text-decoration: none; }
+
+/* Surfaces: sheets of paper with a dark hairline, square-ish corners. */
+html .card, html .tile, html .bk-summary, html .bk-file, html .bk-stats > div,
+html .pj-project, html .pj-stat, html .pj-current, html .server-now,
+html .reschedule, html .bk-scope, html .bk-step, html .pj-queue, html .chip {
+  background: var(--sheet) !important;
+  border: 1px solid var(--rule) !important;
+  border-radius: 4px !important;
+}
+html .card { border-color: var(--ink) !important; }
+html .bk-scope.everything { background: var(--sheet) !important; }
+html .bk-scope.selected, html .pj-project.current {
+  border: 2px solid var(--ink) !important; background: var(--tint) !important;
+}
+html table { background: var(--sheet); border-color: var(--rule); }
+html th { background: var(--tint) !important; color: var(--ink); border-bottom: 1px solid var(--ink); }
+html td { border-color: var(--rule-soft); }
+html tr.clickable:hover td, html .bk-choose tbody tr:hover td { background: var(--tint) !important; }
+html .bk-choose tr.selected td { background: var(--tint) !important; font-weight: 600; }
+
+/* Header: a printed masthead. */
+html .top { background: var(--sheet); border-bottom: 2px solid var(--ink); }
+html .top nav a { border-radius: 3px; }
+html .top nav a.active { background: var(--ink); color: var(--sheet); }
+html .top nav a:hover { background: var(--tint); }
+html .project-switch { background: var(--sheet); border: 1px solid var(--ink); border-radius: 4px; }
+html .project-manage { border-left-color: var(--rule); }
+
+/* Buttons: ink on paper; the main action is solid ink. */
+html .button { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); border-radius: 3px; }
+html .button:hover:not(:disabled) { background: var(--tint); }
+html .button.primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+html .button.primary:hover:not(:disabled) { background: #000; }
+html .button.danger { background: var(--e-red); border-color: var(--e-red); color: #FFF; }
+html .button.danger-outline { background: var(--sheet); color: var(--e-red); border-color: var(--e-red); }
+html .button.danger-outline:hover { background: var(--e-red-bg); }
+html .button.link { border: none; background: none; color: var(--ink); text-decoration: underline; }
+html .button:disabled { opacity: .45; }
+
+/* Inputs: underlined fields on paper; focus is a solid ink frame, easy to see. */
+html input, html select, html textarea {
+  background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; color: var(--ink);
+}
+html input:focus, html select:focus, html textarea:focus,
+html .button:focus-visible, html a:focus-visible {
+  outline: 2px solid var(--ink); outline-offset: 1px; border-color: var(--ink);
+}
+html input[type=radio], html input[type=checkbox] { accent-color: var(--ink); }
+
+/* Status inks: the only color, and it means something. */
+html .status-scheduled   { --status-color: var(--e-teal);   --status-bg: var(--e-teal-bg); }
+html .status-waiting     { --status-color: var(--e-ochre);  --status-bg: var(--e-ochre-bg); }
+html .status-enqueued    { --status-color: var(--e-brown);  --status-bg: var(--e-brown-bg); }
+html .status-running     { --status-color: var(--e-blue);   --status-bg: var(--e-blue-bg); }
+html .status-succeeded   { --status-color: var(--e-green);  --status-bg: var(--e-green-bg); }
+html .status-failed      { --status-color: var(--e-red);    --status-bg: var(--e-red-bg); }
+html .status-stopped     { --status-color: var(--e-brown);  --status-bg: var(--e-brown-bg); }
+html .status-interrupted { --status-color: var(--e-violet); --status-bg: var(--e-violet-bg); }
+html .status-cancelled   { --status-color: #4A4A48;         --status-bg: #DEDCD5; }
+html .status-dropped     { --status-color: #2E2E2C;         --status-bg: #D3D0C7; }
+html .undo-undofailed    { --status-color: var(--e-red);    --status-bg: var(--e-red-bg); }
+html [class*="status-"] { border-radius: 3px; }
+
+/* Pills, badges and tints: paper tones, not pink. */
+html .pill, html .kv, html .pj-badge.plain, html .bk-step-n {
+  background: var(--tint); color: var(--ink); border: 1px solid var(--rule-soft); border-radius: 3px;
+}
+html .pj-badge { background: var(--ink); color: var(--sheet); border-radius: 3px; }
+html .bk-diff.up { background: var(--e-green-bg); color: var(--e-green); border-radius: 3px; }
+html .bk-diff.down { background: var(--e-red-bg); color: var(--e-red); border-radius: 3px; }
+
+/* Notices and messages. */
+html .message.error, html .notice.bad, html .bk-callout.error {
+  background: var(--e-red-bg); color: var(--e-red); border: 1px solid var(--e-red);
+}
+html .bk-callout.warn { background: var(--e-ochre-bg); color: #3D2C06; border: 1px solid var(--e-ochre); }
+html .bk-callout.warn svg { color: var(--e-ochre); }
+html .bk-done { background: var(--e-green-bg); border: 1px solid var(--e-green); }
+html .retry-grid tr.matched td { background: var(--e-ochre-bg); }
+html .toast { border: 2px solid var(--ink); border-radius: 4px; }
+
+/* Bars and meters: flat ink fills. */
+html .progress, html .meter, html .bk-mini-bar, html .bk-bar, html .lane-bar {
+  background: var(--tint); border: 1px solid var(--rule); border-radius: 2px;
+}
+html .progress-fill { background: var(--e-blue); }
+html .lane-fill { background: var(--ink-2); }
+html .meter-fill { background: var(--e-green); border-radius: 0; }
+html .meter.mid .meter-fill { background: var(--e-ochre); }
+html .meter.high .meter-fill { background: var(--e-red); }
+
+/* Charts: an ink line on paper, the second series dotted. */
+html .chart .line { stroke: var(--ink); stroke-width: 1.4; }
+html .chart .line.faint { stroke: var(--rule); }
+html .chart .area { fill: rgba(20, 20, 20, 0.06); }
+
+/* Drop zone and icons. */
+html .bk-drop { background: var(--sheet); border: 2px dashed var(--ink-2); border-radius: 4px; }
+html .bk-drop:hover, html .bk-drop.dragging { background: var(--tint); border-color: var(--ink); }
+html .bk-drop-icon, html .bk-icon { background: var(--tint); color: var(--ink); border-radius: 4px; }
+
+/* The console stays a terminal, in E Ink's dark mode: light ink on near black. */
+html .console { background: #1A1A19; color: #ECEAE3; border: 1px solid var(--ink); border-radius: 4px; }

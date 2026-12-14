@@ -15,7 +15,9 @@ final case class AppConfig(
     apiKeys: Set[String],
     maxBodyMb: Int,         // the largest request body, for example a backup to restore
     nodeId: Option[String], // cluster mode: this node's id
-    cluster: Option[String] // cluster mode: id=host:raftPort:httpPort,...
+    cluster: Option[String], // cluster mode: id=host:raftPort:httpPort,...
+    org: String,             // the organization this server belongs to (fixed at build or start)
+    orgTitle: String
 ):
   def baseUrl: String = s"http://localhost:$port"
 
@@ -53,5 +55,8 @@ object AppConfig:
     apiKeys = apiKeys,
     maxBodyMb = env("ZSTRAWBERRIES_MAX_BODY_MB", "256").toInt,
     nodeId = sys.env.get("ZSTRAWBERRIES_NODE_ID").filter(_.nonEmpty),
-    cluster = sys.env.get("ZSTRAWBERRIES_CLUSTER").filter(_.nonEmpty)
+    cluster = sys.env.get("ZSTRAWBERRIES_CLUSTER").filter(_.nonEmpty),
+    org = env("ZSTRAWBERRIES_ORG", "default").trim,
+    orgTitle = sys.env.get("ZSTRAWBERRIES_ORG_TITLE").map(_.trim).filter(_.nonEmpty)
+      .getOrElse(env("ZSTRAWBERRIES_ORG", "default").trim)
   )

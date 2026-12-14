@@ -1,8 +1,11 @@
-// Runs the engine on the leader only. Every node watches its own Raft role:
+// Runs one project's engine on that project's leader only. Every node watches its own role
+// in the project's Raft group:
 //   becomes leader -> wait until it has applied the whole log, then start an engine on a copy
 //                     of the replicated state; recovery re-enqueues jobs that were running
 //   stops leading  -> stop that engine (workers interrupted, nothing more is written)
-// In between, the API on this node is forwarded to the leader (see ClusterRoutes).
+//   queues changed -> stop the engine and start it again with the new queues
+//   project gone   -> stop
+// In between, the project's API on this node is forwarded to its leader (see ClusterRoutes).
 package zstrawberries.cluster
 
 import zio.*
@@ -10,15 +13,17 @@ import zstrawberries.engine.*
 import zstrawberries.store.*
 
 final class LeaderEngine(current: Ref[Option[LeaderEngine.Active]]):
-  /** The engine, if this node is the leader right now. */
+  /** The engine, if this node is the project's leader right now. */
   def engine: UIO[Option[Engine]] = current.get.map(_.map(_.engine))
 
 object LeaderEngine:
-  final case class Active(engine: Engine, scope: Scope.Closeable)
+  final case class Active(engine: Engine, setup: Setup, scope: Scope.Closeable)
 
+  /** `setup` is read on every check: None means the project is gone. */
   def make(
+      name: String,
       node: RaftNode,
-      setup: Setup,
+      setup: UIO[Option[Setup]],
       tools: Tools,
       batchSize: Int,
       batchWait: Duration
@@ -26,29 +31,37 @@ object LeaderEngine:
     for
       current <- Ref.make(Option.empty[Active])
       _       <- ZIO.addFinalizer(stop(current))
-      _       <- check(node, current, setup, tools, batchSize, batchWait)
+      _       <- check(name, node, current, setup, tools, batchSize, batchWait)
                    .repeat(Schedule.spaced(250.millis))
                    .forkScoped
     yield LeaderEngine(current)
 
   private def check(
+      name: String,
       node: RaftNode,
       current: Ref[Option[Active]],
-      setup: Setup,
+      setup: UIO[Option[Setup]],
       tools: Tools,
       batchSize: Int,
       batchWait: Duration
   ): UIO[Unit] =
     for
       leading <- node.isLeaderReady
+      wanted  <- setup
       active  <- current.get
-      _       <- (leading, active) match
-                   case (true, None)     => start(node, current, setup, tools, batchSize, batchWait)
-                   case (false, Some(_)) => ZIO.logWarning("no longer the leader: engine stopped") *> stop(current)
-                   case _                => ZIO.unit
+      _       <- (leading, wanted, active) match
+                   case (true, Some(s), None) => start(name, node, current, s, tools, batchSize, batchWait)
+                   case (true, Some(s), Some(a)) if a.setup.queues != s.queues =>
+                     ZIO.logInfo(s"project $name: queues changed, engine restarted") *> stop(current) *>
+                       start(name, node, current, s, tools, batchSize, batchWait)
+                   case (_, None, Some(_))     => stop(current)
+                   case (false, _, Some(_))    =>
+                     ZIO.logWarning(s"project $name: no longer the leader, engine stopped") *> stop(current)
+                   case _                      => ZIO.unit
     yield ()
 
   private def start(
+      name: String,
       node: RaftNode,
       current: Ref[Option[Active]],
       setup: Setup,
@@ -71,11 +84,11 @@ object LeaderEngine:
                                   _ ++ ZEnvironment[JobStore, Tools](store, tools))
                     yield engine
                   }.onError(cause => scope.close(Exit.failCause(cause)))
-        _      <- current.set(Some(Active(engine, scope)))
+        _      <- current.set(Some(Active(engine, setup, scope)))
         status <- node.status
-        _      <- ZIO.logInfo(s"this node is the leader now (term ${status.term}): engine started")
+        _      <- ZIO.logInfo(s"project $name: this node is the leader now (term ${status.term}), engine started")
       yield ()
-    run.catchAllCause(cause => ZIO.logDebug(s"could not start the engine yet: ${cause.squash.getMessage}"))
+    run.catchAllCause(cause => ZIO.logDebug(s"project $name: could not start the engine yet: ${cause.squash.getMessage}"))
 
   private def stop(current: Ref[Option[Active]]): UIO[Unit] =
     current.getAndSet(None).flatMap(ZIO.foreachDiscard(_)(_.scope.close(Exit.unit)))

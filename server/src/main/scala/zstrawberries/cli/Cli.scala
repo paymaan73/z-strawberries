@@ -14,7 +14,7 @@ import zstrawberries.model.*
 
 object Cli:
   val usage: String =
-    """Usage: z-strawberries <command> [arguments] [--url URL] [--json]
+    """Usage: z-strawberries <command> [arguments] [--url URL] [--project NAME] [--json]
       |       z-strawberries            start the server
       |
       |Jobs
@@ -39,6 +39,20 @@ object Cli:
       |  handlers                                    job handler names
       |  cluster                                     this node's role in a cluster
       |  system                                      server, workers and resource usage
+      |
+      |Organization and projects (every project has its own queues, jobs, topics and memory)
+      |  org                                         this server's organization and its projects
+      |  projects                                    projects with their queues and job counts
+      |  project NAME                                one project and its queues
+      |  project create NAME [--title TEXT] [--queues SPEC]
+      |                                              create a project (it starts at once)
+      |  project update NAME [--title TEXT] [--queues SPEC]
+      |                                              new title, or replace all its queues
+      |  project delete NAME --yes                   remove a project with its jobs
+      |  queue add NAME [--partitions N] [--attempts N] [--backoff MS] [--timeout SEC]
+      |          [--capacity N] [--strategy BackPressure|Dropping|Sliding] [--key-field F]
+      |                                              add a queue to the project of --project
+      |  queue remove NAME                           remove a queue without unfinished jobs
       |
       |Backup
       |  backup [--queue Q] [--out FILE]             save everything (or one queue) to a file
@@ -68,6 +82,10 @@ object Cli:
       |--idempotency-key: the same key again returns the same job, nothing new is enqueued.
       |--tz is a time zone like Asia/Tehran or Europe/Berlin for --at and --cron; --at
       |defaults to this computer's zone, --cron to UTC.
+      |--project (or $ZSTRAWBERRIES_PROJECT) picks the project the job, queue, topic and
+      |backup commands work on; without it they work on the built-in project "default".
+      |--queues is a comma separated list of NAME[:LANES[:ATTEMPTS[:TIMEOUT_SEC]]], for
+      |example "emails:4:3,billing:2,reports:1:1:900" (defaults: 1 lane, 3 attempts, 300 s).
       |--json prints the server's raw answer, for scripts.""".stripMargin
 
   /** Runs one command and returns the process exit code. */
@@ -77,8 +95,9 @@ object Cli:
     // On the server's own machine (or container) the server's key works without setup.
     val key    = sys.env.get("ZSTRAWBERRIES_API_KEY").filter(_.nonEmpty).orElse(serverKey)
     val json   = flags.contains("json")
+    val project = options.get("project").orElse(sys.env.get("ZSTRAWBERRIES_PROJECT")).filter(_.nonEmpty)
     ZIO.serviceWithZIO[Client] { client =>
-      val api = CliApi(url, key, client)
+      val api = CliApi(url, key, client, project)
       command(api, words, options, json, flags)
         .foldZIO(
           e => Console.printLineError(e.message).orDie.as(e.code),
@@ -89,7 +108,8 @@ object Cli:
   /** One console line, run on this server: the same commands and output as the command
     * line tool. Only these commands run (no shell); --url is ignored, the calls go to
     * `self` with the server's key, behind the same API key check as every other call. */
-  def console(line: String, self: String, serverKey: Option[String]): URIO[Client, ConsoleResponse] =
+  def console(line: String, self: String, serverKey: Option[String], project: String = "default")
+      : URIO[Client, ConsoleResponse] =
     words(line) match
       case Left(problem) => ZIO.succeed(ConsoleResponse(problem, 2))
       case Right(all) =>
@@ -101,7 +121,8 @@ object Cli:
           ZIO.succeed(ConsoleResponse("backup and restore work with files: use the Backup page of the dashboard", 2))
         else
           ZIO.serviceWithZIO[Client] { client =>
-            command(CliApi(self, serverKey, client), cmd, options - "url", flags.contains("json"), flags)
+            val in = options.getOrElse("project", project)
+            command(CliApi(self, serverKey, client, Some(in)), cmd, options - "url", flags.contains("json"), flags)
               .fold(e => ConsoleResponse(e.message, e.code), out => ConsoleResponse(out, 0))
           }
 
@@ -133,6 +154,43 @@ object Cli:
       if json then text else text.flatMap(pretty)
     words match
       case Nil | "help" :: _ => ZIO.succeed(usage)
+      case "org" :: Nil =>
+        raw(api.get("/org"))(t => api.as[OrgInfo](t).map(View.org))
+      case "projects" :: Nil =>
+        raw(api.get("/projects"))(t => api.as[List[ProjectInfo]](t).map(View.projects))
+      case "project" :: "create" :: name :: Nil =>
+        for
+          queues <- ZIO.fromEither(queueSpecs(o.get("queues").getOrElse("")))
+          out    <- raw(api.post("/projects", NewProject(name, o.get("title"), queues).toJson))(
+                      t => api.as[ProjectInfo](t).map(p => s"project ${p.name} created\n\n${View.project(p)}"))
+        yield out
+      case "project" :: "update" :: name :: Nil =>
+        for
+          queues <- ZIO.foreach(o.get("queues"))(s => ZIO.fromEither(queueSpecs(s)))
+          _      <- ZIO.when(queues.isEmpty && o.get("title").isEmpty)(ZIO.fail(CliError("give --title or --queues", 2)))
+          out    <- raw(api.put(s"/projects/${enc(name)}", ProjectChange(o.get("title"), queues).toJson))(
+                      t => api.as[ProjectInfo](t).map(p => s"project ${p.name} changed\n\n${View.project(p)}"))
+        yield out
+      case "project" :: "delete" :: name :: Nil =>
+        if !flags.contains("yes") then
+          ZIO.fail(CliError(s"this removes project $name with all its jobs, topics and log; add --yes to go on", 2))
+        else raw(api.delete(s"/projects/${enc(name)}?confirm=${enc(name)}"))(t => api.as[Ack](t).map(_.message))
+      case "project" :: name :: Nil =>
+        raw(api.get(s"/projects/${enc(name)}"))(t => api.as[ProjectInfo](t).map(View.project))
+      case "queue" :: ("add" | "remove") :: name :: Nil =>
+        val adding = words(1) == "add"
+        for
+          project <- ZIO.fromOption(api.projectName).orElseFail(
+                       CliError("say which project with --project NAME (or $ZSTRAWBERRIES_PROJECT)", 2))
+          path     = s"/projects/${enc(project)}"
+          now     <- api.get(path).flatMap(api.as[ProjectInfo])
+          queues  <- if adding then ZIO.fromEither(queueOf(name, o)).map(q => now.queues :+ q)
+                     else if now.queues.exists(_.name == name) then ZIO.succeed(now.queues.filterNot(_.name == name))
+                     else ZIO.fail(CliError(s"project $project has no queue '$name'"))
+          out     <- raw(api.put(path, ProjectChange(None, Some(queues)).toJson))(
+                       t => api.as[ProjectInfo](t).map(p =>
+                         s"queue $name ${if adding then "added to" else "removed from"} ${p.name}\n\n${View.project(p)}"))
+        yield out
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>
@@ -312,6 +370,38 @@ object Cli:
 
   // --name value options, --json style flags, and the remaining words.
   private val flagNames = Set("json", "yes")
+  private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
+    o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
+
+  /** A queue from `queue add` options. */
+  private def queueOf(name: String, o: Map[String, String]): Either[CliError, QueueConfig] =
+    for
+      lanes    <- number(o, "partitions", 1)
+      attempts <- number(o, "attempts", 3)
+      backoff  <- number(o, "backoff", 1000)
+      timeout  <- number(o, "timeout", 300)
+      capacity <- o.get("capacity").fold(Right(None))(v => number(o, "capacity", 0).map(Some(_)))
+      strategy <- o.get("strategy").fold(Right(FullStrategy.BackPressure))(s =>
+                    FullStrategy.values.find(_.toString.equalsIgnoreCase(s))
+                      .toRight(CliError(s"--strategy is BackPressure, Dropping or Sliding, not '$s'", 2)))
+    yield QueueConfig(name, capacity.map(_.toInt), strategy, lanes.toInt, attempts.toInt, backoff, timeout,
+      o.get("key-field"))
+
+  /** "emails:4:3,billing:2" as queues: NAME[:LANES[:ATTEMPTS[:TIMEOUT_SEC]]]. */
+  private def queueSpecs(text: String): Either[CliError, List[QueueConfig]] =
+    val specs = text.split(',').map(_.trim).filter(_.nonEmpty).toList
+    specs.foldLeft[Either[CliError, List[QueueConfig]]](Right(Nil)) { (done, spec) =>
+      done.flatMap { list =>
+        val parts = spec.split(':').toList
+        val nums  = parts.drop(1).map(_.toLongOption)
+        if parts.size > 4 || nums.contains(None) then
+          Left(CliError(s"queue '$spec': write NAME[:LANES[:ATTEMPTS[:TIMEOUT_SEC]]]", 2))
+        else
+          val n = nums.flatten
+          Right(list :+ QueueConfig(parts.head, None, FullStrategy.BackPressure, n.lift(0).getOrElse(1L).toInt,
+            n.lift(1).getOrElse(3L).toInt, 1000, n.lift(2).getOrElse(300L)))
+      }
+    }
 
   private def parse(args: List[String]): (Map[String, String], Set[String], List[String]) =
     @annotation.tailrec
