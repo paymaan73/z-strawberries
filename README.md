@@ -55,8 +55,8 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Retries and timeouts** | Per-queue max attempts with exponential backoff, and a per-queue timeout. |
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
 | **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `queues`, `topics`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
-| **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules, with Stop, Interrupt and Delete actions. |
-| **HTTP API** | JSON API with an OpenAPI document and Swagger UI at `/docs`. |
+| **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON. |
+| **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
 | **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python and Go, and a `webhook` handler that keeps your job logic in your own app. |
 | **Cluster (HA)** | Run 3 or 5 nodes with `ZSTRAWBERRIES_CLUSTER`. Raft (Apache Ratis) replicates every change to a majority before it is acknowledged; if the leader dies, another node takes over within seconds and finishes its jobs. Call any node. |
@@ -67,27 +67,31 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 <table>
   <tr>
     <td width="50%"><img src="docs/images/job-running.png" alt="A running job"><br>
-      <sub><b>A running job:</b> live progress, every SQL insert with its undo pending.</sub></td>
+      <sub><b>A running job:</b> live progress, every SQL insert with its undo pending, Stop or Interrupt.</sub></td>
     <td width="50%"><img src="docs/images/job-stopped-reverted.png" alt="A stopped job"><br>
-      <sub><b>After Stop:</b> all side effects undone, newest first.</sub></td>
+      <sub><b>After Stop:</b> what happened in one sentence, every side effect undone, newest first.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/jobs.png" alt="Jobs"><br>
-      <sub><b>Jobs:</b> filter by queue and status, updated live.</sub></td>
-    <td><img src="docs/images/flow.png" alt="Flow"><br>
-      <sub><b>Flows:</b> a parent job and its children.</sub></td>
+      <sub><b>Jobs:</b> search, filter by queue and status, errors in the list, updated live.</sub></td>
+    <td><img src="docs/images/jobs-failed.png" alt="Failed jobs"><br>
+      <sub><b>Failed jobs:</b> one click from the overview; the filter is in the address, so it can be shared.</sub></td>
   </tr>
   <tr>
+    <td><img src="docs/images/flow.png" alt="Flow"><br>
+      <sub><b>Flows:</b> a parent job, its children, and why it failed.</sub></td>
+    <td><img src="docs/images/scheduled.png" alt="Scheduled"><br>
+      <sub><b>Scheduled:</b> delayed, recurring and cron jobs with a countdown to the next run.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/enqueue.png" alt="New job"><br>
+      <sub><b>New job:</b> pick queue and handler, fill the payload as fields, run now, later, repeated or on cron.</sub></td>
     <td><img src="docs/images/topics.png" alt="Topics"><br>
       <sub><b>Hub topics:</b> one event, several subscribers.</sub></td>
-    <td><img src="docs/images/scheduled.png" alt="Scheduled"><br>
-      <sub><b>Scheduled:</b> delayed, recurring and cron jobs with their next run.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/delete-409.png" alt="Delete refused"><br>
-      <sub><b>Safe delete:</b> deleting a running job is refused with 409.</sub></td>
-    <td><img src="docs/images/enqueue.png" alt="Enqueue"><br>
-      <sub><b>Enqueue:</b> the same request your app sends, from the browser.</sub></td>
+    <td colspan="2"><img src="docs/images/api-docs.png" alt="API reference"><br>
+      <sub><b>API reference at /docs:</b> OpenAPI 3.1 with groups, examples, error codes and the API key scheme; try any call from the page.</sub></td>
   </tr>
 </table>
 
@@ -103,7 +107,7 @@ sbt server/run             # start on http://localhost:8080
 | URL | |
 |---|---|
 | http://localhost:8080/ | Dashboard |
-| http://localhost:8080/docs | Swagger UI (`/openapi.json` for the raw document) |
+| http://localhost:8080/docs | API reference, with "Try it out" (`/openapi.json` for the raw OpenAPI 3.1 document) |
 | http://localhost:8080/metrics | Prometheus metrics |
 | http://localhost:8080/events | Live event stream (SSE) |
 

@@ -1,57 +1,67 @@
-// The Stop / Interrupt / Delete buttons of a job and the server's answer to them.
-// Stop and Interrupt only work on a running job; Delete only on a job that is NOT running.
+// The buttons of a job. A running job can be stopped (its side effects are undone) or
+// interrupted (they are kept); a job that is not running can be deleted. Only the buttons
+// that work now are shown, each asks for confirmation, and the answer comes as a notice.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
-import zstrawberries.model.JobStatus
+import org.scalajs.dom
+import zstrawberries.model.*
 
 object JobActions:
   enum Action:
     case Stop, Interrupt, Delete
 
-  def view(jobId: String, status: Signal[Option[JobStatus]], reload: Observer[Unit])
-      : HtmlElement =
-    val clicks  = EventBus[Action]()
-    val answer  = Var[Option[Reply[String]]](None)
-    val running = status.map(_.contains(JobStatus.Running))
+  def view(jobId: String, details: Signal[Option[JobDetails]], reload: Observer[Unit]): HtmlElement =
+    val clicks = EventBus[Action]()
+    val busy   = Var(false)
     div(
       cls := "actions",
-      button(
-        cls := "button danger", "Stop (revert)",
-        title := "Interrupt the job and undo its side effects, newest first",
-        disabled <-- running.map(!_), onClick.mapTo(Action.Stop) --> clicks
-      ),
-      button(
-        cls := "button", "Interrupt",
-        title := "Interrupt the job and keep its side effects",
-        disabled <-- running.map(!_), onClick.mapTo(Action.Interrupt) --> clicks
-      ),
-      button(
-        cls := "button", "Delete",
-        title <-- running.map(r => if r then "A running job can not be deleted" else ""),
-        disabled <-- running, onClick.mapTo(Action.Delete) --> clicks
-      ),
-      clicks.events --> (action => answer.set(Some(Right(s"$action: waiting for the server")))),
-      clicks.events.flatMapSwitch(action => send(jobId, action).map(action -> _)) --> {
-        case (Action.Delete, Right(_)) => Router.go(Page.Jobs) // the job is gone
-        case (_, reply) =>
-          answer.set(Some(reply))
-          reload.onNext(())
+      children <-- details.combineWith(busy.signal).map {
+        case (None, _)          => Nil
+        case (Some(d), working) => buttons(d, working, clicks.writer)
       },
-      child.maybe <-- answer.signal.map(_.map(show))
+      clicks.events
+        .filter(action => dom.window.confirm(question(action, jobId)))
+        .tapEach(_ => busy.set(true))
+        .flatMapSwitch(action => send(jobId, action).map(action -> _)) --> {
+        case (action, reply) =>
+          busy.set(false)
+          reply match
+            case Left(error) => Toast.error(error)
+            case Right(text) =>
+              Toast.ok(text)
+              if action == Action.Delete then Router.go(Page.Jobs()) else reload.onNext(())
+      }
     )
 
-  // The server's answer as one sentence. Errors (like the 409) keep the server's words.
-  private def send(jobId: String, action: Action): EventStream[Reply[String]] =
-    action match
-      case Action.Stop =>
-        ServerApi.stop(jobId).map(_.map(job => s"Stopped: status ${job.status}, work reverted."))
-      case Action.Interrupt =>
-        ServerApi.interrupt(jobId).map(_.map(job => s"Interrupted: status ${job.status}."))
-      case Action.Delete =>
-        ServerApi.delete(jobId).map(_.map(_.message))
+  private def buttons(d: JobDetails, working: Boolean, clicks: Observer[Action]): List[HtmlElement] =
+    val running = d.job.status == JobStatus.Running
+    val effects = Format.plural(d.sideEffects.size, "side effect")
+    if running then
+      List(
+        button(cls := "button danger", disabled := working, onClick.mapTo(Action.Stop) --> clicks,
+          if working then "Working..." else "Stop and revert"),
+        button(cls := "button", disabled := working, onClick.mapTo(Action.Interrupt) --> clicks, "Interrupt"),
+        span(cls := "muted small hint",
+          s"Stop undoes its $effects, newest first. Interrupt keeps them.")
+      )
+    else
+      List(
+        button(cls := "button", disabled := working, onClick.mapTo(Action.Delete) --> clicks,
+          if d.job.status == JobStatus.Scheduled then "Cancel and delete" else "Delete"),
+        span(cls := "muted small hint", "Deleting removes the job and its history. Running jobs can not be deleted.")
+      )
 
-  private def show(reply: Reply[String]): HtmlElement =
-    reply match
-      case Left(error) => span(cls := "message error", error)
-      case Right(text) => span(cls := "message ok", text)
+  private def question(action: Action, jobId: String): String =
+    val id = Format.shortId(jobId)
+    action match
+      case Action.Stop      => s"Stop job $id and undo its side effects?"
+      case Action.Interrupt => s"Interrupt job $id? Its side effects are kept."
+      case Action.Delete    => s"Delete job $id and its history? This can not be undone."
+
+  private def send(jobId: String, action: Action): EventStream[Reply[String]] =
+    val id = Format.shortId(jobId)
+    action match
+      case Action.Stop      => ServerApi.stop(jobId).map(_.map(_ => s"Job $id stopped and reverted."))
+      case Action.Interrupt => ServerApi.interrupt(jobId).map(_.map(_ => s"Job $id interrupted."))
+      case Action.Delete    => ServerApi.delete(jobId).map(_.map(_ => s"Job $id deleted."))

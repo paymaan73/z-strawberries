@@ -1,5 +1,5 @@
-// One queue as a card: its settings, running and waiting jobs, the depth of every lane
-// (partition), and how many of its jobs are in each status.
+// One queue as a card: its limits in plain words, running and waiting jobs, the depth of
+// every lane (partition), and how many of its jobs are in each status. Click: its jobs.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
@@ -8,35 +8,45 @@ import zstrawberries.model.*
 object QueueCard:
   def view(info: QueueInfo): HtmlElement =
     val config = info.config
-    div(
-      cls := "card",
+    Router.link(
+      Page.Jobs(queue = config.name),
+      cls := "card queue-card",
+      title := s"Show the jobs of ${config.name}",
       div(cls := "card-head", h2(config.name), span(cls := "pill", sizeText(config))),
       p(cls := "muted small", settingsText(config)),
       div(
         cls := "numbers",
-        div(strong(info.running.toString), span("running now")),
-        div(strong(info.waiting.toString), span("waiting"))
+        div(strong(info.running.toString), span("running")),
+        div(strong(info.waiting.toString), span("waiting")),
+        div(strong(info.config.partitions.toString), span(if config.partitions == 1 then "lane" else "lanes"))
       ),
-      lanes(info.lanes),
+      Option.when(config.partitions > 1 && info.waiting > 0)(lanes(info.lanes)),
       counts(info.counts)
     )
 
   private def sizeText(config: QueueConfig): String =
-    config.capacity.fold("unbounded")(n => s"bounded ($n)")
+    config.capacity.fold("no limit")(n => s"max $n waiting")
 
-  // The strategy only matters when a bounded queue is full.
+  // What happens when a bounded queue is full, in words a reader does not need to look up.
+  private def whenFull(strategy: FullStrategy): String =
+    strategy match
+      case FullStrategy.BackPressure => "when full, senders wait"
+      case FullStrategy.Dropping     => "when full, new jobs are dropped"
+      case FullStrategy.Sliding      => "when full, the oldest job is dropped"
+
   private def settingsText(config: QueueConfig): String =
-    val full = if config.capacity.isDefined then s"when full: ${config.strategy}" else "never full"
-    val key  = config.keyField.fold("")(field => s", key from $field")
-    s"$full, ${plural(config.maxAttempts, "attempt")}, timeout ${config.timeoutSeconds} s$key"
+    List(
+      Option.when(config.capacity.isDefined)(whenFull(config.strategy)),
+      Some(if config.maxAttempts == 1 then "no retries" else s"up to ${config.maxAttempts} attempts"),
+      Some(s"timeout ${config.timeoutSeconds} s"),
+      config.keyField.map(field => s"ordered by $field")
+    ).flatten.mkString(", ")
 
-  private def plural(n: Int, word: String): String = if n == 1 then s"1 $word" else s"$n ${word}s"
-
-  // One bar per lane. The tallest bar is the busiest lane (at least 10 jobs = full height).
+  // One bar per lane, only while jobs wait: it shows whether one key keeps a lane busy.
   private def lanes(depths: List[Int]): HtmlElement =
     val top = (10 :: depths).max
     div(
-      p(cls := "small", s"${plural(depths.size, "partition")}, waiting per lane:"),
+      p(cls := "small muted", "waiting per lane"),
       div(
         cls := "lanes",
         depths.zipWithIndex.map { (depth, lane) =>
@@ -53,6 +63,6 @@ object QueueCard:
   // The statuses in their life order, only those with jobs.
   private def counts(byStatus: Map[String, Int]): HtmlElement =
     val shown = JobStatus.values.toList.map(_.toString).filter(byStatus.contains)
-    if shown.isEmpty then p(cls := "muted small", "No jobs yet.")
+    if shown.isEmpty then p(cls := "muted small counts", "No jobs yet.")
     else
       div(cls := "counts", shown.map(s => span(Badge.named(s), " ", byStatus(s).toString)))

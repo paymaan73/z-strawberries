@@ -13,20 +13,29 @@ object JobPage:
       reloads.events
     )
     val details = Refresh.load(refresh)(ServerApi.job(jobId))
-    val status  = details.map(_.flatMap(_.toOption).map(_.job.status))
+    val loaded  = details.map(_.flatMap(_.toOption))
     div(
-      p(Router.link(Page.Jobs, "Back to all jobs")),
-      child <-- Loaded.view(details)(d => JobHeader.view(d.job)),
+      p(cls := "crumbs", Router.link(Page.Jobs(), "Jobs"), " / ", code(Format.shortId(jobId))),
+      child <-- Loaded.view(details)(d => JobHeader.view(d)),
       // The buttons stay on the page while the parts around them are redrawn, so the
       // answer of a slow Stop (it waits for the undos) is not lost.
-      JobActions.view(jobId, status, reloads.writer),
-      child <-- details.map(_.flatMap(_.toOption).fold(emptyNode)(body))
+      JobActions.view(jobId, loaded, reloads.writer),
+      child <-- loaded.map(_.fold(emptyNode)(body))
     )
 
   private def body(d: JobDetails): HtmlElement =
+    val undone = d.sideEffects.count(_.undo == UndoStatus.Undone)
+    val effectsTitle =
+      if d.sideEffects.isEmpty then "Side effects"
+      else if undone == 0 then s"Side effects (${d.sideEffects.size})"
+      else s"Side effects (${d.sideEffects.size}, $undone undone)"
     div(
       ProgressBar.view(d.job.progress),
       FamilyView.view(d.job, d.children),
-      sectionTag(h2("Side effects"), SideEffectsView.view(d.sideEffects)),
-      sectionTag(h2("Timeline"), TimelineView.view(d.timeline))
+      sectionTag(
+        h2(effectsTitle),
+        p(cls := "muted small", "Every HTTP call and SQL query the job made, and whether it was undone."),
+        SideEffectsView.view(d.sideEffects)
+      ),
+      sectionTag(h2(s"Timeline (${d.timeline.size} events)"), TimelineView.view(d.timeline))
     )

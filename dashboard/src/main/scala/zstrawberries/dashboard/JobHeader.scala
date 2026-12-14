@@ -1,19 +1,23 @@
-// The top of a job's page: what the job is (id, queue, handler, key, payload) and how
-// it is going (status, attempts, error).
+// The top of a job's page: what the job is (id, queue, handler, key, payload), how it is
+// going (status, attempts, error) and, in one sentence, what that status means.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
-import zstrawberries.model.Job
+import org.scalajs.dom
+import zstrawberries.model.*
 
 object JobHeader:
-  def view(job: Job): HtmlElement =
+  def view(d: JobDetails): HtmlElement =
+    val job = d.job
     div(
       cls := "job-header",
-      h1("Job ", code(Format.shortId(job.id)), " ", Badge.status(job.status)),
+      h1(job.handler, " ", Badge.status(job.status)),
+      p(cls := "lead", explain(d)),
+      job.error.map(text => p(cls := "message error block", strong("Error: "), text)),
       dl(
         cls := "facts",
-        fact("id", code(job.id)),
-        fact("queue", job.queue),
+        fact("id", span(code(job.id), " ", copyButton(job.id))),
+        fact("queue", Router.link(Page.Jobs(queue = job.queue), job.queue)),
         fact("handler", job.handler),
         fact("partition key", job.key.getOrElse("none")),
         fact("attempts", job.attempts.toString),
@@ -21,12 +25,42 @@ object JobHeader:
         fact("updated", Format.dateTime(job.updatedAt)),
         fact("repeats", Format.repeats(job)),
         fact("payload", payload(job.payload))
-      ),
-      job.error.map(text => p(cls := "message error", text))
+      )
+    )
+
+  /** The status in a sentence, so nobody has to know what "Interrupted" implies. */
+  def explain(d: JobDetails): String =
+    val job     = d.job
+    val effects = Format.plural(d.sideEffects.size, "side effect")
+    val undone  = d.sideEffects.count(_.undo == UndoStatus.Undone)
+    job.status match
+      case JobStatus.Scheduled   => job.runAt.fold("Waits for its time.")(t => s"Will run at ${Format.dateTime(t)}.")
+      case JobStatus.Waiting     => "Waits for its child jobs to finish."
+      case JobStatus.Enqueued    => "Waits in its queue for a free worker."
+      case JobStatus.Running     => s"A worker runs it right now ($effects so far)."
+      case JobStatus.Succeeded   => s"Finished successfully with $effects."
+      case JobStatus.Failed      =>
+        val tries = if job.attempts > 0 then s" after ${Format.plural(job.attempts, "attempt")}" else ""
+        s"Failed$tries and will not run again by itself."
+      case JobStatus.Stopped     => s"Stopped by a person; $undone of $effects undone, newest first."
+      case JobStatus.Interrupted => s"Interrupted by a person; its $effects were kept."
+      case JobStatus.Cancelled   => "Cancelled before it finished."
+      case JobStatus.Dropped     => "Dropped because its queue was full."
+
+  private def copyButton(text: String): HtmlElement =
+    button(
+      cls := "button tiny", typ := "button", "Copy",
+      title := "Copy the job id",
+      onClick --> { _ =>
+        dom.window.navigator.clipboard.writeText(text)
+        Toast.ok("Job id copied")
+      }
     )
 
   private def fact(name: String, value: Modifier[HtmlElement]): Modifier[HtmlElement] =
     Seq(dt(name), dd(value))
+
   private def payload(values: Map[String, String]): HtmlElement =
     if values.isEmpty then span(cls := "muted", "empty")
-    else code(values.map((name, value) => s"$name=$value").mkString(", "))
+    else
+      span(cls := "payload", values.toList.sortBy(_._1).map((k, v) => span(cls := "kv", code(k), " ", v)))

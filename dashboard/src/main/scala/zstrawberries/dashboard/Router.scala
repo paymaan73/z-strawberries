@@ -16,6 +16,11 @@ object Router:
 
   def go(page: Page): Unit = dom.window.location.hash = Page.toHash(page)
 
+  /** Changes the address without redrawing the page (for filters, so the search box
+    * keeps its focus while the address stays shareable). */
+  def replace(page: Page): Unit =
+    dom.window.history.replaceState(null, "", Page.toHash(page))
+
   /** A normal link to a page of the dashboard. */
   def link(page: Page, content: Modifier[HtmlElement]*): HtmlElement =
     a(href := Page.toHash(page), content)
