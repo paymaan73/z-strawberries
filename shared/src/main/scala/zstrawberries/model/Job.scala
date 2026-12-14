@@ -19,6 +19,7 @@ final case class Job(
     cron: Option[String],         // recurring: a unix cron expression
     error: Option[String],
     createdAt: Long,              // epoch millis
-    updatedAt: Long
+    updatedAt: Long,
+    timeZone: Option[String] = None // IANA zone of runAtLocal and cron; None = UTC
 ) derives JsonCodec, Schema:
   def isRecurring: Boolean = everySeconds.isDefined || cron.isDefined

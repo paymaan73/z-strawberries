@@ -5,11 +5,13 @@ import zio.*
 import zstrawberries.model.*
 
 object JobFactory:
-  def fromRequest(req: EnqueueRequest): UIO[Job] =
+  /** Left = the request's timing is wrong (bad zone, cron or date). */
+  def fromRequest(req: EnqueueRequest): IO[String, Job] =
     for
-      id  <- Random.nextUUID
-      now <- Time.now
-      at   = Timing.firstRun(req, now)
+      id   <- Random.nextUUID
+      now  <- Time.now
+      plan <- ZIO.fromEither(Timing.firstRun(req, now))
+      at    = plan.map(_.runAt)
     yield Job(
       id = id.toString,
       queue = req.queue,
@@ -21,11 +23,12 @@ object JobFactory:
       progress = 0,
       parentId = None,
       runAt = at,
-      everySeconds = req.everySeconds,
-      cron = req.cron,
+      everySeconds = plan.flatMap(_.everySeconds),
+      cron = plan.flatMap(_.cron),
       error = None,
       createdAt = now,
-      updatedAt = now
+      updatedAt = now,
+      timeZone = plan.flatMap(_.timeZone)
     )
 
   /** One run of a recurring job: a normal job that remembers its template as parent. */
@@ -40,6 +43,7 @@ object JobFactory:
       runAt = None,
       everySeconds = None,
       cron = None,
+      timeZone = None,
       createdAt = now,
       updatedAt = now
     )
