@@ -60,7 +60,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `reschedule`, `run-now`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). Enqueue with `--idempotency-key` and `--retry` rules. The same commands run in the dashboard's Console. |
 | **Console** | A terminal in the dashboard: type the command line tool's commands (`jobs --status Failed`, `enqueue ...`, `reschedule ...`, `watch`) and get the same output. Only the tool's commands run, never a shell; history, Tab completion, and job ids you can click. Also `POST /console` for scripts. |
 | **Dashboard** | An E Ink look: paper and ink, high contrast, flat, no motion; color only where it means something (green succeeded, red failed, blue running, teal scheduled, ochre waiting). A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON (with retry rules and an idempotency key). Each job shows its retry rules, the rule that matched its last error and its saved progress. A Console page runs the command line tool in the browser. |
-| **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
+| **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. An API reference at `/docs` with no outside scripts: every call with its parameters, body fields and responses, samples in curl, JavaScript and Python, and a form to try it on the server. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
 | **Backup and restore** | Download the whole state, or one queue, as one JSON file: every job in any status with its payload, attempts, saved steps, timeline and side effects, and the hub topics. Restoring it makes the server (or the queue) exactly as it was; unfinished jobs go on by themselves (running ones after their last saved step). From the dashboard, the command line or the API. |
 | **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python, Node.js and Go, and a `webhook` handler that keeps your job logic in your own app. |
@@ -112,7 +112,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
   </tr>
   <tr>
     <td colspan="2"><img src="docs/screenshots/api-docs.png" alt="API reference"><br>
-      <sub><b>API reference at /docs:</b> OpenAPI 3.1 with groups, examples, error codes and the API key scheme; try any call from the page.</sub></td>
+      <sub><b>API reference at /docs:</b> every call with its parameters, body fields and responses, samples in curl, JavaScript and Python, and a form to try it on the server (with an API key and a project). No outside scripts.</sub></td>
   </tr>
 </table>
 
@@ -326,7 +326,7 @@ curl -s localhost:8080/queues -H "Authorization: Bearer $ZSTRAWBERRIES_API_KEYS"
 | `/jobs`, `/queues`, `/handlers`, `/topics`, `/races`, `/flows` | yes |
 | `/events` (SSE) and `/metrics` | yes |
 | Dashboard files (`/`, `/dashboard.js`, icons) | no; the dashboard asks for the key and keeps it in a `SameSite=Strict` cookie |
-| `/docs`, `/openapi.json` | no; after signing in to the dashboard, Swagger UI's "Try it out" uses the same cookie |
+| `/docs`, `/openapi.json` | no; the reference page's Try it form sends the key typed in its API key box |
 
 Missing or wrong keys get `401 {"message":"missing or invalid API key"}`. To rotate, add the
 new key next to the old one, move the clients over, then remove the old key. Keys can also
@@ -660,6 +660,17 @@ Every client reads the server URL from `ZSTRAWBERRIES_URL` and the API key from
 `ZSTRAWBERRIES_API_KEY`, or takes them as arguments (`api_key:` in Ruby, `api_key=` in
 Python, `{ apiKey }` in Node.js, `Client.APIKey` in Go). A missing or wrong key raises
 `Unauthorized` (Ruby, Python, Node.js) or matches `zs.IsUnauthorized(err)` (Go).
+
+Every client works on one project of the organization: `ZSTRAWBERRIES_PROJECT`, or the
+`project` argument (`project:` in Ruby, `project=` in Python, `{ project }` in Node.js,
+`Client.Project` in Go); without it, the `default` project. It is sent as the `X-Project`
+header. `for_project("shop")` (`forProject` in Node.js, `ForProject` in Go) gives a client
+for another project of the same server.
+
+```python
+shop = Client(project="shop")
+shop.enqueue("emails", "send_email", {"to": "a@b.c"})
+```
 
 Each client folder has a runnable example (`example.rb`, `example.py`, `example.mjs`,
 `example/main.go`)
