@@ -30,11 +30,34 @@ final case class QueueInfo(
     counts: Map[String, Int] = Map.empty // remembered jobs of this queue by status
 ) derives JsonCodec, Schema
 
-final case class SubscriberInfo(name: String, queue: String, handler: String)
-    derives JsonCodec, Schema
+/** A subscriber turns every event of its topic into a job in its own queue. `extra` is
+  * added to the event's payload (for example the URL a webhook handler calls). */
+final case class SubscriberInfo(
+    name: String,
+    queue: String,
+    handler: String,
+    extra: Map[String, String] = Map.empty
+) derives JsonCodec, Schema
 
-final case class TopicInfo(name: String, subscribers: List[SubscriberInfo])
-    derives JsonCodec, Schema
+/** A hub topic: one published event becomes one job per subscriber (fan-out). */
+final case class TopicInfo(
+    name: String,
+    subscribers: List[SubscriberInfo],
+    description: String = ""
+) derives JsonCodec, Schema
+
+/** Creates a topic, with or without subscribers. */
+final case class TopicRequest(
+    name: String,
+    description: String = "",
+    subscribers: List[SubscriberInfo] = Nil
+) derives JsonCodec, Schema
+
+/** Changes a topic's description. */
+final case class TopicUpdate(description: String) derives JsonCodec, Schema
+
+/** A topic and the newest jobs its events created (newest first). */
+final case class TopicDetails(topic: TopicInfo, jobs: List[Job]) derives JsonCodec, Schema
 
 final case class PublishRequest(payload: Map[String, String]) derives JsonCodec, Schema
 

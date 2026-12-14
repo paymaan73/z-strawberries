@@ -32,6 +32,17 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
   def timeline(id: String): UIO[List[TimelineEvent]]   = memory.timeline(id)
   def sideEffects(id: String): UIO[List[SideEffect]]   = memory.sideEffects(id)
   def unfinished: UIO[List[Job]]                       = memory.unfinished
+  def topics: UIO[Option[List[TopicInfo]]]             = memory.topics
+
+  def seedTopics(topics: List[TopicInfo]): Task[Unit] =
+    Clock.currentTime(java.util.concurrent.TimeUnit.MILLISECONDS).flatMap { now =>
+      change(memory.seedTopics(Nil).orDie, TopicsSeeded(now)).flatMap(_.await) *>
+        ZIO.foreachDiscard(topics)(saveTopic)
+    }
+  def saveTopic(topic: TopicInfo): Task[Unit] =
+    change(memory.saveTopic(topic).orDie, TopicSaved(topic)).flatMap(_.await)
+  def deleteTopic(name: String): Task[Unit] =
+    change(memory.deleteTopic(name).orDie, TopicDeleted(name)).flatMap(_.await)
 
 object LogStore:
   /** Replays the files in the data dir, then starts the batch writer. */
