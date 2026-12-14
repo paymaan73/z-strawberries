@@ -33,6 +33,12 @@ compared in constant time. With no keys the API is open and a warning is logged 
   `/openapi.json` hold no job data and stay public. The `/fake/...` routes belong to the
   demo handlers.
 
+## Command line
+
+`z-strawberries <command>` runs the command line tool instead of the server; see the README
+or `z-strawberries help`. It talks to the HTTP API, so it can also manage a remote server
+(`--url https://zs.internal`) and, in cluster mode, any node.
+
 ## Running
 
 ### From source
