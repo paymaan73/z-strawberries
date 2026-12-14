@@ -56,9 +56,9 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Resume where it failed** | `ctx.step(name)` saves each finished step with the job. A retry, or a run after a crash or restart, skips the saved steps and goes on from the one that failed, so a card is never charged twice. `ctx.checkpoint` saves any value (rows imported so far). |
 | **Idempotency** | `idempotencyKey` on enqueue: the same key returns the same job, also under concurrent requests. `ctx.idempotencyKey(step)` gives a stable key per job and step for outside APIs (an `Idempotency-Key` header). Fix and follow-up jobs are idempotent too. |
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
-| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `reschedule`, `run-now`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
+| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `reschedule`, `run-now`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). Enqueue with `--idempotency-key` and `--retry` rules. The same commands run in the dashboard's Console. |
 | **Console** | A terminal in the dashboard: type the command line tool's commands (`jobs --status Failed`, `enqueue ...`, `reschedule ...`, `watch`) and get the same output. Only the tool's commands run, never a shell; history, Tab completion, and job ids you can click. Also `POST /console` for scripts. |
-| **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON. |
+| **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON (with retry rules and an idempotency key). Each job shows its retry rules, the rule that matched its last error and its saved progress. A Console page runs the command line tool in the browser. |
 | **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
 | **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python and Go, and a `webhook` handler that keeps your job logic in your own app. |
@@ -150,6 +150,8 @@ z-strawberries job 1cf0d6ef                 # one job: side effects, timeline, c
 z-strawberries watch 1cf0d6ef               # live timeline (Ctrl+C to stop); no id = all jobs
 z-strawberries enqueue imports import_users count=8 delay_ms=400
 z-strawberries enqueue reports slow_report --cron "0 9 * * 1" --tz Asia/Tehran
+z-strawberries enqueue billing bill_customer customer=sara amount=42.00 \
+  --idempotency-key order-1001 --retry "card_declined=fail;network_error=retry:5"
 z-strawberries reschedule 3f2a --at "2026-12-31 18:00" --tz Europe/Berlin
 z-strawberries run-now 3f2a                 # a recurring job keeps its schedule
 z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
@@ -187,6 +189,7 @@ watching all jobs (Ctrl+C to stop)
   `ZSTRAWBERRIES_API_KEY`. On the server itself it picks up the server's own API key, so in
   Docker it works as is: `docker exec zs z-strawberries jobs`.
 - Without arguments (or with `serve`) the binary starts the server, as before.
+- The same commands run in the browser on the dashboard's Console page (see below).
 
 ### Console in the dashboard
 
@@ -525,9 +528,9 @@ expected to be better than on one laptop, but measure on your own hardware.
 
 ```
 shared/      model and API types, compiled for the JVM and for JavaScript
-server/      log store, engine (queues, workers, revert, hub, race, schedule, flows), HTTP API,
-             cluster mode (Raft)
-dashboard/   Laminar dashboard (Scala.js)
+server/      log store, engine (queues, workers, retry policies, saved steps, revert, hub,
+             race, schedule, flows), HTTP API, command line tool and console, cluster mode (Raft)
+dashboard/   Laminar dashboard (Scala.js), including the Console page
 clients/     Ruby, Python and Go clients
 loadtest/    k6 load test
 scripts/     demo script
