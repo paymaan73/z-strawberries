@@ -2,8 +2,9 @@
 // reschedule, topic ...) and see the same output. The server runs each line (POST
 // /console); only the tool's commands run, never a shell. `watch` streams live events
 // here in the page, `clear` empties the screen. Up and down walk the history (kept in the
-// browser), Tab completes a command, Ctrl+C stops a watch, Ctrl+L clears. A job id in
-// the output can be clicked: it runs `job ID`.
+// browser), Tab completes a command (when there is one to complete; otherwise it moves on
+// as usual), Ctrl+C stops a watch, Ctrl+L clears. A job id in the output is a button: it
+// runs `job ID`.
 package zstrawberries.dashboard
 
 import scala.scalajs.js
@@ -15,7 +16,8 @@ object ConsolePage:
   private enum State:
     case Running, Watching, Ok, Failed
 
-  private final case class Entry(id: Int, line: String, output: Var[String], state: Var[State])
+  private final case class Entry(id: Int, line: String, output: Var[String], state: Var[State],
+      note: Var[String] = Var(""))
 
   private val commands = List(
     "help", "queues", "jobs", "job", "stop", "interrupt", "delete", "reschedule", "run-now",
@@ -70,27 +72,33 @@ object ConsolePage:
     def stopWatches(): Unit =
       entries.now().filter(_.state.now() == State.Watching).foreach(_.state.set(State.Ok))
 
-    def complete(): Unit =
+    // The commands Tab can complete to: only while a first word is being typed.
+    def completions: List[String] =
       val text = typed.now()
-      if !text.contains(' ') then
-        commands.filter(_.startsWith(text)) match
-          case one :: Nil => typed.set(one + " "); hint.set("")
-          case Nil        => hint.set("no command starts with that")
-          case many       =>
-            val common = many.reduce((a, b) => a.zip(b).takeWhile(_ == _).map(_._1).mkString)
-            typed.set(common); hint.set(many.mkString("   "))
+      if text.isEmpty || text.contains(' ') then Nil else commands.filter(_.startsWith(text))
+
+    def complete(): Unit =
+      completions match
+        case one :: Nil => typed.set(one + " "); hint.set("")
+        case Nil        => ()
+        case many       =>
+          val common = many.reduce((a, b) => a.zip(b).takeWhile(_ == _).map(_._1).mkString)
+          typed.set(common); hint.set(many.mkString("   "))
 
     val field = input(
       cls := "console-input",
       autoFocus := true,
       spellCheck := false,
       autoComplete := "off",
+      aria.label := "Command",
       placeholder := "type a command, for example: jobs --status Failed   (Tab completes, help lists all)",
       controlled(value <-- typed.signal, onInput.mapToValue --> typed),
       onKeyDown --> { e =>
         e.key match
           case "Enter" => run(typed.now())
-          case "Tab"   => e.preventDefault(); complete()
+          // Tab completes a command being typed; with nothing to complete it moves the
+          // focus on, so the keyboard is never stuck in here.
+          case "Tab" if !e.shiftKey && completions.nonEmpty => e.preventDefault(); complete()
           case "ArrowUp" =>
             e.preventDefault()
             val h = history.now()
@@ -161,9 +169,15 @@ object ConsolePage:
         cls("failed") <-- e.state.signal.map(_ == State.Failed),
         children <-- e.output.signal.map(linked(_, run))
       ),
+      child.maybe <-- e.note.signal.map(n => Option.when(n.nonEmpty)(div(cls := "console-note", n))),
       if e.state.now() == State.Running then
         ServerApi.console(e.line) --> { reply =>
           reply match
+            case Right(r) if r.exitCode != 0 && r.output.startsWith("unknown command") =>
+              // A typo: one line and a hint, not the whole usage text.
+              e.output.set(r.output.linesIterator.nextOption().getOrElse(r.output))
+              e.note.set(suggestion(words.headOption.getOrElse("")))
+              e.state.set(State.Failed)
             case Right(r)  => e.output.set(r.output); e.state.set(if r.exitCode == 0 then State.Ok else State.Failed)
             case Left(err) => e.output.set(err); e.state.set(State.Failed)
           scrollDown()
@@ -179,6 +193,24 @@ object ConsolePage:
         })
     )
 
+  // "did you mean jobs?" for a word close to a command.
+  private def suggestion(word: String): String =
+    val near = commands.map(c => c -> distance(word.toLowerCase, c)).sortBy(_._2).headOption
+      .filter((c, d) => d <= 2 || c.startsWith(word.toLowerCase)).map(_._1)
+    near.fold("Type help for all commands.")(c => s"Did you mean $c?  Type help for all commands.")
+
+  // How many letters must change to turn one word into the other.
+  private def distance(from: String, to: String): Int =
+    var prev = (0 to to.length).toArray
+    for i <- 1 to from.length do
+      val cur = Array.fill(to.length + 1)(0)
+      cur(0) = i
+      for j <- 1 to to.length do
+        val cost = if from.charAt(i - 1) == to.charAt(j - 1) then 0 else 1
+        cur(j) = (prev(j) + 1).min(cur(j - 1) + 1).min(prev(j - 1) + cost)
+      prev = cur
+    prev(to.length)
+
   private def line(ev: TimelineEvent): String =
     s"${Format.clockMillis(ev.at)}  ${ev.jobId.take(8)}  ${ev.kind.toString.padTo(18, ' ')} ${ev.message}"
 
@@ -190,7 +222,7 @@ object ConsolePage:
     val parts = List.newBuilder[Node]
     idPattern.findAllMatchIn(text).foreach { m =>
       if m.start > at then parts += span(text.substring(at, m.start))
-      parts += a(cls := "console-id", title := s"run: job ${m.matched}", m.matched,
+      parts += button(typ := "button", cls := "console-id", title := s"run: job ${m.matched}", m.matched,
         onClick.preventDefault.stopPropagation --> (_ => run(s"job ${m.matched}")))
       at = m.end
     }

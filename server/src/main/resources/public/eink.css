@@ -15,7 +15,7 @@ html:root {
   --e-green: #2E6B34;  --e-green-bg: #D4E3CF;
   --e-blue: #2D4F86;   --e-blue-bg: #D3DBE8;
   --e-teal: #23646B;   --e-teal-bg: #CFE0E0;
-  --e-ochre: #8A6514;  --e-ochre-bg: #EADFC3;
+  --e-ochre: #7A5A12;  --e-ochre-bg: #EADFC3;
   --e-violet: #5B4789; --e-violet-bg: #DCD6E8;
   --e-brown: #7A4A22;  --e-brown-bg: #E6D9CB;
 
@@ -168,3 +168,29 @@ html .segmented { border: 1px solid var(--ink); border-radius: 4px; }
 html .seg { background: var(--sheet); color: var(--ink); border-right: 1px solid var(--ink); }
 html .seg.on { background: var(--ink); color: var(--sheet); }
 html .chart .area { fill: none; }
+
+/* Focus: one solid ink ring for everything that can be reached with Tab. Inside the dark
+   console it is light; on segmented buttons it sits inside, so it is not cut off. */
+html :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+html .seg:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+html .top nav a:focus-visible { outline-offset: -2px; }
+html .console :focus-visible { outline-color: #ECEAE3; }
+html .console-input:focus, html .console-input:focus-visible { outline: none; border: 0; }
+html .console-input::placeholder { color: #9A958C; }
+
+/* Disabled buttons: grey, but still readable. */
+html .button:disabled, html .button.primary:disabled, html .button.danger:disabled {
+  opacity: 1; color: #5E5C57; background: var(--tint); border-color: var(--rule);
+}
+
+/* Notices, toasts, loading and error states. */
+html .message.ok { background: var(--e-green-bg); color: var(--e-green); border: 1px solid var(--e-green); }
+html .toast.ok { background: var(--e-green); color: var(--sheet); }
+html .toast.error { background: var(--e-red); color: #FFF; }
+html .offline-banner { background: var(--e-ochre-bg); color: #3D2C06; border-bottom: 2px solid var(--e-ochre); }
+html .skeleton { background: var(--tint); border: 1px dashed var(--rule); border-radius: 4px; }
+html .error-state { background: var(--sheet); border: 1px solid var(--e-red); border-left-width: 4px; border-radius: 4px; }
+html .error-state .error-title { color: var(--e-red); }
+html .rule-row { border-color: var(--rule); border-radius: 4px; background: var(--sheet); }
+html .undo-notneeded { --status-color: #4A4A48; --status-bg: #DEDCD5; }
+html .undo-undone { --status-color: var(--e-violet); --status-bg: var(--e-violet-bg); }

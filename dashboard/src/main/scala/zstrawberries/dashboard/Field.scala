@@ -8,6 +8,10 @@ object Field:
   def apply(caption: String, hint: String, input: HtmlElement): HtmlElement =
     label(cls := "field", span(cls := "field-caption", caption), input, small(hint))
 
+  /** A caption over a group of inputs (a payload editor, the retry rules, the timing). */
+  def group(caption: String, content: Modifier[HtmlElement]*): HtmlElement =
+    fieldSet(cls := "field", legend(cls := "field-caption", caption), content)
+
   /** A one-line text box that keeps its text in `text`. */
   def textBox(text: Var[String], example: String): HtmlElement =
     input(

@@ -12,13 +12,17 @@ object Badge:
   def named(statusName: String): HtmlElement =
     span(cls := s"badge status-${statusName.toLowerCase}", statusName)
 
-  def undo(u: UndoStatus): HtmlElement =
-    val text = u match
-      case UndoStatus.NotNeeded  => "nothing to undo"
-      case UndoStatus.Pending    => "undo pending"
-      case UndoStatus.Undone     => "undone"
-      case UndoStatus.UndoFailed => "undo failed"
-    span(cls := s"badge undo-${u.toString.toLowerCase}", text)
+  /** The undo state of a side effect. "Pending" means it was not undone (yet): on a running
+    * job it can still be undone by Stop; on a finished job it simply stays. */
+  def undo(u: UndoStatus, running: Boolean): HtmlElement =
+    val (text, css, tip) = u match
+      case UndoStatus.NotNeeded  => ("nothing to undo", "notneeded", "This side effect has no undo step.")
+      case UndoStatus.Pending if running =>
+        ("can be undone", "notneeded", "Stop and revert would undo it; Interrupt would keep it.")
+      case UndoStatus.Pending    => ("not undone", "notneeded", "It was kept; nothing is waiting to undo it.")
+      case UndoStatus.Undone     => ("undone", "undone", "It was undone when the job was stopped.")
+      case UndoStatus.UndoFailed => ("undo failed", "undofailed", "Undoing it failed; check it by hand.")
+    span(cls := s"badge undo-$css", title := tip, text)
 
   /** ok / failed for one side effect. */
   def result(ok: Boolean): HtmlElement =
