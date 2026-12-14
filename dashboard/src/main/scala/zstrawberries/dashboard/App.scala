@@ -28,3 +28,4 @@ object App:
       case Page.Enqueue       => EnqueuePage.view
       case Page.Console       => ConsolePage.view
       case Page.Backups       => BackupPage.view
+      case Page.Projects      => ProjectsPage.view

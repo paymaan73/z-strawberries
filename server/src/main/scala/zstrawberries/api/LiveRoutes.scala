@@ -29,8 +29,8 @@ object LiveRoutes:
     Routes(Endpoints.system.implement(_ => monitor.info))
 
   /** POST /console: a command line tool command, run by this node against itself. */
-  def console(self: String, serverKey: Option[String]): Routes[zio.http.Client, Response] =
-    Routes(Endpoints.console.implement(req => zstrawberries.cli.Cli.console(req.line, self, serverKey)))
+  def console(self: String, serverKey: Option[String], project: String): Routes[zio.http.Client, Response] =
+    Routes(Endpoints.console.implement(req => zstrawberries.cli.Cli.console(req.line, self, serverKey, project)))
 
   val metrics: Routes[PrometheusPublisher, Response] =
     Routes(

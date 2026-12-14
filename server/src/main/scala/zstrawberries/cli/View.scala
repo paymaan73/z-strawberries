@@ -18,6 +18,34 @@ object View:
       }
     )
 
+  def org(o: OrgInfo): String =
+    val where = if o.cluster then "cluster" else "single server"
+    s"organization ${o.name} (${o.title}), $where, ${o.projects.size} project(s)\n\n${projects(o.projects)}"
+
+  def projects(list: List[ProjectInfo]): String =
+    render(
+      List("PROJECT", "TITLE", "JOBS", "UNFINISHED", "RUNNING", "LEADER", "QUEUES"),
+      list.map(p => List(p.name, p.title, p.jobs.toString, p.unfinished.toString, p.running.toString,
+        p.leader.getOrElse("-"), p.queues.map(_.name).mkString(", ") match { case "" => "-"; case s => s }))
+    )
+
+  def project(p: ProjectInfo): String =
+    val head = List(
+      "project"    -> p.name,
+      "title"      -> p.title,
+      "created"    -> date(p.createdAt),
+      "jobs"       -> s"${p.jobs} (${p.unfinished} unfinished, ${p.running} running)",
+      "queues from" -> (if p.builtIn then "the server's code" else "this project's settings"),
+      "leader"     -> p.leader.getOrElse("this server")
+    ).map((k, v) => s"${k.padTo(12, ' ')}$v").mkString("\n")
+    val queues = render(
+      List("QUEUE", "LANES", "LIMIT", "WHEN FULL", "ATTEMPTS", "BACKOFF", "TIMEOUT", "KEY FIELD"),
+      p.queues.map(q => List(q.name, q.partitions.toString, q.capacity.fold("unbounded")(_.toString),
+        q.strategy.toString, q.maxAttempts.toString, s"${q.backoffMillis} ms", s"${q.timeoutSeconds} s",
+        q.keyField.getOrElse("-")))
+    )
+    s"$head\n\n$queues"
+
   def jobs(list: List[Job]): String =
     render(
       List("ID", "QUEUE", "HANDLER", "STATUS", "PROGRESS", "KEY", "UPDATED"),

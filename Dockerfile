@@ -3,11 +3,17 @@
 # Then:                      docker build -t z-strawberries .
 # Run with a volume:         docker run -d --name zs -p 8080:8080 -v zs-data:/data z-strawberries
 # Command line tool:         docker exec zs z-strawberries jobs
+# The organization is fixed per image (or per container with -e ZSTRAWBERRIES_ORG=...):
+#   docker build --build-arg ZSTRAWBERRIES_ORG=acme --build-arg ZSTRAWBERRIES_ORG_TITLE="Acme Inc" .
 FROM eclipse-temurin:21-jre
+ARG ZSTRAWBERRIES_ORG=default
+ARG ZSTRAWBERRIES_ORG_TITLE=
 WORKDIR /app
 COPY server/target/universal/stage /app
 COPY dashboard/target/scala-3.3.7/dashboard-fastopt/main.js /app/dashboard/main.js
-ENV ZSTRAWBERRIES_DATA_DIR=/data \
+ENV ZSTRAWBERRIES_ORG=$ZSTRAWBERRIES_ORG \
+    ZSTRAWBERRIES_ORG_TITLE=$ZSTRAWBERRIES_ORG_TITLE \
+    ZSTRAWBERRIES_DATA_DIR=/data \
     ZSTRAWBERRIES_DASHBOARD_JS=/app/dashboard/main.js \
     ZSTRAWBERRIES_PORT=8080 \
     PATH=/app/bin:$PATH

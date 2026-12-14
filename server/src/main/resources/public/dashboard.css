@@ -490,3 +490,58 @@ tr.edit-row td { padding-top: 0; background: none; }
 .bk-choose th:first-child, .bk-choose td:first-child { width: 1%; padding-left: 16px; padding-right: 4px; }
 .bk-choose input[type=radio], .bk-agree input[type=checkbox] { padding: 0; border: 0; min-width: 0; }
 .bk-agree { justify-content: flex-start; flex: 1; }
+
+/* Project switcher (header) */
+.project-switch { display: flex; align-items: center; gap: 6px; margin: 0 14px 0 6px; padding: 3px 4px 3px 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: #FFFBF9; }
+.project-label { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.project-switch select { min-width: 0; max-width: 200px; border: 0; background: transparent; padding: 3px 4px;
+  font-weight: 600; font-size: 13.5px; }
+.project-manage { font-size: 12.5px; color: var(--muted); padding: 3px 8px; border-left: 1px solid var(--line); }
+
+/* Organizations and projects */
+.pj-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.pj-current { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; background: white;
+  border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; white-space: nowrap; }
+.pj-orgs { display: flex; flex-direction: column; gap: 16px; margin-top: 8px; }
+.pj-org-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.pj-org-head > div { display: flex; align-items: baseline; gap: 10px; }
+.pj-org-head h2 { margin: 0; font-size: 18px; }
+.mono { font-family: ui-monospace, Menlo, monospace; }
+.pj-projects { display: flex; flex-direction: column; gap: 10px; }
+.pj-project { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: #FFFDFC; }
+.pj-project.current { border-color: var(--red); box-shadow: 0 0 0 3px #FCE3E7; }
+.pj-project-main { display: grid; grid-template-columns: minmax(220px, 1.4fr) 2fr auto; gap: 16px; align-items: center; }
+.pj-name { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.pj-badge { font-size: 11.5px; font-weight: 600; background: #FCE3E7; color: var(--red-dark); border-radius: 99px; padding: 1px 8px; }
+.pj-badge.plain { background: var(--cream); color: #8A5A2B; }
+.pj-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pj-stat { display: flex; flex-direction: column; background: white; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+.pj-stat strong { font-size: 17px; }
+.pj-stat span { font-size: 12px; color: var(--muted); }
+.pj-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+.button.danger-outline { color: var(--red-dark); border-color: #F3B9C2; background: white; }
+.button.danger-outline:hover { background: #FCE3E7; }
+.pj-queues { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.pj-queue { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: white; border: 1px solid var(--line);
+  border-radius: 8px; padding: 2px 8px; }
+.pj-editor { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
+.pj-editor-foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 10px; }
+.pj-forms { display: grid; grid-template-columns: 1fr 2fr; gap: 16px; margin-top: 16px; align-items: start; }
+.pj-form h2 { margin: 0 0 2px; font-size: 17px; }
+.pj-form h3 { margin: 14px 0 6px; font-size: 14px; }
+.pj-form .field { margin-bottom: 10px; }
+.pj-form .field input, .pj-form .field select { width: 100%; box-sizing: border-box; min-width: 0; }
+.pj-qtable table { width: 100%; }
+.pj-qtable td { padding: 4px 4px; }
+.pj-qtable input, .pj-qtable select { min-width: 0; width: 100%; box-sizing: border-box; }
+.pj-qtable td:first-child { width: 30%; }
+.pj-qtable > .button { margin: 6px 0 12px; }
+@media (max-width: 1000px) {
+  .pj-project-main, .pj-forms { grid-template-columns: 1fr; }
+  .pj-actions { justify-content: flex-start; }
+  .pj-head { flex-direction: column; }
+  .pj-current { align-items: flex-start; }
+}
+.pj-forms.one { grid-template-columns: 1fr; }
+.pj-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

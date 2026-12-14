@@ -58,7 +58,7 @@ object ApiSpec extends ZIOSpecDefault:
           engine <- TestKit.engine(setup)
           port   <- Server.install(ApiRoutes.routes(engine))
           self    = s"http://127.0.0.1:$port"
-          console = LiveRoutes.console(self, None)
+          console = LiveRoutes.console(self, None, "default")
           run     = (line: String) => Server.install(console) *>
                       ZIO.serviceWithZIO[Client](c => ZIO.scoped(c.batched(
                         Request.post(s"$self/console", Body.fromString(ConsoleRequest(line).toJson)))
