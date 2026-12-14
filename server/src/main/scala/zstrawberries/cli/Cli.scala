@@ -1,0 +1,163 @@
+// The command line tool: everything the dashboard does, from a terminal.
+//   z-strawberries jobs --status Running
+//   z-strawberries job 1cf0d6ef
+//   z-strawberries stop 1cf0d6ef
+//   z-strawberries watch 1cf0d6ef        (live timeline)
+// Without a command, `z-strawberries` starts the server (see Main).
+package zstrawberries.cli
+
+import java.time.{LocalDateTime, ZoneId}
+import zio.*
+import zio.http.Client
+import zio.json.*
+import zstrawberries.model.*
+
+object Cli:
+  val usage: String =
+    """Usage: z-strawberries <command> [arguments] [--url URL] [--json]
+      |       z-strawberries            start the server
+      |
+      |Jobs
+      |  jobs [--queue Q] [--status S] [--limit N]   newest jobs first
+      |  job ID                                      details: side effects, timeline, children
+      |  watch [ID]                                  live timeline of one job or of all jobs
+      |  enqueue QUEUE HANDLER [k=v ...] [--key K] [--delay SEC] [--at "YYYY-MM-DD HH:MM"]
+      |          [--every SEC] [--cron "M H D M W"]   enqueue or schedule a job
+      |  stop ID                                     interrupt and revert its side effects
+      |  interrupt ID                                interrupt and keep its side effects
+      |  delete ID                                   delete a job that is not running
+      |  scheduled                                   jobs waiting for their time
+      |
+      |Server
+      |  queues                                      queues, lanes and job counts
+      |  topics                                      hub topics and their subscribers
+      |  publish TOPIC [k=v ...]                     publish an event to a topic
+      |  handlers                                    job handler names
+      |  cluster                                     this node's role in a cluster
+      |
+      |ID may be the first characters of a job id, as shown by `jobs`.
+      |The server is $ZSTRAWBERRIES_URL (default http://localhost:8080). The API key is
+      |$ZSTRAWBERRIES_API_KEY, or else the first of the server's own keys
+      |($ZSTRAWBERRIES_API_KEYS / _FILE), so it works as is next to the server.
+      |--json prints the server's raw answer, for scripts.""".stripMargin
+
+  /** Runs one command and returns the process exit code. */
+  def run(args: List[String], defaultUrl: String, serverKey: Option[String] = None): URIO[Client, Int] =
+    val (options, flags, words) = parse(args)
+    val url    = options.get("url").orElse(sys.env.get("ZSTRAWBERRIES_URL")).getOrElse(defaultUrl)
+    // On the server's own machine (or container) the server's key works without setup.
+    val key    = sys.env.get("ZSTRAWBERRIES_API_KEY").filter(_.nonEmpty).orElse(serverKey)
+    val json   = flags.contains("json")
+    ZIO.serviceWithZIO[Client] { client =>
+      val api = CliApi(url, key, client)
+      command(api, words, options, json)
+        .foldZIO(
+          e => Console.printLineError(e.message).orDie.as(e.code),
+          out => ZIO.when(out.nonEmpty)(Console.printLine(out).orDie).as(0)
+        )
+    }
+
+  private def command(api: CliApi, words: List[String], o: Map[String, String], json: Boolean) =
+    def raw(text: IO[CliError, String])(pretty: String => IO[CliError, String]) =
+      if json then text else text.flatMap(pretty)
+    words match
+      case Nil | "help" :: _ => ZIO.succeed(usage)
+      case "queues" :: Nil =>
+        raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
+      case "jobs" :: Nil =>
+        val query = List("queue", "status", "limit").flatMap(k => o.get(k).map(v => s"$k=$v"))
+        raw(api.get("/jobs" + query.mkString("?", "&", "").stripSuffix("?")))(t =>
+          api.as[List[Job]](t).map(View.jobs))
+      case "job" :: id :: Nil =>
+        resolve(api, id).flatMap(full => raw(api.get(s"/jobs/$full"))(t => api.as[JobDetails](t).map(View.job)))
+      case "stop" :: id :: Nil      => action(api, id, "stop", json)
+      case "interrupt" :: id :: Nil => action(api, id, "interrupt", json)
+      case "delete" :: id :: Nil =>
+        resolve(api, id).flatMap(full => raw(api.delete(s"/jobs/$full"))(t => api.as[Ack](t).map(_.message)))
+      case "enqueue" :: queue :: handler :: pairs =>
+        for
+          body <- enqueueRequest(queue, handler, pairs, o)
+          out  <- raw(api.post("/jobs", body.toJson))(t => api.as[Job](t).map(View.enqueued))
+        yield out
+      case "scheduled" :: Nil =>
+        raw(api.get("/jobs?status=Scheduled&limit=100000"))(t => api.as[List[Job]](t).map(View.scheduled))
+      case "topics" :: Nil =>
+        raw(api.get("/topics"))(t => api.as[List[TopicInfo]](t).map(View.topics))
+      case "publish" :: topic :: pairs =>
+        payload(pairs).flatMap { p =>
+          raw(api.post(s"/topics/$topic/publish", PublishRequest(p).toJson))(t =>
+            api.as[PublishResponse](t).map(r => s"published to ${r.topic}: ${r.subscribers.mkString(", ")}"))
+        }
+      case "handlers" :: Nil =>
+        raw(api.get("/handlers"))(t => api.as[List[String]](t).map(_.mkString("\n")))
+      case "cluster" :: Nil =>
+        api.get("/cluster").map(t => if json then t else View.cluster(t)).catchSome {
+          case CliError(m, _) if m.startsWith("404") => ZIO.succeed("single-node mode (no cluster)")
+        }
+      case "watch" :: rest if rest.size <= 1 =>
+        for
+          id   <- ZIO.foreach(rest.headOption)(resolve(api, _))
+          path  = id.fold("/events")(i => s"/events?job=$i")
+          _    <- Console.printLine(s"watching ${id.getOrElse("all jobs")} (Ctrl+C to stop)").orDie
+          _    <- api.stream(path) { data =>
+                    val line = if json then data else data.fromJson[TimelineEvent].fold(_ => data, View.event)
+                    Console.printLine(line).orDie
+                  }
+        yield ""
+      case other =>
+        ZIO.fail(CliError(s"unknown command: ${other.mkString(" ")}\n\n$usage", code = 2))
+
+  // Stop or interrupt, then show the job with its side effects (what was undone or kept).
+  private def action(api: CliApi, id: String, verb: String, json: Boolean) =
+    for
+      full    <- resolve(api, id)
+      job     <- api.post(s"/jobs/$full/$verb")
+      details <- api.get(s"/jobs/$full")
+      out     <- if json then ZIO.succeed(job) else api.as[JobDetails](details).map(View.job)
+    yield out
+
+  /** A full job id, from the id itself or its first characters. */
+  private def resolve(api: CliApi, id: String): IO[CliError, String] =
+    if id.length >= 36 then ZIO.succeed(id)
+    else
+      api.get("/jobs?limit=100000").flatMap(api.as[List[Job]]).flatMap { jobs =>
+        jobs.map(_.id).filter(_.startsWith(id)) match
+          case List(one) => ZIO.succeed(one)
+          case Nil       => ZIO.fail(CliError(s"404: no job id starts with '$id'"))
+          case many      => ZIO.fail(CliError(s"'$id' matches ${many.size} jobs; type more characters"))
+      }
+
+  private def enqueueRequest(queue: String, handler: String, pairs: List[String], o: Map[String, String]) =
+    for
+      p     <- payload(pairs)
+      delay <- number(o, "delay")
+      every <- number(o, "every")
+      at    <- ZIO.foreach(o.get("at"))(text =>
+                 ZIO.attempt(LocalDateTime.parse(text.replace(' ', 'T')).atZone(ZoneId.systemDefault()))
+                   .mapBoth(_ => CliError(s"--at '$text' should look like 2026-12-31 09:30", 2), _.toInstant.toEpochMilli))
+    yield EnqueueRequest(queue, handler, p, o.get("key"), delay, at, every, o.get("cron"))
+
+  private def number(o: Map[String, String], name: String): IO[CliError, Option[Long]] =
+    ZIO.foreach(o.get(name))(v => ZIO.fromOption(v.toLongOption).orElseFail(CliError(s"--$name needs a number", 2)))
+
+  private def payload(pairs: List[String]): IO[CliError, Map[String, String]] =
+    ZIO.foreach(pairs) { pair =>
+      pair.split("=", 2) match
+        case Array(k, v) if k.nonEmpty => ZIO.succeed(k -> v)
+        case _                         => ZIO.fail(CliError(s"'$pair' should look like key=value", 2))
+    }.map(_.toMap)
+
+  // --name value options, --json style flags, and the remaining words.
+  private val flagNames = Set("json")
+
+  private def parse(args: List[String]): (Map[String, String], Set[String], List[String]) =
+    @annotation.tailrec
+    def loop(rest: List[String], o: Map[String, String], f: Set[String], w: List[String])
+        : (Map[String, String], Set[String], List[String]) =
+      rest match
+        case flag :: tail if flag.startsWith("--") && flagNames(flag.drop(2)) =>
+          loop(tail, o, f + flag.drop(2), w)
+        case name :: value :: tail if name.startsWith("--") => loop(tail, o + (name.drop(2) -> value), f, w)
+        case word :: tail                                    => loop(tail, o, f, w :+ word)
+        case Nil                                             => (o, f, w)
+    loop(args, Map.empty, Set.empty, Nil)
