@@ -77,6 +77,30 @@ object Endpoints:
       Doc.p("This server's version, uptime and resource usage (CPU, memory, threads, disk), " +
         "with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers.")
 
+  val backup =
+    Endpoint(Method.GET / "backup")
+      .query(HttpCodec.query[String]("queue").optional)
+      .out[Backup]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("Everything the server knows, as one JSON document: every job (any status, with " +
+        "its payload, attempts, retry rules, saved steps and idempotency key), its timeline and " +
+        "side effects, and the hub topics. With queue: only that queue's jobs (no topics). Keep " +
+        "the answer as a file; POST /restore brings the state back.")
+
+  val restore =
+    Endpoint(Method.POST / "restore")
+      .query(HttpCodec.query[String]("queue").optional)
+      .in[Backup]
+      .out[RestoreResult]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("Makes the server, or one queue, exactly as it was in a backup from GET /backup. " +
+        "The jobs there now are removed (waiting ones leave their lanes, running ones are " +
+        "interrupted), the backup's jobs, timelines and side effects are stored, and unfinished " +
+        "jobs go on: enqueued and running ones are enqueued again (running ones go on after their " +
+        "saved steps), scheduled ones wait for their time. A whole-server backup also replaces the " +
+        "topics. With queue: only that queue's part of the backup. 400 when the backup has jobs " +
+        "of queues or handlers this server does not have; then nothing changes.")
+
   val console =
     Endpoint(Method.POST / "console")
       .in[ConsoleRequest]
@@ -160,7 +184,7 @@ object Endpoints:
       ?? Doc.p("A parent job that runs after all its children succeeded.")
 
   val all = List(
-    system, console,
+    system, console, backup, restore,
     enqueue, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
     listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,
     addSubscriber, updateSubscriber, removeSubscriber, publish, race, flow

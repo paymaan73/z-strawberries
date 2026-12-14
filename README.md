@@ -61,7 +61,8 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON (with retry rules and an idempotency key). Each job shows its retry rules, the rule that matched its last error and its saved progress. A Console page runs the command line tool in the browser. |
 | **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
-| **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python and Go, and a `webhook` handler that keeps your job logic in your own app. |
+| **Backup and restore** | Download the whole state, or one queue, as one JSON file: every job in any status with its payload, attempts, saved steps, timeline and side effects, and the hub topics. Restoring it makes the server (or the queue) exactly as it was; unfinished jobs go on by themselves (running ones after their last saved step). From the dashboard, the command line or the API. |
+| **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python, Node.js and Go, and a `webhook` handler that keeps your job logic in your own app. |
 | **Cluster (HA)** | Run 3 or 5 nodes with `ZSTRAWBERRIES_CLUSTER`. Raft (Apache Ratis) replicates every change to a majority before it is acknowledged; if the leader dies, another node takes over within seconds and finishes its jobs. Call any node. |
 | **Durability** | Append-only log, group commit with one fsync per batch, snapshots, compaction, retention, crash recovery. |
 
@@ -91,6 +92,10 @@ the worker in the middle of a step. z-strawberries is built around that moment:
       <sub><b>New job:</b> pick queue and handler, fill the payload as fields, run now, later, repeated or on cron.</sub></td>
     <td><img src="docs/images/topics.png" alt="Topics"><br>
       <sub><b>Hub topics:</b> add, change and remove subscribers, publish an event, see the jobs it created.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/backup.png" alt="Backup"><br>
+      <sub><b>Backup and restore:</b> download everything or one queue; pick a backup file, see what is in it, restore all of it or one queue.</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/images/console.png" alt="Console"><br>
@@ -165,6 +170,8 @@ z-strawberries unsubscribe order_paid receipt
 z-strawberries topic order_paid             # subscribers and the jobs its events created
 z-strawberries publish order_paid order=1001 email=a@b.c
 z-strawberries scheduled
+z-strawberries backup --out backup.json      # everything; --queue billing for one queue
+z-strawberries restore backup.json --yes    # exactly as in the backup
 z-strawberries help
 ```
 
@@ -190,6 +197,43 @@ watching all jobs (Ctrl+C to stop)
   Docker it works as is: `docker exec zs z-strawberries jobs`.
 - Without arguments (or with `serve`) the binary starts the server, as before.
 - The same commands run in the browser on the dashboard's Console page (see below).
+
+### Backup and restore
+
+A backup is one JSON file with everything the server knows, or one queue's part of it:
+every job in any status (with payload, attempts, retry rules, saved steps and idempotency
+key), its timeline and its side effects, and for the whole server the hub topics.
+
+```bash
+z-strawberries backup --out backup.json                 # the whole server
+z-strawberries backup --queue billing --out billing.json
+z-strawberries restore backup.json --yes                # the whole server, as in the file
+z-strawberries restore backup.json --queue billing --yes  # only one queue of a full backup
+curl -o backup.json localhost:8080/backup               # the same over HTTP
+curl -X POST localhost:8080/restore -H 'Content-Type: application/json' --data-binary @backup.json
+```
+
+Or use the **Backup** page of the dashboard: download everything or one queue, then pick a
+file to see what is in it (jobs by status, events, side effects, topics) and restore all of
+it or one of its queues.
+
+A restore makes the server (or the queue) exactly as it was in the backup:
+
+1. The jobs there now go: waiting ones leave their lanes, scheduled ones stop waiting,
+   running ones are interrupted (their side effects stay), and all of them are deleted.
+2. The backup's jobs, timelines and side effects are stored as they were; a whole-server
+   backup also replaces the topics. Idempotency keys come back too.
+3. Unfinished jobs go on by themselves, as after a restart: enqueued ones are back in their
+   queue, scheduled ones wait for their time (recurring ones keep their schedule), flow
+   parents wait for their children, and jobs that were running are enqueued again and go
+   on after their last saved step (`ctx.step`).
+
+Nothing changes if the backup does not fit: jobs of queues this server does not have, or
+unfinished jobs of unknown handlers, are refused with `400`. Only one restore runs at a
+time. A restore does not touch your application's own database: handlers that may run twice
+should be idempotent (see [Retries, resuming and idempotency](#retries-resuming-and-idempotency)).
+Backup and restore work in single-server mode; a cluster already keeps a copy on every node.
+Request bodies are limited to `ZSTRAWBERRIES_MAX_BODY_MB` (default 256 MB).
 
 ### Console in the dashboard
 
@@ -367,7 +411,8 @@ z-strawberries enqueue billing bill_customer customer=sara amount=42.00 \
 
 z-strawberries is a plain JSON-over-HTTP service, so any language or framework can enqueue,
 inspect, stop and delete jobs: Rails, Django, FastAPI, Go, Node.js, PHP, Java and so on.
-Ready-made clients with no third-party dependencies are included for Ruby, Python and Go;
+Ready-made clients with no third-party dependencies are included for Ruby, Python, Node.js
+and Go;
 for anything else, call the [HTTP API](docs/api.md) directly (`/openapi.json` can also
 generate a client).
 
@@ -433,6 +478,80 @@ def sync_user():
     return "", 200                       # any 2xx = done; anything else = retry
 ```
 
+### Node.js
+
+`clients/node/z-strawberries.mjs` is one file with no dependencies: it uses the `fetch`
+built into Node.js 18 and later (it also works in Deno, Bun and browsers). Copy it into
+your project, or add the folder as a local package (`npm install ./clients/node`).
+
+```js
+import { Client, Conflict } from "./z-strawberries.mjs"; // or "z-strawberries-client"
+
+const zs = new Client(); // ZSTRAWBERRIES_URL and ZSTRAWBERRIES_API_KEY, or { baseUrl, apiKey }
+
+const job = await zs.enqueue("emails", "send_email", { to: user.email, app_id: app.id });
+await zs.publish("user_signed_up", { email: user.email, app_id: app.id });
+
+// Charge an order at most once; a declined card does not retry, the customer gets an email.
+await zs.enqueue("billing", "bill_customer", { customer: order.customerId, amount: order.total }, {
+  idempotencyKey: `order-${order.id}`,
+  retry: [{ error: "card_declined", action: "Fail",
+            followUp: { queue: "emails", handler: "send_email", payload: { template: "payment_failed" } } }],
+});
+
+// Every Monday 09:00 in Tehran; later moved to a time in Berlin.
+const report = await zs.enqueue("reports", "slow_report", {}, { cron: "0 9 * * 1", timeZone: "Asia/Tehran" });
+await zs.reschedule(report.id, { runAtLocal: "2027-01-04 08:00", timeZone: "Europe/Berlin" });
+
+await zs.stop(job.id); // revert what the job did
+try {
+  await zs.delete(job.id);
+} catch (e) {
+  if (!(e instanceof Conflict)) throw e; // still running: stop or interrupt it first
+}
+
+// Live timeline events until aborted.
+for await (const event of zs.events({ job: job.id, signal: AbortSignal.timeout(10_000) })) {
+  console.log(event.kind, event.message);
+}
+
+// A backup kept as a file, and brought back.
+import { writeFile, readFile } from "node:fs/promises";
+await writeFile("backup.json", JSON.stringify(await zs.backup()));
+await zs.restore(await readFile("backup.json", "utf8"));
+```
+
+| Method | HTTP |
+|---|---|
+| `enqueue(queue, handler, payload, { key, delaySeconds, runAt, runAtLocal, everySeconds, cron, timeZone, idempotencyKey, retry })` | `POST /jobs` |
+| `reschedule(id, timing)`, `runNow(id)` | `POST /jobs/{id}/reschedule`, `/run-now` |
+| `job(id)`, `jobs({ queue, status, limit })` | `GET /jobs/{id}`, `GET /jobs` |
+| `stop(id)`, `interrupt(id)`, `delete(id)` | `POST .../stop`, `.../interrupt`, `DELETE` |
+| `publish(topic, payload)`, `topics()` | `POST /topics/{name}/publish`, `GET /topics` |
+| `race(a, b)`, `flow(parent, children)` | `POST /races`, `POST /flows` |
+| `queues()`, `system()`, `console(line)` | `GET /queues`, `GET /system`, `POST /console` |
+| `backup({ queue })`, `restore(backup, { queue })` | `GET /backup`, `POST /restore` |
+| `events({ job, signal })` | `GET /events` (an async iterator) |
+
+Errors are thrown as `ZsError` with `status` and `serverMessage`, or as one of its
+subclasses `Unauthorized` (401), `NotFound` (404), `Conflict` (409) and `Rejected` (429).
+
+Job logic can also stay in a Node.js app: the `webhook` handler POSTs the payload to it.
+
+```js
+import express from "express";
+const app = express().use(express.json());
+app.post("/jobs/sync-user", async (req, res) => {
+  const { user_id, job_id } = req.body; // the payload plus "job_id"
+  try {
+    await crm.push(user_id, { idempotencyKey: job_id });
+    res.sendStatus(200);
+  } catch (e) {
+    res.status(502).send(e.message); // non-2xx = the attempt failed, the retry rules decide
+  }
+});
+```
+
 ### Go
 
 ```go
@@ -479,10 +598,11 @@ curl -X POST http://localhost:8080/jobs -H 'Content-Type: application/json' \
 
 Every client reads the server URL from `ZSTRAWBERRIES_URL` and the API key from
 `ZSTRAWBERRIES_API_KEY`, or takes them as arguments (`api_key:` in Ruby, `api_key=` in
-Python, `Client.APIKey` in Go). A missing or wrong key raises `Unauthorized` (Ruby, Python)
-or matches `zs.IsUnauthorized(err)` (Go).
+Python, `{ apiKey }` in Node.js, `Client.APIKey` in Go). A missing or wrong key raises
+`Unauthorized` (Ruby, Python, Node.js) or matches `zs.IsUnauthorized(err)` (Go).
 
-Each client folder has a runnable example (`example.rb`, `example.py`, `example/main.go`)
+Each client folder has a runnable example (`example.rb`, `example.py`, `example.mjs`,
+`example/main.go`)
 that exercises enqueue, the 409 on delete, stop with revert and the hub.
 
 ## Performance
@@ -531,7 +651,7 @@ shared/      model and API types, compiled for the JVM and for JavaScript
 server/      log store, engine (queues, workers, retry policies, saved steps, revert, hub,
              race, schedule, flows), HTTP API, command line tool and console, cluster mode (Raft)
 dashboard/   Laminar dashboard (Scala.js), including the Console page
-clients/     Ruby, Python and Go clients
+clients/     Ruby, Python, Node.js and Go clients
 loadtest/    k6 load test
 scripts/     demo script
 docs/        documentation

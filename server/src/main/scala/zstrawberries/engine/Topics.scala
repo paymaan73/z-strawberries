@@ -101,6 +101,14 @@ final class Topics private (
       yield Live(t.info.copy(subscribers = t.info.subscribers.filterNot(_.name == subscriber)), t.hub, t.listeners - subscriber)
     }
 
+  /** Replaces every topic with these (a restore): the old ones stop, the new ones start. */
+  def replaceAll(list: List[TopicInfo]): IO[ApiError, Int] =
+    for
+      old <- infos
+      _   <- ZIO.foreachDiscard(old)(t => delete(t.name))
+      _   <- ZIO.foreachDiscard(list)(t => create(TopicRequest(t.name, t.description, t.subscribers)))
+    yield list.size
+
   // One change at a time: the new topic is stored before it is used.
   private def change(name: String)(f: Live => IO[ApiError, Live]): IO[ApiError, TopicInfo] =
     live.modifyZIO { all =>

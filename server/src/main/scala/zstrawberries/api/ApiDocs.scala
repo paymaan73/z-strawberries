@@ -30,6 +30,8 @@ object ApiDocs:
     ("/jobs/{id}/reschedule", "post")-> Op("Jobs", "rescheduleJob", "Give a scheduled job a new time"),
     ("/jobs/{id}/run-now", "post")  -> Op("Jobs", "runNow", "Run a scheduled job now"),
     ("/system", "get")              -> Op("Monitoring", "getSystem", "Server version, uptime and resource usage"),
+    ("/backup", "get")              -> Op("Backup", "backup", "Download a backup of the server or one queue"),
+    ("/restore", "post")            -> Op("Backup", "restore", "Restore a backup"),
     ("/console", "post")            -> Op("Monitoring", "runConsoleCommand", "Run a command line tool command"),
     ("/queues", "get")              -> Op("Queues", "listQueues", "List queues with their load"),
     ("/handlers", "get")            -> Op("Queues", "listHandlers", "List job handler names"),
@@ -85,7 +87,8 @@ object ApiDocs:
     tag("Queues", "Queues, their lanes and load, and the job handlers the server knows."),
     tag("Topics", "The hub: one published event becomes a job for every subscriber. Topics and subscribers can be created, changed and removed at any time; changes are stored and survive restarts."),
     tag("Workflows", "Races (first to succeed wins) and flows (a parent after its children)."),
-    tag("Monitoring", "Server resource usage, live events and Prometheus metrics.")
+    tag("Monitoring", "Server resource usage, live events and Prometheus metrics."),
+    tag("Backup", "Save the whole state (or one queue) as a file and bring it back exactly.")
   )
 
   private def tag(name: String, text: String) =
