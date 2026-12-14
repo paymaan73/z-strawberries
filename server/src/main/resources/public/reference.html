@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API reference - z-strawberries</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/reference.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/icon.svg" alt="">z-strawberries</a>
+    <span class="crumb">API reference</span>
+    <span class="version" id="version"></span>
+    <span class="spacer"></span>
+    <label>Project <input class="project" id="project" placeholder="default" autocomplete="off" spellcheck="false"></label>
+    <label>API key <input class="key" id="key" type="password" placeholder="only if the server has keys" autocomplete="off"></label>
+    <nav><a href="/">Dashboard</a><a href="/openapi.json">openapi.json</a></nav>
+  </header>
+  <div class="layout">
+    <aside class="side" id="side">
+      <input class="search" id="search" placeholder="Search the API" aria-label="Search the API">
+    </aside>
+    <main id="main"><p style="padding:48px">Loading the API description...</p></main>
+  </div>
+  <script src="/reference.js"></script>
+</body>
+</html>

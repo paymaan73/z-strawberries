@@ -31,11 +31,18 @@ export class Client {
    * @param {string} [options.baseUrl]   default ZSTRAWBERRIES_URL or http://localhost:8080
    * @param {string} [options.apiKey]    default ZSTRAWBERRIES_API_KEY
    * @param {number} [options.timeoutMs] default 30000
+   * @param {string} [options.project] the project to use (default $ZSTRAWBERRIES_PROJECT, else the server's "default")
    */
-  constructor({ baseUrl, apiKey, timeoutMs = 30000 } = {}) {
+  constructor({ baseUrl, apiKey, timeoutMs = 30000, project } = {}) {
     this.baseUrl = (baseUrl ?? env.ZSTRAWBERRIES_URL ?? "http://localhost:8080").replace(/\/$/, "");
     this.apiKey = apiKey ?? env.ZSTRAWBERRIES_API_KEY;
     this.timeoutMs = timeoutMs;
+    this.project = project ?? env.ZSTRAWBERRIES_PROJECT;
+  }
+
+  /** A client for another project of the same server. */
+  forProject(project) {
+    return new Client({ baseUrl: this.baseUrl, apiKey: this.apiKey, timeoutMs: this.timeoutMs, project });
   }
 
   /**
@@ -125,6 +132,7 @@ export class Client {
   #headers() {
     const h = { "Content-Type": "application/json", Accept: "application/json" };
     if (this.apiKey) h.Authorization = `Bearer ${this.apiKey}`;
+    if (this.project) h["X-Project"] = this.project;
     return h;
   }
 

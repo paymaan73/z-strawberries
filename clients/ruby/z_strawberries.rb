@@ -26,10 +26,17 @@ module ZStrawberries
 
   class Client
     # api_key is needed when the server has ZSTRAWBERRIES_API_KEYS set.
+    # project picks the project of the organization; without it, "default".
     def initialize(base_url = ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"),
-                   api_key: ENV["ZSTRAWBERRIES_API_KEY"])
+                   api_key: ENV["ZSTRAWBERRIES_API_KEY"], project: ENV["ZSTRAWBERRIES_PROJECT"])
       @base = URI(base_url)
       @api_key = api_key
+      @project = project
+    end
+
+    # A client for another project of the same server.
+    def for_project(project)
+      Client.new(@base.to_s, api_key: @api_key, project: project)
     end
 
     # Options: key:, delay_seconds:, run_at: (a Time), every_seconds:, cron:,
@@ -147,6 +154,7 @@ module ZStrawberries
       req["Content-Type"] = "application/json"
       req["Accept"] = "application/json"
       req["Authorization"] = "Bearer #{@api_key}" if @api_key
+      req["X-Project"] = @project if @project
       res = Net::HTTP.start(@base.host, @base.port, use_ssl: @base.scheme == "https") do |http|
         http.request(req)
       end

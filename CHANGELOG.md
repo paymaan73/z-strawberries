@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
   page). Every project has its own queues, workers, memory, jobs, topics, backups and log.
   Calls pick their project with `/projects/<name>/...`, the `X-Project` header, `--project`,
   or the dashboard's project picker.
+- Clients (Ruby, Python, Node.js, Go): a `project` option (or `ZSTRAWBERRIES_PROJECT`),
+  sent as `X-Project`, and `for_project` for another project of the same server.
 - Cluster: multi-Raft. Every project is its own Raft group with its own leader; leaders are
   spread over the nodes (multi-master). The list of projects is replicated in its own group.
   `GET /cluster` shows the leader of every project.
@@ -43,6 +45,9 @@ All notable changes to this project are documented here. The format follows
 - Demo: a `billing` queue with `bill_customer` and `create_customer` showing every rule.
 
 ### Changed
+- The API reference at `/docs` is our own page instead of Swagger UI: every call with its
+  parameters, body fields and responses, samples in curl, JavaScript and Python, a form to
+  try it with an API key and a project, and the objects. It loads nothing from outside.
 - The dashboard has an E Ink look: paper and ink, high contrast, flat, no motion; color
   only for job states. The live icon slowly fades out and in.
 - The Backup page is redesigned: queue tiles with status bars, a summary of what a backup

@@ -12,6 +12,27 @@ When the server has API keys (`ZSTRAWBERRIES_API_KEYS`), send one with every req
 `Authorization: Bearer <key>`. Without a valid key the API, `/events` and `/metrics`
 answer `401`.
 
+## Organization and projects
+
+A server belongs to one organization (`ZSTRAWBERRIES_ORG`, set at build or start). The
+organization has projects; each has its own queues, workers, jobs, topics, backups and log.
+Every call below goes to one project:
+
+- the path prefix `/projects/<name>/...`, for example `GET /projects/shop/jobs`, or
+- the header `X-Project: shop` on the plain path (`GET /jobs`), or
+- without either, the built-in project `default`.
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/org` | The organization, its projects with their queues and job counts, and in a cluster each project's leader | |
+| GET | `/projects` | The projects | |
+| POST | `/projects` | Create a project: `{"name":"shop","title":"Web shop","queues":[{"name":"emails","partitions":4,...}]}` | 400 bad name or queues, 409 the name is taken |
+| GET | `/projects/{name}` | One project | 404 |
+| PUT | `/projects/{name}` | `{"title":...}` and/or `{"queues":[...]}`: replaces the queues; a removed queue must have no unfinished jobs | 400, 404, 409 for `default` |
+| DELETE | `/projects/{name}?confirm={name}` | Remove a project with its jobs, topics and log | 400 without `confirm`, 404 |
+
+The project `default` can not be changed or removed (`409`): its queues come from the server's code.
+
 ## Endpoints
 
 | Method | Path | Description | Errors |
