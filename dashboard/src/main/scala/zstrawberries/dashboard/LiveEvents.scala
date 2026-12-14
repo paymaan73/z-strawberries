@@ -1,0 +1,35 @@
+// Live timeline events from the server's /events endpoint (Server-Sent Events).
+// The browser's EventSource keeps one HTTP connection open and gets a message per event.
+package zstrawberries.dashboard
+
+import com.raquo.laminar.api.L.*
+import org.scalajs.dom
+import zio.json.*
+import zstrawberries.model.TimelineEvent
+
+object LiveEvents:
+  /** Every event of every job. */
+  def all: EventStream[TimelineEvent] = from("/events")
+
+  /** Only the events of one job. */
+  def ofJob(id: String): EventStream[TimelineEvent] = from(s"/events?job=$id")
+
+  // The connection is open only while somebody listens to the stream: Laminar starts the
+  // stream when the element that uses it is shown, and stops it when the element goes away.
+  private def from(url: String): EventStream[TimelineEvent] =
+    var source: Option[dom.EventSource] = None
+
+    def open(emit: TimelineEvent => Unit): Unit =
+      val events = new dom.EventSource(url)
+      events.onmessage = message =>
+        message.data.toString.fromJson[TimelineEvent].foreach(emit)
+      source = Some(events)
+
+    def close(): Unit =
+      source.foreach(_.close())
+      source = None
+
+    EventStream.fromCustomSource[TimelineEvent](
+      start = (emit, _, _, _) => open(emit),
+      stop = _ => close()
+    )
