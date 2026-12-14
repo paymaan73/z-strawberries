@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Time zones for schedules: `timeZone` (IANA name) for cron lines and the new
+  `runAtLocal` wall-clock time, with daylight saving followed. Reschedule a scheduled job
+  (`POST /jobs/{id}/reschedule`) or run it now (`POST /jobs/{id}/run-now`; a recurring job
+  gets one extra run and keeps its schedule), from the dashboard (Scheduled page and the
+  job page, with a time zone picker), the command line (`reschedule`, `run-now`, `--tz`)
+  and the Ruby, Python and Go clients.
 - Overview page rebuilt: server status (uptime, version, host, Java, system, data),
   workers (total, busy, idle, per queue with load), resource usage with 10-minute charts
   (CPU of the server and the machine, heap memory, threads and garbage collection, log

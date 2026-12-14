@@ -119,8 +119,14 @@ object View:
     case other       => other.toJson
 
   private def when(j: Job): String =
+    val zone = j.timeZone.getOrElse("UTC")
     List(
-      j.cron.map(c => s"cron '$c' (UTC)"),
+      j.cron.map(c => s"cron '$c' ($zone)"),
       j.everySeconds.map(s => s"every $s s"),
-      j.runAt.map(t => s"next ${date(t)}")
+      j.runAt.map(t => s"next ${date(t)}" + j.timeZone.filter(_ != java.time.ZoneId.systemDefault.getId).fold("") { z =>
+        val there = java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.of(z))
+        s" (${java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(there)} $z)"
+      })
     ).flatten.mkString(", ")
+
+  def rescheduled(j: Job): String = s"job ${j.id} rescheduled: ${when(j)}"

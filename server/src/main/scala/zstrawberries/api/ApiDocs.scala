@@ -27,6 +27,8 @@ object ApiDocs:
     ("/jobs/{id}", "delete")        -> Op("Jobs", "deleteJob", "Delete a job"),
     ("/jobs/{id}/stop", "post")     -> Op("Jobs", "stopJob", "Stop a job and revert its side effects"),
     ("/jobs/{id}/interrupt", "post")-> Op("Jobs", "interruptJob", "Interrupt a job and keep its side effects"),
+    ("/jobs/{id}/reschedule", "post")-> Op("Jobs", "rescheduleJob", "Give a scheduled job a new time"),
+    ("/jobs/{id}/run-now", "post")  -> Op("Jobs", "runNow", "Run a scheduled job now"),
     ("/system", "get")              -> Op("Monitoring", "getSystem", "Server version, uptime and resource usage"),
     ("/queues", "get")              -> Op("Queues", "listQueues", "List queues with their load"),
     ("/handlers", "get")            -> Op("Queues", "listHandlers", "List job handler names"),
@@ -111,6 +113,7 @@ object ApiDocs:
     "EnqueueRequest" -> """{"queue": "emails", "handler": "send_email", "payload": {"to": "sara@example.com", "app_id": "shop-7"}, "key": "shop-7"}""".fromJson[Json].toOption.get,
     "TopicRequest" -> """{"name": "order_paid", "description": "An order was paid in the shop.", "subscribers": [{"name": "receipt", "queue": "emails", "handler": "send_email"}, {"name": "erp", "queue": "webhooks", "handler": "webhook", "extra": {"url": "https://erp.example.com/hooks/orders"}}]}""".fromJson[Json].toOption.get,
     "SubscriberInfo" -> """{"name": "receipt", "queue": "emails", "handler": "send_email", "extra": {"template": "receipt"}}""".fromJson[Json].toOption.get,
+    "RescheduleRequest" -> """{"cron": "0 9 * * 1-5", "timeZone": "Asia/Tehran"}""".fromJson[Json].toOption.get,
     "PublishRequest" -> """{"payload": {"email": "sara@example.com", "app_id": "shop-7"}}""".fromJson[Json].toOption.get
   )
 
