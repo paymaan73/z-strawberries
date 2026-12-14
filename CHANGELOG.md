@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The strawberry icon in the dashboard header shows the live connection: in color with a
+  soft glow while live updates arrive, grey when the server can not be reached (it
+  replaces the "Live" label). On stop the server gives open requests 2 s instead of 10,
+  so dashboards see the stop at once.
 - Topics managed at run time: create, describe and delete topics, and add, change and
   remove subscribers (with extra payload values) from the dashboard (Topics page and a
   page per topic with its recent jobs), the API (`POST /topics`, `GET|PUT|DELETE
@@ -34,6 +38,11 @@ All notable changes to this project are documented here. The format follows
   `/metrics` then require `Authorization: Bearer <key>`; the dashboard has a sign-in form.
   The Ruby, Python and Go clients send `ZSTRAWBERRIES_API_KEY`.
 - Python client (`clients/python`) and Go client (`clients/go`), standard library only.
+
+### Fixed
+- Browsers kept an old copy of the dashboard's stylesheet after an upgrade: files from
+  the jar all carried a date from 2009. They are now sent with `Cache-Control: no-store`,
+  and `dashboard.js` with `no-cache`.
 
 ## [0.1.0] - 2026-12-14
 
