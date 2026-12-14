@@ -4,6 +4,10 @@ Base URL: `http://localhost:8080` by default. Request and response bodies are JS
 `Content-Type: application/json` with every request body. The full OpenAPI document is
 served at `/openapi.json` and Swagger UI at `/docs`.
 
+When the server has API keys (`ZSTRAWBERRIES_API_KEYS`), send one with every request:
+`Authorization: Bearer <key>`. Without a valid key the API, `/events` and `/metrics`
+answer `401`.
+
 ## Endpoints
 
 | Method | Path | Description | Errors |
@@ -94,6 +98,7 @@ Errors are JSON objects with a `message`:
 | Status | When |
 |---|---|
 | 400 | invalid request: unknown handler, bad cron expression, malformed body |
+| 401 | missing or invalid API key |
 | 404 | unknown job, queue or topic |
 | 409 | the action conflicts with the job's state |
 | 429 | a full `Dropping` queue rejected the job |

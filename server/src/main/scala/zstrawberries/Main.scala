@@ -20,9 +20,12 @@ object Main extends ZIOAppDefault:
       engine <- ZIO.service[Engine]
       db     <- ZIO.service[AppDb]
       fake   <- FakeWorld.make(db)
-      routes  = ApiRoutes.routes(engine) ++ LiveRoutes.routes(engine) ++
-                  StaticRoutes.routes(config.dashboardJs) ++ fake.routes
+      locked  = ApiAuth.protect(config.apiKeys)(ApiRoutes.routes(engine) ++ LiveRoutes.routes(engine))
+      routes  = locked ++ ApiRoutes.docs ++ StaticRoutes.routes(config.dashboardJs) ++ fake.routes
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
+      _      <- if config.apiKeys.nonEmpty then ZIO.logInfo(s"API keys: ${config.apiKeys.size}")
+                else ZIO.logWarning("No API keys set: anyone who can reach this port can use " +
+                  "the API. Set ZSTRAWBERRIES_API_KEYS or ZSTRAWBERRIES_API_KEYS_FILE.")
       _      <- Server.serve(routes)
     yield ()
 

@@ -15,7 +15,10 @@ export const options = {
 };
 
 const body = JSON.stringify({ queue: 'bench', handler: 'noop', payload: { n: '1' } });
-const params = { headers: { 'Content-Type': 'application/json' } };
+// With API keys on the server: k6 run -e ZSTRAWBERRIES_API_KEY=... loadtest/enqueue.js
+const headers = { 'Content-Type': 'application/json' };
+if (__ENV.ZSTRAWBERRIES_API_KEY) headers['Authorization'] = `Bearer ${__ENV.ZSTRAWBERRIES_API_KEY}`;
+const params = { headers };
 
 export default function () {
   const res = http.post('http://localhost:8080/jobs', body, params);

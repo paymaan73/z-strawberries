@@ -52,7 +52,10 @@ object ApiSpec extends ZIOSpecDefault:
         jobs   <- ZIO.foreach(List("a", "a", "a"))(k => enqueue(engine, request("q", "wait")
                     .copy(key = Some(k))))
         _      <- waitForStatus(engine, jobs.head.id, JobStatus.Running)
+        // The store says Running a moment before the runner registers the job, so ask again
+        // until the running count has caught up.
         answer <- call(routes, Request.get("/queues"))
+                    .repeatUntil(_.body.fromJson[List[QueueInfo]].exists(_.head.running == 1))
         info    = answer.body.fromJson[List[QueueInfo]].toOption.get.head
       yield assertTrue(
         answer.code == 200,
@@ -65,8 +68,7 @@ object ApiSpec extends ZIOSpecDefault:
     },
     test("the OpenAPI document lists the endpoints") {
       for
-        engine     <- TestKit.engine(setup)
-        docs   <- call(ApiRoutes.routes(engine), Request.get("/openapi.json"))
+        docs <- call(ApiRoutes.docs, Request.get("/openapi.json"))
       yield assertTrue(
         docs.code == 200,
         docs.body.contains("/jobs/{id}/stop"),

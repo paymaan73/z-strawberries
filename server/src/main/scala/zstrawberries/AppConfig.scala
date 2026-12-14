@@ -11,7 +11,8 @@ final case class AppConfig(
     batchSize: Int,
     batchWaitMs: Int,
     logLevel: String,
-    dashboardJs: String
+    dashboardJs: String,
+    apiKeys: Set[String]
 ):
   def baseUrl: String = s"http://localhost:$port"
 
@@ -28,6 +29,16 @@ object AppConfig:
 
   private def env(name: String, default: String): String = sys.env.getOrElse(name, default)
 
+  // Keys from ZSTRAWBERRIES_API_KEYS (comma separated) and from the file named by
+  // ZSTRAWBERRIES_API_KEYS_FILE (one per line, # starts a comment), e.g. a Docker secret.
+  private def apiKeys: Set[String] =
+    val listed = env("ZSTRAWBERRIES_API_KEYS", "").split(',').toList
+    val fromFile = sys.env.get("ZSTRAWBERRIES_API_KEYS_FILE").toList.flatMap { path =>
+      val source = scala.io.Source.fromFile(path)
+      try source.getLines().toList.map(_.takeWhile(_ != '#')) finally source.close()
+    }
+    (listed ++ fromFile).map(_.trim).filter(_.nonEmpty).toSet
+
   def fromEnv: AppConfig = AppConfig(
     port = env("ZSTRAWBERRIES_PORT", "8080").toInt,
     dataDir = env("ZSTRAWBERRIES_DATA_DIR", "./data"),
@@ -35,5 +46,6 @@ object AppConfig:
     batchSize = env("ZSTRAWBERRIES_BATCH_SIZE", "2000").toInt,
     batchWaitMs = env("ZSTRAWBERRIES_BATCH_WAIT_MS", "5").toInt,
     logLevel = env("ZSTRAWBERRIES_LOG_LEVEL", "INFO"),
-    dashboardJs = env("ZSTRAWBERRIES_DASHBOARD_JS", defaultDashboardJs)
+    dashboardJs = env("ZSTRAWBERRIES_DASHBOARD_JS", defaultDashboardJs),
+    apiKeys = apiKeys
   )

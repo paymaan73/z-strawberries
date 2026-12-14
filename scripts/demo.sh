@@ -5,6 +5,15 @@
 BASE=${BASE:-http://localhost:8080}
 JSON='Content-Type: application/json'
 
+# With API keys on the server, export ZSTRAWBERRIES_API_KEY and every call sends it.
+curl() {
+  if [ -n "${ZSTRAWBERRIES_API_KEY:-}" ]; then
+    command curl -H "Authorization: Bearer $ZSTRAWBERRIES_API_KEY" "$@"
+  else
+    command curl "$@"
+  fi
+}
+
 step() { echo; echo "### $*"; }
 show() { echo "\$ $*"; }
 
