@@ -23,9 +23,7 @@ final class Jobs(
       _   <- ZIO.when(handlers.get(req.handler).isEmpty)(
                ZIO.fail(BadRequest(s"no handler named '${req.handler}'"))
              )
-      _   <- ZIO.foreachDiscard(req.cron)(c => ZIO.fromEither(Timing.checkCron(c)))
-               .mapError(e => BadRequest(s"bad cron: $e"))
-      job <- JobFactory.fromRequest(withKey(req))
+      job <- JobFactory.fromRequest(withKey(req)).mapError(BadRequest(_))
     yield job
 
   // A queue may take the partition key from a payload field (emails: app_id).
@@ -82,6 +80,37 @@ final class Jobs(
       _       <- ZIO.when(!stopped)(ZIO.fail(Conflict(s"job $id is not running")))
       job     <- find(id)
     yield job
+
+  /** Gives a scheduled job (once or recurring) a new time; the new timing replaces the old.
+    * A job that is no longer scheduled (it started, or was deleted) is a 409. */
+  def reschedule(id: String, req: RescheduleRequest): IO[ApiError, Job] =
+    for
+      job  <- find(id)
+      _    <- ZIO.when(job.status != JobStatus.Scheduled)(
+                ZIO.fail(Conflict(s"job $id is ${job.status}; only scheduled jobs can be rescheduled")))
+      now  <- Time.now
+      plan <- ZIO.fromEither(Timing.plan(req.delaySeconds, req.runAt, req.runAtLocal, req.everySeconds,
+                req.cron, req.timeZone, now)).mapError(BadRequest(_))
+      p    <- ZIO.fromOption(plan).orElseFail(BadRequest(
+                "give the new time: delaySeconds, runAt, runAtLocal, everySeconds or cron"))
+      held <- scheduler.cancel(id)
+      _    <- ZIO.when(!held)(ZIO.fail(Conflict(s"job $id is starting right now; it can not be rescheduled")))
+      moved = job.copy(runAt = Some(p.runAt), everySeconds = p.everySeconds, cron = p.cron,
+                timeZone = p.timeZone, updatedAt = now)
+      _    <- store.update(moved)
+      _    <- recorder.event(id, EventKind.Rescheduled, s"was ${Timing.describe(job)}; now ${Timing.describe(moved)}")
+      _    <- scheduler.schedule(moved)
+    yield moved
+
+  /** Runs a scheduled job now. A job that runs once runs now instead of later; a recurring
+    * one gets one extra run now and keeps its schedule. Returns the job that runs. */
+  def runNow(id: String): IO[ApiError, Job] =
+    find(id).flatMap { job =>
+      if job.status != JobStatus.Scheduled then
+        ZIO.fail(Conflict(s"job $id is ${job.status}; only scheduled jobs can be run now"))
+      else if job.isRecurring then scheduler.runOnce(job)
+      else reschedule(id, RescheduleRequest(delaySeconds = Some(0)))
+    }
 
   private def find(id: String): IO[ApiError, Job] =
     store.get(id).someOrFail(NotFound(s"no job with id $id"))

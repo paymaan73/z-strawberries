@@ -41,10 +41,22 @@ class Client:
         self.timeout = timeout
 
     def enqueue(self, queue, handler, payload=None, key=None, delay_seconds=None,
-                run_at=None, every_seconds=None, cron=None):
-        """Enqueue or schedule a job. `run_at` is a datetime or epoch seconds."""
+                run_at=None, every_seconds=None, cron=None, run_at_local=None, time_zone=None):
+        """Enqueue or schedule a job. `run_at` is a datetime or epoch seconds;
+        `run_at_local` a wall-clock time like "2026-12-31 09:30" in `time_zone`
+        (like "Asia/Tehran", also used for `cron`; default UTC)."""
         return self._post("/jobs", _request(queue, handler, payload, key, delay_seconds,
-                                            run_at, every_seconds, cron))
+                                            run_at, every_seconds, cron, run_at_local, time_zone))
+
+    def reschedule(self, job_id, delay_seconds=None, run_at=None, run_at_local=None,
+                   every_seconds=None, cron=None, time_zone=None):
+        """Give a scheduled job a new time (one of the timing arguments of enqueue)."""
+        return self._post(f"/jobs/{job_id}/reschedule",
+                          _timing(delay_seconds, run_at, run_at_local, every_seconds, cron, time_zone))
+
+    def run_now(self, job_id):
+        """Run a scheduled job now; a recurring one gets one extra run and keeps its schedule."""
+        return self._post(f"/jobs/{job_id}/run-now")
 
     def job(self, job_id):
         return self._call("GET", f"/jobs/{job_id}")
@@ -101,10 +113,17 @@ class Client:
 
 
 def _request(queue, handler, payload=None, key=None, delay_seconds=None, run_at=None,
-             every_seconds=None, cron=None):
+             every_seconds=None, cron=None, run_at_local=None, time_zone=None):
     body = {"queue": queue, "handler": handler, "payload": _strings(payload or {})}
     if key is not None:
         body["key"] = str(key)
+    body.update(_timing(delay_seconds, run_at, run_at_local, every_seconds, cron, time_zone))
+    return body
+
+
+def _timing(delay_seconds=None, run_at=None, run_at_local=None, every_seconds=None,
+            cron=None, time_zone=None):
+    body = {}
     if delay_seconds is not None:
         body["delaySeconds"] = int(delay_seconds)
     if run_at is not None:
@@ -114,6 +133,10 @@ def _request(queue, handler, payload=None, key=None, delay_seconds=None, run_at=
         body["everySeconds"] = int(every_seconds)
     if cron is not None:
         body["cron"] = cron
+    if run_at_local is not None:
+        body["runAtLocal"] = str(run_at_local)
+    if time_zone is not None:
+        body["timeZone"] = str(time_zone)
     return body
 
 
