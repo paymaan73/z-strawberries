@@ -1,0 +1,114 @@
+"""z-strawberries client for Python 3.8+. Standard library only (urllib, json)."""
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class Error(Exception):
+    """Any non-2xx answer. `status` is the HTTP status, the message is the server's reason."""
+
+    def __init__(self, status, message):
+        super().__init__(f"HTTP {status}: {message}")
+        self.status = status
+
+
+class NotFound(Error):
+    """404: no such job, queue or topic."""
+
+
+class Conflict(Error):
+    """409: for example deleting a running job."""
+
+
+class Rejected(Error):
+    """429: a full Dropping queue rejected the job."""
+
+
+_ERRORS = {404: NotFound, 409: Conflict, 429: Rejected}
+
+
+class Client:
+    def __init__(self, base_url=None, timeout=30):
+        self.base = (base_url or os.environ.get("ZSTRAWBERRIES_URL", "http://localhost:8080")).rstrip("/")
+        self.timeout = timeout
+
+    def enqueue(self, queue, handler, payload=None, key=None, delay_seconds=None,
+                run_at=None, every_seconds=None, cron=None):
+        """Enqueue or schedule a job. `run_at` is a datetime or epoch seconds."""
+        return self._post("/jobs", _request(queue, handler, payload, key, delay_seconds,
+                                            run_at, every_seconds, cron))
+
+    def job(self, job_id):
+        return self._call("GET", f"/jobs/{job_id}")
+
+    def jobs(self, queue=None, status=None, limit=100):
+        query = {k: v for k, v in {"queue": queue, "status": status, "limit": limit}.items() if v}
+        return self._call("GET", "/jobs?" + urllib.parse.urlencode(query))
+
+    def stop(self, job_id):
+        """Interrupt a running job and revert its side effects."""
+        return self._post(f"/jobs/{job_id}/stop")
+
+    def interrupt(self, job_id):
+        """Interrupt a running job and keep its side effects."""
+        return self._post(f"/jobs/{job_id}/interrupt")
+
+    def delete(self, job_id):
+        return self._call("DELETE", f"/jobs/{job_id}")
+
+    def publish(self, topic, payload):
+        return self._post(f"/topics/{topic}/publish", {"payload": _strings(payload)})
+
+    def race(self, a, b):
+        """`a` and `b` are dicts like {"queue": ..., "handler": ..., "payload": {...}}."""
+        return self._post("/races", {"a": _request(**a), "b": _request(**b)})
+
+    def flow(self, parent, children):
+        return self._post("/flows", {"parent": _request(**parent),
+                                     "children": [_request(**c) for c in children]})
+
+    def queues(self):
+        return self._call("GET", "/queues")
+
+    def _post(self, path, body=None):
+        return self._call("POST", path, body)
+
+    def _call(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers={
+            "Content-Type": "application/json", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as res:
+                text = res.read().decode()
+                return json.loads(text) if text else None
+        except urllib.error.HTTPError as e:
+            text = e.read().decode()
+            try:
+                message = json.loads(text).get("message", text)
+            except ValueError:
+                message = text
+            raise _ERRORS.get(e.code, Error)(e.code, message) from None
+
+
+def _request(queue, handler, payload=None, key=None, delay_seconds=None, run_at=None,
+             every_seconds=None, cron=None):
+    body = {"queue": queue, "handler": handler, "payload": _strings(payload or {})}
+    if key is not None:
+        body["key"] = str(key)
+    if delay_seconds is not None:
+        body["delaySeconds"] = int(delay_seconds)
+    if run_at is not None:
+        seconds = run_at.timestamp() if hasattr(run_at, "timestamp") else run_at
+        body["runAt"] = int(seconds * 1000)
+    if every_seconds is not None:
+        body["everySeconds"] = int(every_seconds)
+    if cron is not None:
+        body["cron"] = cron
+    return body
+
+
+def _strings(d):
+    """The payload is a map of strings to strings."""
+    return {str(k): str(v) for k, v in d.items()}
