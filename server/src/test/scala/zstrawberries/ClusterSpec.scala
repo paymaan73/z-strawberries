@@ -17,7 +17,8 @@ object ClusterSpec extends ZIOSpecDefault:
     Nil
   )
 
-  final case class TestNode(id: String, raft: RaftNode, leader: LeaderEngine, scope: Scope.Closeable)
+  final case class TestNode(id: String, raft: RaftNode, leader: LeaderEngine, scope: Scope.Closeable,
+      server: ClusterServer, projects: ClusterProjects)
 
   def freePort: Task[Int] =
     ZIO.attempt { val socket = java.net.ServerSocket(0); try socket.getLocalPort finally socket.close() }
@@ -28,9 +29,23 @@ object ClusterSpec extends ZIOSpecDefault:
       calls  <- Ref.make(Vector.empty[String])
       db     <- AppDb.make(s"cluster-${config.self.id}-${java.util.UUID.randomUUID}")
       tools   = Tools(FakeHttp(calls), db, "http://fake")
-      raft   <- scope.extend[Any](RaftNode.make(config, dir.resolve(config.self.id).toString, 10000))
-      leader <- scope.extend[Any](LeaderEngine.make(raft, setup, tools, 100, 5.millis))
-    yield TestNode(config.self.id, raft, leader, scope)
+      server <- scope.extend[Any](ClusterServer.make(config, dir.resolve(config.self.id).toString, 10000))
+      ps     <- scope.extend[Any](ClusterProjects.make("acme", "Acme", server, setup, tools, 100, 5.millis,
+                  (_, _) => (_ => ZIO.succeed(zio.http.Response.ok))))
+      member <- ps.member("default").someOrFail(RuntimeException("no default project"))
+    yield TestNode(config.self.id, member.node, member.leader, scope, server, ps)
+
+  def cluster(dir: Path): Task[(List[ClusterConfig], List[TestNode])] =
+    for
+      ports   <- ZIO.foreach(List(1, 2, 3))(_ => freePort)
+      members  = List("n1", "n2", "n3").zip(ports).map((id, p) => s"$id=127.0.0.1:$p:0").mkString(",")
+      configs <- ZIO.foreach(List("n1", "n2", "n3"))(id =>
+                   ZIO.fromEither(ClusterConfig.parse(id, members)).mapError(RuntimeException(_)))
+      nodes   <- ZIO.foreach(configs)(start(_, dir))
+    yield (configs, nodes)
+
+  def retrying[A](what: String)(get: Task[Option[A]]): Task[A] =
+    get.someOrFail(RuntimeException(what)).retry(Schedule.spaced(100.millis) && Schedule.recurs(300))
 
   /** Waits (max 20 s) until one of the nodes runs the engine. */
   def leaderOf(nodes: List[TestNode]): Task[(TestNode, Engine)] =
@@ -84,4 +99,45 @@ object ClusterSpec extends ZIOSpecDefault:
         events.contains(EventKind.Recovered)
       )
     }
-  ) @@ TestKit.aspects @@ TestAspect.timeout(120.seconds)
+    ,
+    test("every project is its own Raft group, with its own leader and its own jobs") {
+      for
+        dir     <- ZIO.attempt(Files.createTempDirectory("zs-cluster-projects"))
+        started <- cluster(dir)
+        (_, nodes) = started
+        meta    <- retrying("no leader of the project list")(
+                     ZIO.foreach(nodes)(n => n.server.metaLeaderReady.map(Option.when(_)(n))).map(_.flatten.headOption))
+        names    = List("shop", "mobile", "billing", "search", "ads", "crm")
+        _       <- ZIO.foreachDiscard(names)(n => meta.projects.add(NewProject(n, None, List(queue("q")))))
+        // Every node joins every project's group; each group elects a leader that runs its engine.
+        leaders <- ZIO.foreach(names) { name =>
+                     retrying(s"no leader for $name")(
+                       ZIO.foreach(nodes)(n => n.projects.member(name).flatMap {
+                         case Some(m) => m.leader.engine.map(_.map(e => (n, e)))
+                         case None    => ZIO.none
+                       }).map(_.flatten.headOption)).map(name -> _)
+                   }
+        byName   = leaders.toMap
+        (shopNode, shop) = byName("shop")
+        job     <- enqueue(shop, request("q", "noop"))
+        _       <- waitForStatus(shop, job.id, JobStatus.Succeeded)
+        // The job is in shop's group on every node, and in no other project's.
+        _       <- ZIO.foreachDiscard(nodes)(n => retrying(s"${n.id} has not got the shop job")(
+                     n.projects.member("shop").map(_.flatMap(_.node.machine.current.jobs.get(job.id)))
+                       .map(_.filter(_.status == JobStatus.Succeeded))))
+        elsewhere <- ZIO.foreach(nodes)(n => n.projects.member("mobile").map(_.flatMap(_.node.machine.current.jobs.get(job.id))))
+        // Removing a project: every node leaves its group.
+        _       <- meta.projects.remove("ads")
+        _       <- ZIO.foreachDiscard(nodes)(n => retrying(s"${n.id} still in ads")(
+                     n.projects.member("ads").map(m => Option.when(m.isEmpty)(()))))
+        org     <- nodes.last.projects.org
+        _       <- ZIO.foreachDiscard(nodes)(_.scope.close(Exit.unit))
+        masters  = leaders.map(_._2._1.id).distinct
+      yield assertTrue(
+        elsewhere.forall(_.isEmpty),
+        masters.size >= 2, // the projects are led by different nodes: multi-master
+        org.projects.map(_.name) == List("default", "shop", "mobile", "billing", "search", "crm"),
+        org.projects.find(_.name == "shop").exists(_.jobs == 1)
+      )
+    }
+  ) @@ TestKit.aspects @@ TestAspect.sequential @@ TestAspect.timeout(180.seconds)

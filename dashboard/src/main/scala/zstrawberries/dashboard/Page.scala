@@ -15,6 +15,7 @@ enum Page:
   case Enqueue
   case Console
   case Backups
+  case Projects
 
 object Page:
   /** "#/jobs/abc" becomes JobDetail("abc"). An unknown address shows the overview. */
@@ -34,6 +35,7 @@ object Page:
       case List("new")       => Enqueue
       case List("console")   => Console
       case List("backup")    => Backups
+      case List("projects")  => Projects
       case List("enqueue")   => Enqueue
       case _                 => Overview
 
@@ -51,3 +53,4 @@ object Page:
       case Enqueue          => "#/new"
       case Console          => "#/console"
       case Backups          => "#/backup"
+      case Projects         => "#/projects"
