@@ -1,0 +1,39 @@
+// The registry of running jobs: who runs right now, and how to stop or interrupt them.
+package zstrawberries.engine
+
+import zio.*
+import zstrawberries.model.Job
+
+/** What an interruption means for the job. */
+enum StopMode:
+  case Stop      // revert the side effects, status Stopped
+  case Interrupt // keep the side effects, status Interrupted
+  case Cancel    // revert the side effects, status Cancelled (lost a race, sibling failed)
+
+final case class RunningJob(
+    job: Job,
+    fiber: Fiber.Runtime[Throwable, Unit], // the fiber that runs the handler
+    mode: Ref[Option[StopMode]],           // set by stop/interrupt before interrupting
+    finished: Promise[Nothing, Unit]       // completed after the revert is done
+)
+
+final class RunningJobs(ref: Ref[Map[String, RunningJob]]):
+  def add(r: RunningJob): UIO[Unit]       = ref.update(_ + (r.job.id -> r))
+  def remove(id: String): UIO[Unit]       = ref.update(_ - id)
+  def isRunning(id: String): UIO[Boolean] = ref.get.map(_.contains(id))
+  def count(queue: String): UIO[Int]      = ref.get.map(_.values.count(_.job.queue == queue))
+
+  /** Interrupts a running job and waits until it is fully finished. False if not running. */
+  def stop(id: String, mode: StopMode): UIO[Boolean] =
+    ref.get.map(_.get(id)).flatMap {
+      case None          => ZIO.succeed(false)
+      case Some(running) =>
+        for
+          _ <- running.mode.set(Some(mode))
+          _ <- running.fiber.interrupt
+          _ <- running.finished.await
+        yield true
+    }
+
+object RunningJobs:
+  def make: UIO[RunningJobs] = Ref.make(Map.empty[String, RunningJob]).map(RunningJobs(_))
