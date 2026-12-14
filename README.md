@@ -219,7 +219,7 @@ def sync_user():
 ### Go
 
 ```go
-import zs "github.com/paymaan73/z-strawberries/clients/go"
+import zs "github.com/paymaan73/z-srawberries/clients/go"
 
 client := zs.New("http://localhost:8080") // or "" for $ZSTRAWBERRIES_URL
 
