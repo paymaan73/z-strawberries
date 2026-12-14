@@ -24,6 +24,7 @@ answer `401`.
 | POST | `/jobs/{id}/interrupt` | Interrupt a running job, keep its side effects | 404, 409 if not running |
 | GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status | |
 | GET | `/handlers` | Names of all registered handlers | |
+| GET | `/system` | This server's version, uptime and resource usage (CPU, memory, threads, GC, disk), with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers. | |
 | GET | `/topics` | Hub topics and their subscribers | |
 | POST | `/topics` | Create a topic (`TopicRequest`: name, description, subscribers) | 400, 404, 409 |
 | GET | `/topics/{name}` | One topic and the newest jobs its events created | 404 |

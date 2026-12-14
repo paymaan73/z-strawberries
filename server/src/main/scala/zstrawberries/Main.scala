@@ -31,9 +31,11 @@ object Main extends ZIOAppDefault:
   /** One server that owns all jobs, stored in the append-only log under the data dir. */
   val single =
     for
-      engine <- ZIO.service[Engine]
-      fake   <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
-      locked  = ApiAuth.protect(config.apiKeys)(ApiRoutes.routes(engine) ++ LiveRoutes.routes(engine))
+      engine  <- ZIO.service[Engine]
+      fake    <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
+      monitor <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
+      locked   = ApiAuth.protect(config.apiKeys)(
+                   ApiRoutes.routes(engine) ++ LiveRoutes.routes(engine) ++ LiveRoutes.system(monitor))
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
       _      <- warnIfOpen
       _      <- Server.serve(locked ++ localRoutes(fake))
@@ -48,7 +50,11 @@ object Main extends ZIOAppDefault:
       fake    <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
       setup    = DemoSetup.setup(config.baseUrl)
       leader  <- LeaderEngine.make(node, setup, tools, config.batchSize, config.store.batchWait)
-      locked   = ApiAuth.protect(config.apiKeys)(ClusterRoutes.routes(node, leader) ++ LiveRoutes.metrics)
+      monitor <- SystemMonitor.make(
+                   node.status.map(s => s"cluster node ${cluster.self.id} (${s.role.toLowerCase})"),
+                   config.dataDir)
+      locked   = ApiAuth.protect(config.apiKeys)(
+                   ClusterRoutes.routes(node, leader) ++ LiveRoutes.metrics ++ LiveRoutes.system(monitor))
       peers    = cluster.peers.map(_.id).mkString(", ")
       _       <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}")
       _       <- warnIfOpen
@@ -81,7 +87,7 @@ object Main extends ZIOAppDefault:
     (config.nodeId, config.cluster) match
       case (Some(id), Some(members)) => ZIO.scoped(clustered(id, members)).provide(common)
       case (None, None) =>
-        single.provide(
+        ZIO.scoped(single).provide(
           common,
           LogStore.layer(config.store),
           Engine.layer(DemoSetup.setup(config.baseUrl))

@@ -74,3 +74,42 @@ final case class FlowRequest(parent: EnqueueRequest, children: List[EnqueueReque
 final case class FlowResponse(parent: Job, children: List[Job]) derives JsonCodec, Schema
 
 final case class Ack(message: String) derives JsonCodec, Schema
+
+/** One reading of the server's resources, taken every few seconds. */
+final case class ResourceSample(
+    at: Long,          // epoch millis
+    cpu: Double,       // this process: share of all cores, 0 to 1
+    systemCpu: Double, // the whole machine: 0 to 1
+    heapUsed: Long,    // bytes
+    threads: Int
+) derives JsonCodec, Schema
+
+/** This server (or, in a cluster, this node): what runs, since when, and what it uses. */
+final case class SystemInfo(
+    version: String,
+    mode: String,          // "single server" or "cluster node n1"
+    host: String,
+    pid: Long,
+    startedAt: Long,
+    now: Long,
+    java: String,
+    os: String,
+    cpus: Int,
+    loadAverage: Double,   // -1 when the system does not report it
+    heapUsed: Long,
+    heapCommitted: Long,
+    heapMax: Long,
+    nonHeapUsed: Long,
+    memoryTotal: Long,     // physical memory of the machine
+    memoryFree: Long,
+    threads: Int,
+    peakThreads: Int,
+    gcCount: Long,
+    gcMillis: Long,
+    dataDir: String,
+    dataBytes: Long,       // size of the log under the data dir
+    diskFree: Long,
+    diskTotal: Long,
+    current: ResourceSample,
+    history: List[ResourceSample] // oldest first, about the last 10 minutes
+) derives JsonCodec, Schema
