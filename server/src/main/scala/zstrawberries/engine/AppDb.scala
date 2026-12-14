@@ -38,6 +38,7 @@ object AppDb:
     for
       _ <- db.execute("CREATE TABLE IF NOT EXISTS demo_users (name VARCHAR PRIMARY KEY)")
       _ <- db.execute("CREATE TABLE IF NOT EXISTS report_parts (part VARCHAR PRIMARY KEY)")
+      _ <- db.execute("CREATE TABLE IF NOT EXISTS demo_customers (name VARCHAR PRIMARY KEY)")
     yield db
 
   val layer: ZLayer[Any, Throwable, AppDb] = ZLayer.fromZIO(make())

@@ -13,6 +13,9 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
 
   def get(id: String): UIO[Option[Job]] = state.get.map(_.jobs.get(id))
 
+  def byIdempotencyKey(key: String): UIO[Option[Job]] =
+    state.get.map(_.jobs.values.find(_.idempotencyKey.contains(key)))
+
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]] =
     state.get.map { s =>
       s.jobs.values

@@ -30,6 +30,30 @@ type Job struct {
 	UpdatedAt int64             `json:"updatedAt"`
 	RunAt     *int64            `json:"runAt"`
 	TimeZone  *string           `json:"timeZone"`
+	// ErrorCode is the code of the last failed attempt, like "user_not_found".
+	ErrorCode      *string           `json:"errorCode"`
+	Checkpoints    map[string]string `json:"checkpoints"` // saved steps; a retry starts after them
+	IdempotencyKey *string           `json:"idempotencyKey"`
+	Retry          []RetryRule       `json:"retry"`
+}
+
+// RetryRule says what happens when an attempt fails with Error (a code, or "*"):
+// Action "Retry", "Fail" or "FixThenRetry" (run FollowUp, then try again).
+type RetryRule struct {
+	Error           string    `json:"error"`
+	Action          string    `json:"action,omitempty"`
+	MaxAttempts     int       `json:"maxAttempts,omitempty"`
+	BackoffMillis   int64     `json:"backoffMillis,omitempty"`
+	Backoff         string    `json:"backoff,omitempty"` // "Exponential" (default) or "Fixed"
+	FollowUp        *FollowUp `json:"followUp,omitempty"`
+	MessageContains string    `json:"messageContains,omitempty"`
+}
+
+// FollowUp is a job a retry rule enqueues: a fix, or the next step after giving up.
+type FollowUp struct {
+	Queue   string            `json:"queue"`
+	Handler string            `json:"handler"`
+	Payload map[string]string `json:"payload,omitempty"`
 }
 
 // SideEffect is one recorded HTTP call or SQL query of a job.
@@ -69,6 +93,9 @@ type EnqueueRequest struct {
 	Cron         string            `json:"cron,omitempty"`
 	RunAtLocal   string            `json:"runAtLocal,omitempty"` // "2026-12-31T09:30" in TimeZone
 	TimeZone     string            `json:"timeZone,omitempty"`   // like "Asia/Tehran"; default UTC
+	// The same IdempotencyKey again returns the same job; nothing new is enqueued.
+	IdempotencyKey string      `json:"idempotencyKey,omitempty"`
+	Retry          []RetryRule `json:"retry,omitempty"` // before the queue's own rules
 }
 
 // RescheduleRequest is a new time for a scheduled job: one of DelaySeconds (0 is not

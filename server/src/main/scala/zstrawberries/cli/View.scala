@@ -38,7 +38,8 @@ object View:
       "payload"  -> j.payload.toList.sortBy(_._1).map((k, v) => s"$k=$v").mkString(" "),
       "parent"   -> j.parentId.getOrElse("-"),
       "schedule" -> when(j),
-      "error"    -> j.error.getOrElse("-"),
+      "error"    -> j.error.fold("-")(e => j.errorCode.fold(e)(c => s"$c: $e")),
+      "once key" -> j.idempotencyKey.getOrElse("-"),
       "created"  -> date(j.createdAt),
       "updated"  -> date(j.updatedAt)
     ).filterNot((_, v) => v == "-" || v.isEmpty)
@@ -49,8 +50,14 @@ object View:
     val timeline = if d.timeline.isEmpty then "(none)" else d.timeline.map(event).mkString("\n")
     val children = render(List("ID", "HANDLER", "STATUS"),
       d.children.map(c => List(short(c.id), c.handler, c.status.toString)))
-    List(head, s"Side effects\n$effects", s"Timeline\n$timeline") ++
-      Option.when(d.children.nonEmpty)(s"Children\n$children") mkString "\n\n"
+    val rules = j.retry.map(r => s"  ${RetryRule.describe(r)}").mkString("\n")
+    val saved = render(List("STEP OR KEY", "SAVED VALUE"),
+      j.checkpoints.toList.sortBy(_._1).map((k, v) => List(k.stripPrefix("step:"), v.take(60))))
+    (List(head) ++
+      Option.when(j.retry.nonEmpty)(s"Retry rules of this job (before the queue's)\n$rules") ++
+      Option.when(j.checkpoints.nonEmpty)(s"Saved progress (a retry starts after it)\n$saved") ++
+      List(s"Side effects\n$effects", s"Timeline\n$timeline") ++
+      Option.when(d.children.nonEmpty)(s"Children\n$children")).mkString("\n\n")
 
   def event(e: TimelineEvent): String =
     s"${time(e.at)}  ${short(e.jobId)}  ${e.kind.toString.padTo(18, ' ')} ${e.message}"

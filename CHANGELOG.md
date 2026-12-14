@@ -7,6 +7,24 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Retry policies by error code, on a queue or on one job: `Retry` (attempts, fixed or
+  exponential backoff), `Fail` at once, or `FixThenRetry` (run another job, then try
+  again), with follow-up jobs when a job gives up. Handlers fail with a code via
+  `ctx.fail(code, message)`; the last code is kept on the job (`errorCode`).
+- Resume where a job failed: `ctx.step(name)` saves each finished step with the job, and a
+  retry or a run after a crash skips the saved steps; `ctx.checkpoint` saves any value.
+  Attempts are counted across restarts.
+- Idempotency: `idempotencyKey` on enqueue returns the existing job for a repeated key (also
+  under concurrent requests); `ctx.idempotencyKey(step)` for outside APIs; fix and
+  follow-up jobs are idempotent.
+- Dashboard: retry rules on queue cards, a "Retries and saved progress" section on the job
+  page, and idempotency key and retry rule rows on the New job form. Command line:
+  `--idempotency-key` and `--retry`; `job` shows error code, rules and saved steps.
+- Demo: a `billing` queue with `bill_customer` and `create_customer` showing every rule.
+
+### Changed
+- Retries are driven by retry rules; without a rule a queue retries every error with its
+  `maxAttempts` and `backoffMillis`, as before.
 - Time zones for schedules: `timeZone` (IANA name) for cron lines and the new
   `runAtLocal` wall-clock time, with daylight saving followed. Reschedule a scheduled job
   (`POST /jobs/{id}/reschedule`) or run it now (`POST /jobs/{id}/run-now`; a recurring job

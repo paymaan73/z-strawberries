@@ -70,6 +70,9 @@ object ApiDocs:
       |- `429` the queue is full and drops new jobs
       |- `503` cluster mode only: no leader right now; retry after the `Retry-After` header
       |
+      |## Retries, saved progress and idempotency
+      |A failed attempt has an error code: the one a handler gives (`user_not_found`), `timeout`, or the exception's class name. Retry rules (`retry` on a job, then on its queue) match it and decide: `Retry` (with `maxAttempts` and a `Fixed` or `Exponential` backoff), `Fail` at once, or `FixThenRetry`: run a `followUp` job (create the missing user), then try again. `Retry` and `Fail` can enqueue a `followUp` when the job gives up. Handlers save finished steps; a retry, or a run after a restart, starts after the last saved step (see `checkpoints` on a job). An `idempotencyKey` makes `POST /jobs` enqueue at most once: the same key returns the same job.
+      |
       |## Live updates
       |`GET /events` streams every timeline event as Server-Sent Events; `GET /events?job=<id>` only one job's.
       |
@@ -110,7 +113,8 @@ object ApiDocs:
   }""".fromJson[Json.Obj].fold(e => sys.error(s"extra paths: $e"), identity)
 
   private val examples: Map[String, Json] = Map(
-    "EnqueueRequest" -> """{"queue": "emails", "handler": "send_email", "payload": {"to": "sara@example.com", "app_id": "shop-7"}, "key": "shop-7"}""".fromJson[Json].toOption.get,
+    "EnqueueRequest" -> """{"queue": "billing", "handler": "bill_customer", "payload": {"customer": "sara", "amount": "42.00", "to": "sara@example.com"}, "idempotencyKey": "order-1001", "retry": [{"error": "network_error", "action": "Retry", "maxAttempts": 5, "backoffMillis": 500, "backoff": "Fixed"}]}""".fromJson[Json].toOption.get,
+    "RetryRule" -> """{"error": "user_not_found", "action": "FixThenRetry", "maxAttempts": 3, "followUp": {"queue": "default", "handler": "create_customer"}}""".fromJson[Json].toOption.get,
     "TopicRequest" -> """{"name": "order_paid", "description": "An order was paid in the shop.", "subscribers": [{"name": "receipt", "queue": "emails", "handler": "send_email"}, {"name": "erp", "queue": "webhooks", "handler": "webhook", "extra": {"url": "https://erp.example.com/hooks/orders"}}]}""".fromJson[Json].toOption.get,
     "SubscriberInfo" -> """{"name": "receipt", "queue": "emails", "handler": "send_email", "extra": {"template": "receipt"}}""".fromJson[Json].toOption.get,
     "RescheduleRequest" -> """{"cron": "0 9 * * 1-5", "timeZone": "Asia/Tehran"}""".fromJson[Json].toOption.get,

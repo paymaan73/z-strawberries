@@ -11,7 +11,7 @@ enum EventKind derives JsonCodec, Schema:
   case SideEffectStarted, SideEffectFinished
   case Retrying, Succeeded, Failed, TimedOut
   case Stopped, Reverted, Interrupted, Cancelled, Dropped, Deleted
-  case ChildAdded, Recovered, Rescheduled
+  case ChildAdded, Recovered, Rescheduled, Checkpoint, FollowUp
 
 final case class TimelineEvent(
     jobId: String,
