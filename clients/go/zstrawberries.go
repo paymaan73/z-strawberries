@@ -133,6 +133,7 @@ func hasStatus(err error, status int) bool {
 type Client struct {
 	BaseURL string
 	APIKey  string // sent as a Bearer token when set; needed if the server has API keys
+	Project string // the project to use (X-Project header); empty means the server's "default"
 	HTTP    *http.Client
 }
 
@@ -148,8 +149,16 @@ func New(baseURL string) *Client {
 	return &Client{
 		BaseURL: baseURL,
 		APIKey:  os.Getenv("ZSTRAWBERRIES_API_KEY"),
+		Project: os.Getenv("ZSTRAWBERRIES_PROJECT"),
 		HTTP:    &http.Client{Timeout: 30 * time.Second},
 	}
+}
+
+// ForProject returns a copy of the client that uses another project of the same server.
+func (c *Client) ForProject(project string) *Client {
+	other := *c
+	other.Project = project
+	return &other
 }
 
 // Enqueue enqueues or schedules a job. It returns after the job is stored on disk.
@@ -290,6 +299,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	req.Header.Set("Accept", "application/json")
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	if c.Project != "" {
+		req.Header.Set("X-Project", c.Project)
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {

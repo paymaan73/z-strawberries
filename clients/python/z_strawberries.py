@@ -34,11 +34,17 @@ _ERRORS = {401: Unauthorized, 404: NotFound, 409: Conflict, 429: Rejected}
 
 
 class Client:
-    def __init__(self, base_url=None, api_key=None, timeout=30):
-        """`api_key` (or $ZSTRAWBERRIES_API_KEY) is needed when the server has API keys set."""
+    def __init__(self, base_url=None, api_key=None, timeout=30, project=None):
+        """`api_key` (or $ZSTRAWBERRIES_API_KEY) is needed when the server has API keys set.
+        `project` (or $ZSTRAWBERRIES_PROJECT) picks the project; without it, "default"."""
         self.base = (base_url or os.environ.get("ZSTRAWBERRIES_URL", "http://localhost:8080")).rstrip("/")
         self.api_key = api_key or os.environ.get("ZSTRAWBERRIES_API_KEY")
         self.timeout = timeout
+        self.project = project or os.environ.get("ZSTRAWBERRIES_PROJECT")
+
+    def for_project(self, project):
+        """A client for another project of the same server."""
+        return Client(self.base, self.api_key, self.timeout, project)
 
     def enqueue(self, queue, handler, payload=None, key=None, delay_seconds=None,
                 run_at=None, every_seconds=None, cron=None, run_at_local=None, time_zone=None,
@@ -114,6 +120,8 @@ class Client:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = "Bearer " + self.api_key
+        if self.project:
+            headers["X-Project"] = self.project
         req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
