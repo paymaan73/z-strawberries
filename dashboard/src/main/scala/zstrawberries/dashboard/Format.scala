@@ -53,6 +53,19 @@ object Format:
     spaced.headOption.fold("")(first => first.toString + spaced.drop(1).toLowerCase)
 
   /** "1 attempt", "3 attempts" */
+  /** 1536 -> "1.5 KB"; binary units, one decimal. */
+  def bytes(n: Long): String =
+    val units = List("B", "KB", "MB", "GB", "TB")
+    var value = n.toDouble
+    var unit  = 0
+    while value >= 1024 && unit < units.size - 1 do
+      value /= 1024
+      unit += 1
+    if unit == 0 then s"$n B" else f"$value%.1f ${units(unit)}"
+
+  /** 0.237 -> "23.7%". */
+  def percent(share: Double): String = f"${share * 100}%.1f%%"
+
   def plural(n: Int, word: String): String = if n == 1 then s"1 $word" else s"$n ${word}s"
 
   /** The first 8 characters of a job id are enough to tell jobs apart on screen. */

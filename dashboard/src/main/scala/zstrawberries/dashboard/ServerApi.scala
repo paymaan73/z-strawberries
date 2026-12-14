@@ -14,6 +14,8 @@ object ServerApi:
   def queueNames: EventStream[List[String]] =
     queues.map(_.toOption.toList.flatten.map(_.config.name))
 
+  def system: EventStream[Reply[SystemInfo]] = Http.get("/system")
+
   def handlers: EventStream[Reply[List[String]]] = Http.get("/handlers")
 
   def topics: EventStream[Reply[List[TopicInfo]]] = Http.get("/topics")

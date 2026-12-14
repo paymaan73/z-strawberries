@@ -1,17 +1,40 @@
-// Overview: totals over all queues, then one card per queue. Reloads on live events.
-// Every number links to the jobs behind it.
+// Overview: how the jobs, the workers and the server are doing, on one page.
+// Job numbers follow the live events; the server's resources are read every 5 s.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
-import zstrawberries.model.QueueInfo
+import zstrawberries.model.{QueueInfo, SystemInfo}
 
 object OverviewPage:
   def view: HtmlElement =
     val queues = Refresh.load(Refresh.onAnyChange)(ServerApi.queues)
+    val system = Refresh.load(EventStream.periodic(5000).mapToUnit)(ServerApi.system)
     div(
-      h1("Overview"),
-      p(cls := "lead", "All queues at a glance. Click a number or a queue to see its jobs."),
-      child <-- Loaded.view(queues)(all => div(attention(all), totals(all), cards(all)))
+      cls := "overview",
+      div(
+        cls := "title-row",
+        div(h1("Overview"), p(cls := "lead", "Jobs, workers and the server at a glance.")),
+        child <-- system.map(_.flatMap(_.toOption).fold(emptyNode)(health))
+      ),
+      child <-- Loaded.view(queues)(all => div(attention(all), totals(all))),
+      div(
+        cls := "overview-grid",
+        child <-- Loaded.view(system)(ServerCard.view),
+        child <-- Loaded.view(queues)(WorkersCard.view)
+      ),
+      h2(cls := "section-title", "Resource usage"),
+      child <-- Loaded.view(system)(ResourceCards.view),
+      RecentJobs.view,
+      child <-- Loaded.view(queues)(cards)
+    )
+
+  // The status chip at the top right: up since when, and which version.
+  private def health(info: SystemInfo): HtmlElement =
+    div(
+      cls := "health",
+      span(cls := "dot"),
+      div(strong("Server running"), span(cls := "muted small",
+        s"up ${Format.span(info.now - info.startedAt)}, version ${info.version}"))
     )
 
   // Failed jobs need a person: say so at the top, with a link to them.
