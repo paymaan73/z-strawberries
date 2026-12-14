@@ -43,6 +43,10 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
   def saveTopic(topic: TopicInfo): Task[Unit] = state.update(_.saveTopic(topic))
   def deleteTopic(name: String): Task[Unit]   = state.update(_.deleteTopic(name))
 
+  def scripts: UIO[List[ScriptWorker]]             = state.get.map(_.scripts.values.toList.sortBy(_.name))
+  def saveScript(script: ScriptWorker): Task[Unit] = state.update(_.saveScript(script))
+  def deleteScript(name: String): Task[Unit]       = state.update(_.deleteScript(name))
+
   /** The whole state at once (used by the log store to write a snapshot). */
   def snapshot: UIO[MemoryState] = state.get
 
