@@ -27,6 +27,7 @@ object ApiDocs:
     ("/jobs/{id}", "delete")        -> Op("Jobs", "deleteJob", "Delete a job"),
     ("/jobs/{id}/stop", "post")     -> Op("Jobs", "stopJob", "Stop a job and revert its side effects"),
     ("/jobs/{id}/interrupt", "post")-> Op("Jobs", "interruptJob", "Interrupt a job and keep its side effects"),
+    ("/system", "get")              -> Op("Monitoring", "getSystem", "Server version, uptime and resource usage"),
     ("/queues", "get")              -> Op("Queues", "listQueues", "List queues with their load"),
     ("/handlers", "get")            -> Op("Queues", "listHandlers", "List job handler names"),
     ("/topics", "get")              -> Op("Topics", "listTopics", "List hub topics and subscribers"),
@@ -78,7 +79,7 @@ object ApiDocs:
     tag("Queues", "Queues, their lanes and load, and the job handlers the server knows."),
     tag("Topics", "The hub: one published event becomes a job for every subscriber. Topics and subscribers can be created, changed and removed at any time; changes are stored and survive restarts."),
     tag("Workflows", "Races (first to succeed wins) and flows (a parent after its children)."),
-    tag("Monitoring", "Live events and Prometheus metrics.")
+    tag("Monitoring", "Server resource usage, live events and Prometheus metrics.")
   )
 
   private def tag(name: String, text: String) =

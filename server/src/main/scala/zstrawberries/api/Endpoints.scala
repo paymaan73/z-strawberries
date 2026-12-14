@@ -56,6 +56,11 @@ object Endpoints:
   val listQueues =
     Endpoint(Method.GET / "queues").out[List[QueueInfo]] ?? Doc.p("Queues with their sizes.")
 
+  val system =
+    Endpoint(Method.GET / "system").out[SystemInfo] ??
+      Doc.p("This server's version, uptime and resource usage (CPU, memory, threads, disk), " +
+        "with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers.")
+
   val listHandlers =
     Endpoint(Method.GET / "handlers").out[List[String]] ?? Doc.p("Names of all job handlers.")
 
@@ -130,6 +135,7 @@ object Endpoints:
       ?? Doc.p("A parent job that runs after all its children succeeded.")
 
   val all = List(
+    system,
     enqueue, listJobs, getJob, deleteJob, stopJob, interruptJob,
     listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,
     addSubscriber, updateSubscriber, removeSubscriber, publish, race, flow

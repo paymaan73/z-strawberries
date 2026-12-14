@@ -32,6 +32,7 @@ object Cli:
       |  queues                                      queues, lanes and job counts
       |  handlers                                    job handler names
       |  cluster                                     this node's role in a cluster
+      |  system                                      server, workers and resource usage
       |
       |Topics (the hub: one event, one job per subscriber)
       |  topics                                      all topics and their subscribers
@@ -122,6 +123,9 @@ object Cli:
         }
       case "handlers" :: Nil =>
         raw(api.get("/handlers"))(t => api.as[List[String]](t).map(_.mkString("\n")))
+      case "system" :: Nil =>
+        raw(api.get("/system"))(s => api.as[SystemInfo](s).flatMap(info =>
+          api.get("/queues").flatMap(q => api.as[List[QueueInfo]](q)).map(View.system(info, _))))
       case "cluster" :: Nil =>
         api.get("/cluster").map(t => if json then t else View.cluster(t)).catchSome {
           case CliError(m, _) if m.startsWith("404") => ZIO.succeed("single-node mode (no cluster)")

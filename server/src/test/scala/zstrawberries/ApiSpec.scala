@@ -6,7 +6,7 @@ import zio.http.*
 import zio.json.*
 import zio.test.*
 import zstrawberries.TestKit.*
-import zstrawberries.api.ApiRoutes
+import zstrawberries.api.{ApiRoutes, LiveRoutes, SystemMonitor}
 import zstrawberries.engine.*
 import zstrawberries.model.*
 
@@ -26,6 +26,24 @@ object ApiSpec extends ZIOSpecDefault:
       .addHeader(Header.ContentType(MediaType.application.json))
 
   def spec = suite("http api")(
+    test("GET /system reports the server and its resource usage") {
+      for
+        dir     <- ZIO.attempt(java.nio.file.Files.createTempDirectory("zs-system"))
+        _       <- ZIO.attempt(java.nio.file.Files.writeString(dir.resolve("log-1"), "x" * 100))
+        monitor <- SystemMonitor.make(ZIO.succeed("single server"), dir.toString)
+        answer  <- call(LiveRoutes.system(monitor), Request.get("/system"))
+        info     = answer.body.fromJson[SystemInfo].toOption.get
+      yield assertTrue(
+        answer.code == 200,
+        info.mode == "single server",
+        info.cpus > 0,
+        info.heapUsed > 0 && info.heapUsed <= info.heapMax,
+        info.threads > 0,
+        info.dataBytes == 100L,
+        info.now >= info.startedAt,
+        info.history.nonEmpty && info.history.last == info.current
+      )
+    },
     test("enqueue answers with the stored job; deleting it while it runs is a 409") {
       for
         engine          <- TestKit.engine(setup)
