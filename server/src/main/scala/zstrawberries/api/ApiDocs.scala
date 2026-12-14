@@ -44,6 +44,12 @@ object ApiDocs:
     ("/topics/{name}/subscribers", "post") -> Op("Topics", "addSubscriber", "Add a subscriber"),
     ("/topics/{name}/subscribers/{subscriber}", "put") -> Op("Topics", "updateSubscriber", "Change a subscriber"),
     ("/topics/{name}/subscribers/{subscriber}", "delete") -> Op("Topics", "removeSubscriber", "Remove a subscriber"),
+    ("/org", "get")                 -> Op("Projects", "getOrg", "This server's organization and its projects"),
+    ("/projects", "get")            -> Op("Projects", "listProjects", "List projects"),
+    ("/projects", "post")           -> Op("Projects", "createProject", "Create a project with its queues"),
+    ("/projects/{project}", "get")  -> Op("Projects", "getProject", "Get a project"),
+    ("/projects/{project}", "put")  -> Op("Projects", "updateProject", "Change a project's title or queues"),
+    ("/projects/{project}", "delete") -> Op("Projects", "deleteProject", "Remove a project and its jobs"),
     ("/races", "post")              -> Op("Workflows", "startRace", "Race two jobs"),
     ("/flows", "post")              -> Op("Workflows", "startFlow", "Start a flow (parent and children)")
   )
@@ -54,7 +60,9 @@ object ApiDocs:
     "subscriber" -> "The subscriber name, unique within its topic.",
     "queue"  -> "Only jobs of this queue.",
     "status" -> "Only jobs in this status: Scheduled, Waiting, Enqueued, Running, Succeeded, Failed, Stopped, Interrupted, Cancelled or Dropped.",
-    "limit"  -> "The most jobs to return, newest first. Default 100."
+    "limit"  -> "The most jobs to return, newest first. Default 100.",
+    "project" -> "The project name.",
+    "confirm" -> "The project's name again."
   )
 
   private val intro =
@@ -62,6 +70,14 @@ object ApiDocs:
       |
       |## Authentication
       |When the server has API keys (`ZSTRAWBERRIES_API_KEYS`), every call needs `Authorization: Bearer <key>`. Without keys the API is open. Use **Authorize** above to try calls from this page.
+      |
+      |## Organization and projects
+      |A server belongs to one organization, fixed when it is built or started (`ZSTRAWBERRIES_ORG`). The organization has projects, created and changed at any time. Every project has its own queues, workers, memory, jobs, topics and log, and in a cluster its own Raft group with its own leader, so projects are spread over the nodes. The job handlers are the server's code and are shared. Every call below (jobs, queues, topics, backup, events, console) goes to one project:
+      |
+      |- the path prefix `/projects/<project>`, for example `GET /projects/shop/jobs`, or
+      |- the header `X-Project: shop`, or
+      |- the `zs_project` cookie (the dashboard's project picker sets it),
+      |- or else the built-in project `default`, whose queues the server's code sets up.
       |
       |## Errors
       |Errors have a JSON body `{"message": "..."}` and one of these status codes:
@@ -88,6 +104,7 @@ object ApiDocs:
     tag("Topics", "The hub: one published event becomes a job for every subscriber. Topics and subscribers can be created, changed and removed at any time; changes are stored and survive restarts."),
     tag("Workflows", "Races (first to succeed wins) and flows (a parent after its children)."),
     tag("Monitoring", "Server resource usage, live events and Prometheus metrics."),
+    tag("Projects", "The organization and its projects. Every project has its own queues, memory, jobs, topics and log; in a cluster its own leader."),
     tag("Backup", "Save the whole state (or one queue) as a file and bring it back exactly.")
   )
 
