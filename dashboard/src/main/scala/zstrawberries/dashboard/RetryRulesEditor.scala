@@ -34,23 +34,37 @@ final class RetryRulesEditor(queues: Signal[List[String]], handlers: Signal[List
   def view: HtmlElement =
     div(
       cls := "rules-editor",
-      children <-- rows.signal.map(_.map(row)),
+      children <-- rows.signal.map(_.zipWithIndex.map((r, i) => row(r, i + 1))),
       button(typ := "button", cls := "button tiny", "Add rule", onClick --> (_ => rows.update(_ :+ newRow)))
     )
 
-  private def row(r: Row): HtmlElement =
-    div(
+  // One rule as a small bordered group: every control has a caption above it.
+  private def row(r: Row, n: Int): HtmlElement =
+    val fixing = r.action.signal.map(_ == "FixThenRetry")
+    fieldSet(
       cls := "rule-row",
-      input(placeholder := "error code, or *", controlled(value <-- r.error.signal, onInput.mapToValue --> r.error)),
-      select(
-        controlled(value <-- r.action.signal, onChange.mapToValue --> r.action),
-        option(value := "Retry", "Retry"),
-        option(value := "Fail", "Fail at once"),
-        option(value := "FixThenRetry", "Run a job, then retry")
-      ),
-      input(placeholder := "attempts", typ := "number", minAttr := "1",
-        controlled(value <-- r.attempts.signal, onInput.mapToValue --> r.attempts)),
-      Field.choice(r.queue, queues, "job queue (optional)"),
-      Field.choice(r.handler, handlers, "job handler"),
-      button(typ := "button", cls := "button tiny", "Remove", onClick --> (_ => rows.update(_.filterNot(_ eq r))))
+      legend(cls := "rule-title", s"Rule $n"),
+      labelled("Error code",
+        input(placeholder := "for example user_not_found, or *",
+          controlled(value <-- r.error.signal, onInput.mapToValue --> r.error))),
+      labelled("Then",
+        select(
+          controlled(value <-- r.action.signal, onChange.mapToValue --> r.action),
+          option(value := "Retry", "Retry"),
+          option(value := "Fail", "Fail at once"),
+          option(value := "FixThenRetry", "Run a job, then retry")
+        )),
+      labelled("Attempts (optional)",
+        input(placeholder := "the queue's", typ := "number", minAttr := "1",
+          controlled(value <-- r.attempts.signal, onInput.mapToValue --> r.attempts))),
+      labelled(child.text <-- fixing.map(if _ then "Job that fixes it: queue" else "Job to run when it gives up: queue (optional)"),
+        Field.choice(r.queue, queues, "choose a queue")),
+      labelled(child.text <-- fixing.map(if _ then "Job that fixes it: handler" else "Handler (optional)"),
+        Field.choice(r.handler, handlers, "choose a handler")),
+      div(cls := "rule-remove",
+        button(typ := "button", cls := "button tiny danger-outline", s"Remove rule $n",
+          onClick --> (_ => rows.update(_.filterNot(_ eq r)))))
     )
+
+  private def labelled(caption: Modifier[HtmlElement], control: HtmlElement): HtmlElement =
+    label(cls := "rule-field", span(cls := "rule-caption", caption), control)

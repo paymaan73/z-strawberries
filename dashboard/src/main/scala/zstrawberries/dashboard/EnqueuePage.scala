@@ -9,21 +9,53 @@ object EnqueuePage:
   def view: HtmlElement =
     val queue   = Var("")
     val handler = Var("")
-    val payload = KeyValues.Editor(List("count" -> "8", "delay_ms" -> "400"))
+    val payload = KeyValues.Editor(Nil, "Payload field")
     val key     = Var("")
     val when    = WhenPicker(When.values.toList, When.Now)
     val once    = Var("")
     val rules   = RetryRulesEditor(queueNames, handlerNames)
     val sends   = EventBus[Unit]()
-    val error   = Var(Option.empty[String])
+    // What is wrong, and the part of the form it is about ("queue", "handler", "when",
+    // "rules", or "" for an answer of the server). Any change to the form clears it.
+    val error   = Var(Option.empty[(String, String)])
 
     // Reading the Vars with now() is fine here: we want their values at the click.
-    def send(): EventStream[Reply[Job]] =
+    def send(): EventStream[Either[(String, String), Job]] =
+      val problemAt =
+        if queue.now().isEmpty then "queue"
+        else if handler.now().isEmpty then "handler"
+        else if when.timing.isLeft then "when"
+        else "rules"
       request(queue.now(), handler.now(), payload.values, key.now(), when.timing)
         .flatMap(r => rules.rules.map(rs => r.copy(retry = rs,
           idempotencyKey = Option(once.now().trim).filter(_.nonEmpty)))) match
-        case Left(problem) => EventStream.fromValue(Left(problem))
-        case Right(req)    => ServerApi.enqueue(req)
+        case Left(problem) => EventStream.fromValue(Left(problemAt -> problem))
+        case Right(req)    => ServerApi.enqueue(req).map(_.left.map("" -> _))
+
+    // The error under the part it is about, linked to it for screen readers.
+    def errorFor(part: String): Modifier[HtmlElement] =
+      child.maybe <-- error.signal.map(_.collect { case (at, text) if at == part =>
+        span(cls := "message error field-error", idAttr := s"new-job-error-$part", text)
+      })
+    def invalid(part: String): Modifier[HtmlElement] =
+      Seq(
+        cls("invalid") <-- error.signal.map(_.exists(_._1 == part)),
+        aria.invalid <-- error.signal.map(e => if e.exists(_._1 == part) then "true" else "false"),
+        aria.describedBy <-- error.signal.map(e => if e.exists(_._1 == part) then s"new-job-error-$part" else "")
+      )
+
+    val queueBox   = Field("Queue", "where the job waits for a worker",
+      Field.choice(queue, queueNames, "choose a queue").amend(invalid("queue"))).amend(errorFor("queue"))
+    val handlerBox = Field("Handler", "the code that runs the job",
+      Field.choice(handler, handlerNames, "choose a handler").amend(invalid("handler"))).amend(errorFor("handler"))
+    val rulesBox   = Field.group("Retry rules (optional)", cls("invalid") <-- error.signal.map(_.exists(_._1 == "rules")),
+      rules.view,
+      small("by error code, before the queue's own rules: retry, fail at once, or run a job (create ",
+        "the missing user) and then retry. Without a match, the queue's rules apply."),
+      errorFor("rules"))
+    val whenBox    = Field.group("When", cls("invalid") <-- error.signal.map(_.exists(_._1 == "when")),
+      when.view, errorFor("when"))
+    val boxes = Map("queue" -> queueBox, "handler" -> handlerBox, "rules" -> rulesBox, "when" -> whenBox)
 
     div(
       h1("New job"),
@@ -31,13 +63,11 @@ object EnqueuePage:
       form(
         cls := "card form",
         onSubmit.preventDefault.mapToUnit --> sends,
-        div(
-          cls := "two",
-          Field("Queue", "where the job waits for a worker", Field.choice(queue, queueNames, "choose a queue")),
-          Field("Handler", "the code that runs the job", Field.choice(handler, handlerNames, "choose a handler"))
-        ),
-        div(cls := "field", span(cls := "field-caption", "Payload"), payload.view,
-          small("the job's input; the handler reads these values")),
+        onInput --> (_ => error.set(None)),
+        onChange --> (_ => error.set(None)),
+        when.when.signal.changes --> (_ => error.set(None)),
+        div(cls := "two", queueBox, handlerBox),
+        Field.group("Payload", payload.view, small("the job's input; the handler reads these values")),
         div(
           cls := "two",
           Field("Partition key (optional)", "jobs with the same key run one after another, in order",
@@ -45,21 +75,21 @@ object EnqueuePage:
           Field("Idempotency key (optional)", "the same key again returns the same job; nothing new is enqueued",
             Field.textBox(once, "for example order-1001"))
         ),
-        div(cls := "field", span(cls := "field-caption", "Retry rules (optional)"), rules.view,
-          small("by error code, before the queue's own rules: retry, fail at once, or run a job (create ",
-            "the missing user) and then retry. Without a match, the queue's rules apply.")),
-        div(
-          cls := "field",
-          span(cls := "field-caption", "When"),
-          when.view
-        ),
+        rulesBox,
+        whenBox,
         div(
           cls := "form-end",
           button(typ := "submit", cls := "button primary", "Enqueue job"),
-          child.maybe <-- error.signal.map(_.map(text => span(cls := "message error", text)))
+          errorFor("")
         ),
         sends.events.flatMapSwitch(_ => send()) --> {
-          case Left(problem) => error.set(Some(problem))
+          case Left((part, problem)) =>
+            error.set(Some(part -> problem))
+            // The first wrong field gets the focus, so the user lands where the fix is.
+            boxes.get(part).foreach { box =>
+              Option(box.ref.querySelector("input, select, textarea"))
+                .foreach(_.asInstanceOf[org.scalajs.dom.HTMLElement].focus())
+            }
           case Right(job) =>
             Toast.ok(s"Job ${Format.shortId(job.id)} enqueued.")
             Router.go(Page.JobDetail(job.id))

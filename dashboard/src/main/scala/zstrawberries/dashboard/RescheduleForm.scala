@@ -41,13 +41,16 @@ object RescheduleForm:
       strong("New time for this job"),
       span(cls := "muted small", s" now: ${Format.repeats(job)}, next run ${Format.nextRun(job)}"),
       picker.view,
+      // A change to the time clears the error about it.
+      EventStream.merge(picker.when.signal.changes.mapToUnit, picker.amount.signal.changes.mapToUnit,
+        picker.zone.signal.changes.mapToUnit) --> (_ => error.set(None)),
       div(
         cls := "form-end",
         button(typ := "button", cls := "button primary", disabled <-- busy.signal,
           child.text <-- busy.signal.map(b => if b then "Saving..." else "Save new time"),
           onClick --> (_ => save())),
         button(typ := "button", cls := "button", "Cancel", onClick --> (_ => close())),
-        child.maybe <-- error.signal.map(_.map(text => span(cls := "message error", text)))
+        child.maybe <-- error.signal.map(_.map(text => span(cls := "message error", role := "alert", text)))
       )
     )
 
