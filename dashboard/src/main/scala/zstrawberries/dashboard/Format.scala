@@ -72,10 +72,19 @@ object Format:
   def shortId(id: String): String = id.take(8)
 
   /** How often a job runs. The server reads cron expressions in UTC. */
+  /** The next run on this browser's clock, and on the job's zone's clock when that differs. */
+  def nextRun(job: Job): String =
+    job.runAt.fold("-") { at =>
+      val here = dateTime(at)
+      job.timeZone.filter(z => z != TimeZones.local) match
+        case Some(z) => s"$here (${TimeZones.wallClock(at, z)} $z)"
+        case None    => here
+    }
+
   def repeats(job: Job): String =
     (job.everySeconds, job.cron) match
       case (Some(seconds), _) => s"every $seconds s"
-      case (_, Some(cron))    => s"cron $cron (UTC)"
+      case (_, Some(cron))    => s"cron $cron (${job.timeZone.getOrElse("UTC")})"
       case _                  => "once"
 
   private def two(n: Double): String = "%02d".format(n.toInt)

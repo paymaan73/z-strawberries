@@ -325,3 +325,16 @@ table.compact td:last-child { width: 30%; }
 .meter-gap { height: 6px; }
 .chart-scale { position: absolute; top: -2px; right: 0; font-size: 10.5px; color: var(--muted);
   background: rgba(255, 255, 255, 0.85); padding: 0 4px; border-radius: 4px; }
+
+/* Schedules: time zones and rescheduling */
+.when-picker .segmented { margin-bottom: 8px; }
+.when-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.when-row input, .when-row select.zone { height: 36px; }
+select.zone { max-width: 260px; border: 1px solid #E6D3CE; border-radius: 8px; padding: 0 8px;
+  background: white; font: inherit; }
+.when-row small { flex-basis: 100%; }
+.reschedule { background: #FFFBF9; border: 1px solid var(--line); border-radius: 12px;
+  padding: 14px 16px; margin: 4px 0 8px; cursor: default; }
+.reschedule .when-picker { margin: 10px 0 4px; }
+.reschedule .form-end { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+tr.edit-row td { padding-top: 0; background: none; }

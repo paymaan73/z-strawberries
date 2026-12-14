@@ -53,6 +53,22 @@ object Endpoints:
       .outErrors[ApiError](notFound, conflict)
       ?? Doc.p("Interrupt a running job. Its side effects are kept.")
 
+  val rescheduleJob =
+    Endpoint(Method.POST / "jobs" / string("id") / "reschedule")
+      .in[RescheduleRequest]
+      .out[Job]
+      .outErrors[ApiError](notFound, badRequest, conflict)
+      ?? Doc.p("Give a scheduled job a new time: once (delaySeconds, runAt, or runAtLocal in a " +
+        "timeZone) or recurring (everySeconds, or cron in a timeZone). The new timing replaces " +
+        "the old one. delaySeconds 0 runs it now. 409 when the job is no longer scheduled.")
+
+  val runNow =
+    Endpoint(Method.POST / "jobs" / string("id") / "run-now")
+      .out[Job]
+      .outErrors[ApiError](notFound, conflict)
+      ?? Doc.p("Run a scheduled job now. A job that runs once runs now instead of later; a " +
+        "recurring job gets one extra run now (returned) and keeps its schedule.")
+
   val listQueues =
     Endpoint(Method.GET / "queues").out[List[QueueInfo]] ?? Doc.p("Queues with their sizes.")
 
@@ -136,7 +152,7 @@ object Endpoints:
 
   val all = List(
     system,
-    enqueue, listJobs, getJob, deleteJob, stopJob, interruptJob,
+    enqueue, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
     listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,
     addSubscriber, updateSubscriber, removeSubscriber, publish, race, flow
   )

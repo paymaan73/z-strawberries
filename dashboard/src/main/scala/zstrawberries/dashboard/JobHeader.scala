@@ -34,7 +34,7 @@ object JobHeader:
     val effects = Format.plural(d.sideEffects.size, "side effect")
     val undone  = d.sideEffects.count(_.undo == UndoStatus.Undone)
     job.status match
-      case JobStatus.Scheduled   => job.runAt.fold("Waits for its time.")(t => s"Will run at ${Format.dateTime(t)}.")
+      case JobStatus.Scheduled   => job.runAt.fold("Waits for its time.")(_ => s"Will run at ${Format.nextRun(job)}.")
       case JobStatus.Waiting     => "Waits for its child jobs to finish."
       case JobStatus.Enqueued    => "Waits in its queue for a free worker."
       case JobStatus.Running     => s"A worker runs it right now ($effects so far)."

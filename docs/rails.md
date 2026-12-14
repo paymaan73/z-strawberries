@@ -21,7 +21,9 @@ ZS = ZStrawberries::Client.new(ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:
 
 | Method | HTTP |
 |---|---|
-| `ZS.enqueue(queue:, handler:, payload: {}, key:, delay_seconds:, run_at:, every_seconds:, cron:)` | `POST /jobs` |
+| `ZS.enqueue(queue:, handler:, payload: {}, key:, delay_seconds:, run_at:, run_at_local:, every_seconds:, cron:, time_zone:)` | `POST /jobs` |
+| `ZS.reschedule(id, cron: "0 9 * * 1-5", time_zone: "Asia/Tehran")` (any timing option) | `POST /jobs/{id}/reschedule` |
+| `ZS.run_now(id)` | `POST /jobs/{id}/run-now` |
 | `ZS.job(id)` | `GET /jobs/{id}` |
 | `ZS.jobs(queue: nil, status: nil, limit: 100)` | `GET /jobs` |
 | `ZS.stop(id)` | `POST /jobs/{id}/stop` |

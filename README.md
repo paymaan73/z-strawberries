@@ -50,11 +50,11 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Side effect tracking** | `ctx.http(...)` and `ctx.sql(...)` record kind, name, start time, duration, result and undo status. |
 | **Hub topics** | Publish one event to a topic; every subscriber enqueues its own job (fan-out), each in its own queue with its own handler. Create, change and remove topics and subscribers at run time from the dashboard, the API or the command line; changes are stored and survive restarts. |
 | **Races** | Start two jobs together. The first to succeed wins; the loser is cancelled and reverted. |
-| **Scheduling** | Run after a delay, at a point in time (`runAt`), every N seconds, or on a cron expression (UTC). |
+| **Scheduling** | Run after a delay, at a point in time (`runAt`, or `runAtLocal` on the wall clock of a `timeZone` like `Asia/Tehran`), every N seconds, or on a cron expression in any time zone (daylight saving is followed). Reschedule a scheduled job to a new time, or run it now; a recurring job then gets one extra run and keeps its schedule. |
 | **Flows** | A parent job with child jobs. The parent runs after all children succeed. If one child fails, the parent fails and the running siblings are stopped and reverted. |
 | **Retries and timeouts** | Per-queue max attempts with exponential backoff, and a per-queue timeout. |
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
-| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
+| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `reschedule`, `run-now`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
 | **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON. |
 | **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
@@ -81,7 +81,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
     <td><img src="docs/images/flow.png" alt="Flow"><br>
       <sub><b>Flows:</b> a parent job, its children, and why it failed.</sub></td>
     <td><img src="docs/images/scheduled.png" alt="Scheduled"><br>
-      <sub><b>Scheduled:</b> delayed, recurring and cron jobs with a countdown to the next run.</sub></td>
+      <sub><b>Scheduled:</b> delayed, recurring and cron jobs in any time zone; reschedule or run now.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/enqueue.png" alt="New job"><br>
@@ -138,7 +138,9 @@ z-strawberries jobs --status Running        # newest jobs, filtered
 z-strawberries job 1cf0d6ef                 # one job: side effects, timeline, children
 z-strawberries watch 1cf0d6ef               # live timeline (Ctrl+C to stop); no id = all jobs
 z-strawberries enqueue imports import_users count=8 delay_ms=400
-z-strawberries enqueue reports slow_report --cron "0 9 * * 1"
+z-strawberries enqueue reports slow_report --cron "0 9 * * 1" --tz Asia/Tehran
+z-strawberries reschedule 3f2a --at "2026-12-31 18:00" --tz Europe/Berlin
+z-strawberries run-now 3f2a                 # a recurring job keeps its schedule
 z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
 z-strawberries queues                       # lanes, running, waiting, counts
@@ -290,7 +292,8 @@ zs = Client("http://localhost:8080", api_key=os.environ["ZSTRAWBERRIES_API_KEY"]
 
 job = zs.enqueue("emails", "send_email", {"to": user.email, "app_id": app.id})
 zs.enqueue("reports", "slow_report", delay_seconds=600)
-zs.enqueue("default", "heartbeat", cron="0 9 * * 1")   # Mondays 09:00 UTC
+zs.enqueue("default", "heartbeat", cron="0 9 * * 1", time_zone="Asia/Tehran")  # Mondays 09:00 Tehran
+zs.reschedule(job["id"], run_at_local="2026-12-31 18:00", time_zone="Europe/Berlin")
 zs.publish("user_signed_up", {"email": user.email, "app_id": app.id})
 
 details = zs.job(job["id"])            # job, timeline, side effects, children
