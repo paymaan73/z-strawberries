@@ -7,7 +7,7 @@ import (
 	"log"
 	"time"
 
-	zs "github.com/paymaan73/z-strawberries/clients/go"
+	zs "github.com/paymaan73/z-srawberries/clients/go"
 )
 
 func main() {

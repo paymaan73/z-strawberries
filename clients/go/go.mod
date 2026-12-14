@@ -1,3 +1,3 @@
-module github.com/paymaan73/z-strawberries/clients/go
+module github.com/paymaan73/z-srawberries/clients/go
 
 go 1.21
