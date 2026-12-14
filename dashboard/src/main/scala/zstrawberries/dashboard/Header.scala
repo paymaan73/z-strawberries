@@ -9,7 +9,8 @@ object Header:
     Page.Overview  -> "Overview",
     Page.Jobs()    -> "Jobs",
     Page.Scheduled -> "Scheduled",
-    Page.Topics    -> "Topics"
+    Page.Topics    -> "Topics",
+    Page.Console   -> "Console"
   )
 
   def view: HtmlElement =
