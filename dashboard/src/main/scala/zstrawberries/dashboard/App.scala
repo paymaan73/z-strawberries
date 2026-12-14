@@ -11,7 +11,8 @@ object App:
       mainTag(cls := "page", child <-- Router.page.combineWith(Auth.needed.signal).map {
         case (_, true)     => Auth.view
         case (page, false) => render(page)
-      })
+      }),
+      Toast.view
     )
 
   // A new page element is built each time the page changes. Its live streams start when it
@@ -19,7 +20,7 @@ object App:
   private def render(page: Page): HtmlElement =
     page match
       case Page.Overview      => OverviewPage.view
-      case Page.Jobs          => JobsPage.view
+      case Page.Jobs(q, s)    => JobsPage.view(q, s)
       case Page.JobDetail(id) => JobPage.view(id)
       case Page.Topics        => TopicsPage.view
       case Page.Scheduled     => ScheduledPage.view

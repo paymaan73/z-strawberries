@@ -1,0 +1,266 @@
+// The published API description (GET /openapi.json) and its reference page (GET /docs).
+// zio-http generates the paths and schemas from Endpoints; this file adds what a reader of
+// the reference needs: an introduction, groups (tags), summaries and operation ids for
+// generated clients, the API key scheme, parameter descriptions, examples, the shared
+// error responses, and the streaming endpoints that are not Endpoint values.
+package zstrawberries.api
+
+import zio.Chunk
+import zio.http.*
+import zio.json.*
+import zio.json.ast.Json
+import zio.http.endpoint.openapi.OpenAPIGen
+
+object ApiDocs:
+  /** The version in the jar manifest (set by sbt), or "dev" when run from sources. */
+  val version: String = Option(getClass.getPackage.getImplementationVersion).getOrElse("dev")
+
+  private val httpMethods = Set("get", "put", "post", "delete", "patch")
+
+  private final case class Op(tag: String, id: String, summary: String)
+
+  // path -> method -> how the operation is presented
+  private val operations: Map[(String, String), Op] = Map(
+    ("/jobs", "post")               -> Op("Jobs", "enqueueJob", "Enqueue or schedule a job"),
+    ("/jobs", "get")                -> Op("Jobs", "listJobs", "List jobs"),
+    ("/jobs/{id}", "get")           -> Op("Jobs", "getJob", "Get a job with its timeline"),
+    ("/jobs/{id}", "delete")        -> Op("Jobs", "deleteJob", "Delete a job"),
+    ("/jobs/{id}/stop", "post")     -> Op("Jobs", "stopJob", "Stop a job and revert its side effects"),
+    ("/jobs/{id}/interrupt", "post")-> Op("Jobs", "interruptJob", "Interrupt a job and keep its side effects"),
+    ("/queues", "get")              -> Op("Queues", "listQueues", "List queues with their load"),
+    ("/handlers", "get")            -> Op("Queues", "listHandlers", "List job handler names"),
+    ("/topics", "get")              -> Op("Topics", "listTopics", "List hub topics and subscribers"),
+    ("/topics/{name}/publish", "post") -> Op("Topics", "publishEvent", "Publish an event to a topic"),
+    ("/races", "post")              -> Op("Workflows", "startRace", "Race two jobs"),
+    ("/flows", "post")              -> Op("Workflows", "startFlow", "Start a flow (parent and children)")
+  )
+
+  private val parameterText = Map(
+    "id"     -> "The job id (a UUID), as returned when the job was enqueued.",
+    "name"   -> "The topic name.",
+    "queue"  -> "Only jobs of this queue.",
+    "status" -> "Only jobs in this status: Scheduled, Waiting, Enqueued, Running, Succeeded, Failed, Stopped, Interrupted, Cancelled or Dropped.",
+    "limit"  -> "The most jobs to return, newest first. Default 100."
+  )
+
+  private val intro =
+    """z-strawberries runs background jobs: it keeps them in queues, runs them with workers, records every side effect a job makes (HTTP calls, SQL queries) and can revert them when a job is stopped.
+      |
+      |## Authentication
+      |When the server has API keys (`ZSTRAWBERRIES_API_KEYS`), every call needs `Authorization: Bearer <key>`. Without keys the API is open. Use **Authorize** above to try calls from this page.
+      |
+      |## Errors
+      |Errors have a JSON body `{"message": "..."}` and one of these status codes:
+      |
+      |- `400` the request is invalid (an unknown status, a bad cron line)
+      |- `401` the API key is missing or wrong
+      |- `404` no such job, queue, handler or topic
+      |- `409` the job's state does not allow the action (for example deleting a running job)
+      |- `429` the queue is full and drops new jobs
+      |- `503` cluster mode only: no leader right now; retry after the `Retry-After` header
+      |
+      |## Live updates
+      |`GET /events` streams every timeline event as Server-Sent Events; `GET /events?job=<id>` only one job's.
+      |
+      |## Clients
+      |Ruby, Python and Go clients are in the repository under `clients/`; the command line tool (`z-strawberries help`) uses the same API. Generate a client for another language from this document.""".stripMargin
+
+  private val tags = Json.Arr(
+    tag("Jobs", "Enqueue, schedule, inspect, stop, interrupt and delete jobs."),
+    tag("Queues", "Queues, their lanes and load, and the job handlers the server knows."),
+    tag("Topics", "The hub: one published event becomes a job for every subscriber."),
+    tag("Workflows", "Races (first to succeed wins) and flows (a parent after its children)."),
+    tag("Monitoring", "Live events and Prometheus metrics.")
+  )
+
+  private def tag(name: String, text: String) =
+    Json.Obj("name" -> Json.Str(name), "description" -> Json.Str(text))
+
+  private def errorRef(text: String) = Json.Obj(
+    "description" -> Json.Str(text),
+    "content" -> Json.Obj("application/json" -> Json.Obj("schema" -> Json.Obj("$ref" -> Json.Str("#/components/schemas/Error"))))
+  )
+
+  // Paths served by plain routes (streams and metrics), described by hand.
+  private val extraPaths: Json.Obj = """{
+    "/events": {"get": {
+      "tags": ["Monitoring"], "operationId": "streamEvents", "summary": "Stream live timeline events",
+      "description": "Server-Sent Events. Each message's data is one TimelineEvent as JSON. The connection stays open; browsers reconnect by themselves.",
+      "parameters": [{"name": "job", "in": "query", "required": false, "schema": {"type": "string"},
+        "description": "Only the events of this job."}],
+      "responses": {"200": {"description": "An endless event stream.",
+        "content": {"text/event-stream": {"schema": {"$ref": "#/components/schemas/TimelineEvent"}}}},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/metrics": {"get": {
+      "tags": ["Monitoring"], "operationId": "getMetrics", "summary": "Prometheus metrics",
+      "description": "Counters and histograms in the Prometheus text format: jobs by queue and status, durations, queue depth.",
+      "responses": {"200": {"description": "Metrics", "content": {"text/plain": {"schema": {"type": "string"}}}},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}}
+  }""".fromJson[Json.Obj].fold(e => sys.error(s"extra paths: $e"), identity)
+
+  private val examples: Map[String, Json] = Map(
+    "EnqueueRequest" -> """{"queue": "emails", "handler": "send_email", "payload": {"to": "sara@example.com", "app_id": "shop-7"}, "key": "shop-7"}""".fromJson[Json].toOption.get,
+    "PublishRequest" -> """{"payload": {"email": "sara@example.com", "app_id": "shop-7"}}""".fromJson[Json].toOption.get
+  )
+
+  // Field descriptions for the request a client sends most.
+  private val enqueueFields = Map(
+    "queue"        -> "The queue the job waits in. GET /queues lists them.",
+    "handler"      -> "The code that runs the job. GET /handlers lists them.",
+    "payload"      -> "The job's input: string names and string values.",
+    "key"          -> "Partition key: jobs with the same key run one after another, in order.",
+    "delaySeconds" -> "Run once, this many seconds from now.",
+    "runAt"        -> "Run once at this time, in epoch milliseconds.",
+    "everySeconds" -> "Run again every N seconds (a recurring job).",
+    "cron"         -> "Run on a cron schedule (minute hour day month weekday), read in UTC."
+  )
+
+  /** The OpenAPI document as JSON, with everything above added. */
+  lazy val json: Json = // lazy: built after every value below is ready
+    val generated = OpenAPIGen.fromEndpoints("z-strawberries API", version, Endpoints.all).toJson
+    generated.fromJson[Json.Obj].fold(e => sys.error(s"openapi: $e"), enrich)
+
+  def jsonText: String = json.toJsonPretty
+
+  private def enrich(doc: Json.Obj): Json =
+    val paths = field(doc, "paths").map { (path, item) =>
+      path -> Json.Obj(obj(item).fields.collect {
+        case (method, op) if httpMethods(method) => method -> operation(path, method, obj(op))
+      }.toSeq*)
+    }
+    val schemas = field(field(doc, "components"), "schemas").map { (name, schema) =>
+      name -> this.schema(name, obj(schema))
+    }
+    Json.Obj(
+      "openapi" -> doc.get(zio.json.ast.JsonCursor.field("openapi")).getOrElse(Json.Str("3.1.0")),
+      "info" -> Json.Obj(
+        "title" -> Json.Str("z-strawberries API"),
+        "version" -> Json.Str(version),
+        "description" -> Json.Str(intro)
+      ),
+      "servers" -> Json.Arr(Json.Obj("url" -> Json.Str("/"), "description" -> Json.Str("This server"))),
+      "tags" -> tags,
+      "security" -> Json.Arr(Json.Obj("apiKey" -> Json.Arr())),
+      "paths" -> Json.Obj((paths ++ extraPaths.fields).toSeq*),
+      "components" -> Json.Obj(
+        "schemas" -> Json.Obj((schemas :+ ("Error" -> errorSchema)).toSeq*),
+        "responses" -> Json.Obj("Unauthorized" -> errorRef("Missing or wrong API key.")),
+        "securitySchemes" -> Json.Obj(
+          "apiKey" -> Json.Obj(
+            "type" -> Json.Str("http"),
+            "scheme" -> Json.Str("bearer"),
+            "description" -> Json.Str("One of the server's API keys (ZSTRAWBERRIES_API_KEYS).")
+          )
+        )
+      )
+    )
+
+  private val errorSchema = Json.Obj(
+    "type" -> Json.Str("object"),
+    "required" -> Json.Arr(Json.Str("message")),
+    "properties" -> Json.Obj("message" -> Json.Obj("type" -> Json.Str("string"))),
+    "example" -> Json.Obj("message" -> Json.Str("job 1cf0d6ef-... is running; stop or interrupt it first"))
+  )
+
+  private def operation(path: String, method: String, op: Json.Obj): Json =
+    val info = operations.get(path -> method)
+    val params = op.fields.collectFirst { case ("parameters", Json.Arr(ps)) => ps }.getOrElse(Chunk.empty).map { p =>
+      val o = obj(p)
+      val name = o.fields.collectFirst { case ("name", Json.Str(n)) => n }.getOrElse("")
+      Json.Obj((o.fields.filterNot(_._1 == "description") ++ parameterText.get(name).map(t => "description" -> Json.Str(t))).toSeq*)
+    }
+    val responses = op.fields.collectFirst { case ("responses", r: Json.Obj) => r }.getOrElse(Json.Obj()).fields.map {
+      case ("200", r) => "200" -> Json.Obj((obj(r).fields.filterNot(_._1 == "description") :+ ("description" -> Json.Str("OK"))).toSeq*)
+      case (code, _)  => code -> errorRef(errorText(code))
+    } :+ ("401" -> Json.Obj("$ref" -> Json.Str("#/components/responses/Unauthorized")))
+    val kept = op.fields.filterNot((k, _) => Set("parameters", "responses", "tags", "summary", "operationId", "description")(k))
+    val description = op.fields.collectFirst { case ("description", Json.Str(t)) => t.trim }
+    Json.Obj(
+      (info.toList.flatMap(i => List(
+        "tags" -> Json.Arr(Json.Str(i.tag)),
+        "summary" -> Json.Str(i.summary),
+        "operationId" -> Json.Str(i.id)
+      )) ++ description.map("description" -> Json.Str(_)) ++ kept ++
+        Option.when(params.nonEmpty)("parameters" -> Json.Arr(params)) :+
+        ("responses" -> Json.Obj(responses.toSeq*))).toSeq*
+    )
+
+  private def errorText(code: String): String =
+    code match
+      case "400" => "The request is invalid (for example an unknown status or a bad cron line)."
+      case "404" => "No such job, queue, handler or topic."
+      case "409" => "The job's state does not allow this (for example it is running, or not running)."
+      case "429" => "The queue is full and drops new jobs."
+      case other => s"Error $other."
+
+  // zio-schema writes "If not set, this field defaults to ..." on optional fields: replace it.
+  private def schema(name: String, s: Json.Obj): Json =
+    val props = field(s, "properties").map { (prop, value) =>
+      val o = obj(value).fields.filterNot(_._1 == "description")
+      val text = if name == "EnqueueRequest" then enqueueFields.get(prop) else None
+      prop -> Json.Obj((o ++ text.map("description" -> Json.Str(_))).toSeq*)
+    }
+    val base = s.fields.filterNot((k, _) => k == "properties" || k == "description")
+    Json.Obj((base ++ Option.when(props.nonEmpty)("properties" -> Json.Obj(props.toSeq*)) ++
+      examples.get(name).map("example" -> _)).toSeq*)
+
+  private def field(o: Json.Obj, name: String): Json.Obj =
+    o.fields.collectFirst { case (`name`, v: Json.Obj) => v }.getOrElse(Json.Obj())
+
+  private def obj(j: Json): Json.Obj = j match
+    case o: Json.Obj => o
+    case _           => Json.Obj()
+
+  extension (o: Json.Obj)
+    private def map(f: (String, Json) => (String, Json)): Chunk[(String, Json)] = o.fields.map(f.tupled)
+
+  /** The reference page: Swagger UI in the dashboard's colors, reading /openapi.json. */
+  val page: String =
+    val ui = "https://unpkg.com/swagger-ui-dist@5.17.14"
+    s"""<!DOCTYPE html>
+       |<html lang="en">
+       |<head>
+       |  <meta charset="utf-8">
+       |  <meta name="viewport" content="width=device-width, initial-scale=1">
+       |  <title>z-strawberries API reference</title>
+       |  <link rel="icon" href="/favicon.ico">
+       |  <link rel="stylesheet" href="$ui/swagger-ui.css">
+       |  <style>
+       |    body { margin: 0; background: #FFF8F6; }
+       |    .zs-top { display: flex; align-items: center; gap: 12px; padding: 12px 32px; background: #fff;
+       |      border-bottom: 1px solid #F1E2DE; font: 600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+       |    .zs-top img { width: 32px; height: 32px; }
+       |    .zs-top a { color: #2B2B2B; text-decoration: none; }
+       |    .zs-top .links { margin-left: auto; display: flex; gap: 20px; font-weight: 400; font-size: 14px; }
+       |    .zs-top .links a { color: #D42F47; }
+       |    .swagger-ui .topbar { display: none; }
+       |    .swagger-ui .info .title { color: #2B2B2B; }
+       |    .swagger-ui .btn.authorize { color: #D42F47; border-color: #D42F47; }
+       |    .swagger-ui .btn.authorize svg { fill: #D42F47; }
+       |    .swagger-ui .opblock-tag { border-bottom-color: #F1E2DE; }
+       |  </style>
+       |</head>
+       |<body>
+       |  <div class="zs-top">
+       |    <a href="/"><img src="/icon.svg" alt=""></a><a href="/">z-strawberries</a>
+       |    <span style="font-weight:400;color:#7A6F6C">API reference</span>
+       |    <span class="links"><a href="/">Dashboard</a><a href="/openapi.json">openapi.json</a></span>
+       |  </div>
+       |  <div id="swagger-ui"></div>
+       |  <script src="$ui/swagger-ui-bundle.js"></script>
+       |  <script>
+       |    window.ui = SwaggerUIBundle({
+       |      url: "/openapi.json",
+       |      dom_id: "#swagger-ui",
+       |      deepLinking: true,
+       |      persistAuthorization: true,
+       |      displayOperationId: false,
+       |      displayRequestDuration: true,
+       |      docExpansion: "list",
+       |      defaultModelsExpandDepth: 0,
+       |      filter: true,
+       |      tryItOutEnabled: true
+       |    });
+       |  </script>
+       |</body>
+       |</html>""".stripMargin

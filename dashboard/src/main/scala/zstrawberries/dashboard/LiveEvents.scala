@@ -8,6 +8,10 @@ import zio.json.*
 import zstrawberries.model.TimelineEvent
 
 object LiveEvents:
+  /** Whether the open live connections work: None when this page has none (the header
+    * then shows nothing), Some(false) while the browser tries to reconnect. */
+  val connected: Var[Option[Boolean]] = Var(None)
+
   /** Every event of every job. */
   def all: EventStream[TimelineEvent] = from("/events")
 
@@ -21,6 +25,8 @@ object LiveEvents:
 
     def open(emit: TimelineEvent => Unit): Unit =
       val events = new dom.EventSource(url)
+      events.onopen = _ => connected.set(Some(true))
+      events.onerror = _ => connected.set(Some(false)) // the browser retries by itself
       events.onmessage = message =>
         message.data.toString.fromJson[TimelineEvent].foreach(emit)
       source = Some(events)
@@ -28,6 +34,7 @@ object LiveEvents:
     def close(): Unit =
       source.foreach(_.close())
       source = None
+      connected.set(None)
 
     EventStream.fromCustomSource[TimelineEvent](
       start = (emit, _, _, _) => open(emit),

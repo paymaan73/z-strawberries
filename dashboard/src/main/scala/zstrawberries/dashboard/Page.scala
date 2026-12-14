@@ -1,9 +1,13 @@
 // The pages of the dashboard and their addresses: the part after # in the URL.
 package zstrawberries.dashboard
 
+import scala.scalajs.js.URIUtils.{decodeURIComponent, encodeURIComponent}
+
 enum Page:
   case Overview
-  case Jobs
+  /** The jobs list. "" means "no filter"; the filters are in the address, so a filtered
+    * list can be bookmarked or shared: #/jobs?status=Failed&queue=emails */
+  case Jobs(queue: String = "", status: String = "")
   case JobDetail(id: String)
   case Topics
   case Scheduled
@@ -12,19 +16,29 @@ enum Page:
 object Page:
   /** "#/jobs/abc" becomes JobDetail("abc"). An unknown address shows the overview. */
   def fromHash(hash: String): Page =
-    hash.stripPrefix("#").stripPrefix("/").split("/").toList match
-      case List("jobs")      => Jobs
+    val (path, query) = hash.stripPrefix("#").stripPrefix("/").span(_ != '?')
+    val params = query.stripPrefix("?").split("&").toList.flatMap { pair =>
+      pair.split("=", 2) match
+        case Array(k, v) => Some(k -> decodeURIComponent(v))
+        case _           => None
+    }.toMap
+    path.split("/").toList match
+      case List("jobs")      => Jobs(params.getOrElse("queue", ""), params.getOrElse("status", ""))
       case List("jobs", id)  => JobDetail(id)
       case List("topics")    => Topics
       case List("scheduled") => Scheduled
+      case List("new")       => Enqueue
       case List("enqueue")   => Enqueue
       case _                 => Overview
 
   def toHash(page: Page): String =
     page match
-      case Overview      => "#/"
-      case Jobs          => "#/jobs"
-      case JobDetail(id) => s"#/jobs/$id"
-      case Topics        => "#/topics"
-      case Scheduled     => "#/scheduled"
-      case Enqueue       => "#/enqueue"
+      case Overview         => "#/"
+      case Jobs(q, s)       =>
+        val query = List("queue" -> q, "status" -> s).filter(_._2.nonEmpty)
+          .map((k, v) => s"$k=${encodeURIComponent(v)}")
+        "#/jobs" + (if query.isEmpty then "" else query.mkString("?", "&", ""))
+      case JobDetail(id)    => s"#/jobs/$id"
+      case Topics           => "#/topics"
+      case Scheduled        => "#/scheduled"
+      case Enqueue          => "#/new"
