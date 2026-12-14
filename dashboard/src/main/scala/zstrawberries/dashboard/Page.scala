@@ -13,6 +13,7 @@ enum Page:
   case TopicDetail(name: String)
   case Scheduled
   case Enqueue
+  case Console
 
 object Page:
   /** "#/jobs/abc" becomes JobDetail("abc"). An unknown address shows the overview. */
@@ -30,6 +31,7 @@ object Page:
       case List("topics", n) => TopicDetail(decodeURIComponent(n))
       case List("scheduled") => Scheduled
       case List("new")       => Enqueue
+      case List("console")   => Console
       case List("enqueue")   => Enqueue
       case _                 => Overview
 
@@ -45,3 +47,4 @@ object Page:
       case TopicDetail(n)   => s"#/topics/${encodeURIComponent(n)}"
       case Scheduled        => "#/scheduled"
       case Enqueue          => "#/new"
+      case Console          => "#/console"

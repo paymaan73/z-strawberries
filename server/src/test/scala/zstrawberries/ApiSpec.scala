@@ -44,6 +44,39 @@ object ApiSpec extends ZIOSpecDefault:
         info.history.nonEmpty && info.history.last == info.current
       )
     },
+    test("console lines are split like a shell") {
+      assertTrue(
+        zstrawberries.cli.Cli.words("""enqueue q h a="x y" b='it''s' c=d\ e""") ==
+          Right(List("enqueue", "q", "h", "a=x y", "b=its", "c=d e")),
+        zstrawberries.cli.Cli.words("  jobs   --limit 5 ") == Right(List("jobs", "--limit", "5")),
+        zstrawberries.cli.Cli.words("""topic describe t "open""").isLeft
+      )
+    },
+    test("POST /console runs command line tool commands on the server, never a shell") {
+      ZIO.scoped {
+        for
+          engine <- TestKit.engine(setup)
+          port   <- Server.install(ApiRoutes.routes(engine))
+          self    = s"http://127.0.0.1:$port"
+          console = LiveRoutes.console(self, None)
+          run     = (line: String) => Server.install(console) *>
+                      ZIO.serviceWithZIO[Client](c => ZIO.scoped(c.batched(
+                        Request.post(s"$self/console", Body.fromString(ConsoleRequest(line).toJson)))
+                        .flatMap(_.body.asString))).map(_.fromJson[ConsoleResponse].toOption.get)
+          made   <- run("""z-strawberries enqueue q wait note="two words" --idempotency-key k1""")
+          again  <- run("enqueue q wait --idempotency-key k1 --json")
+          queues <- run("queues --url http://example.invalid")
+          shell  <- run("rm -rf /")
+          watch  <- run("watch")
+        yield assertTrue(
+          made.exitCode == 0, made.output.contains("Enqueued"),
+          again.exitCode == 0, again.output.fromJson[Job].toOption.exists(j => made.output.startsWith(j.id)),
+          queues.exitCode == 0, queues.output.contains("q"),
+          shell.exitCode == 2, shell.output.startsWith("unknown command"),
+          watch.exitCode == 2
+        )
+      }.provide(Server.defaultWith(_.port(0)), Client.default)
+    },
     test("enqueue answers with the stored job; deleting it while it runs is a 409") {
       for
         engine          <- TestKit.engine(setup)

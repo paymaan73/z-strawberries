@@ -26,6 +26,7 @@ answer `401`.
 | POST | `/jobs/{id}/run-now` | Run a scheduled job now; a recurring one gets one extra run and keeps its schedule | 404, 409 if not scheduled |
 | GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status | |
 | GET | `/handlers` | Names of all registered handlers | |
+| POST | `/console` | Run one command of the command line tool on the server, like the dashboard's Console page. | `ConsoleRequest` |
 | GET | `/system` | This server's version, uptime and resource usage (CPU, memory, threads, GC, disk), with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers. | |
 | GET | `/topics` | Hub topics and their subscribers | |
 | POST | `/topics` | Create a topic (`TopicRequest`: name, description, subscribers) | 400, 404, 409 |
@@ -179,4 +180,12 @@ retry, or a run after a restart, starts after them; `attempts` goes on counting.
 
 `idempotencyKey` on `POST /jobs`: when a job with that key exists, it is returned and
 nothing new is enqueued, also for requests that arrive at the same time.
+
+## Console
+
+`POST /console` with `{"line": "jobs --status Failed"}` runs one command of the command
+line tool on the server and answers `{"output": "...", "exitCode": 0}` (2 for a wrong
+command). The line is split like a shell does (quotes, backslash). Only the tool's
+commands run; `--url` is ignored and `watch` is not available (use `GET /events`). The
+dashboard's Console page uses it.
 

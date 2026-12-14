@@ -57,6 +57,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Idempotency** | `idempotencyKey` on enqueue: the same key returns the same job, also under concurrent requests. `ctx.idempotencyKey(step)` gives a stable key per job and step for outside APIs (an `Idempotency-Key` header). Fix and follow-up jobs are idempotent too. |
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
 | **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `reschedule`, `run-now`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
+| **Console** | A terminal in the dashboard: type the command line tool's commands (`jobs --status Failed`, `enqueue ...`, `reschedule ...`, `watch`) and get the same output. Only the tool's commands run, never a shell; history, Tab completion, and job ids you can click. Also `POST /console` for scripts. |
 | **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON. |
 | **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
@@ -90,6 +91,10 @@ the worker in the middle of a step. z-strawberries is built around that moment:
       <sub><b>New job:</b> pick queue and handler, fill the payload as fields, run now, later, repeated or on cron.</sub></td>
     <td><img src="docs/images/topics.png" alt="Topics"><br>
       <sub><b>Hub topics:</b> add, change and remove subscribers, publish an event, see the jobs it created.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/console.png" alt="Console"><br>
+      <sub><b>Console:</b> the command line tool in the browser; click a job id to open it, watch live events, Ctrl+C to stop.</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/images/job-retry.png" alt="Retry rules and saved progress"><br>
@@ -182,6 +187,25 @@ watching all jobs (Ctrl+C to stop)
   `ZSTRAWBERRIES_API_KEY`. On the server itself it picks up the server's own API key, so in
   Docker it works as is: `docker exec zs z-strawberries jobs`.
 - Without arguments (or with `serve`) the binary starts the server, as before.
+
+### Console in the dashboard
+
+The **Console** page runs the same commands in the browser, on the server: type
+`jobs --status Failed`, `enqueue billing bill_customer customer=sara amount=42.00`,
+`reschedule 1cf0d6ef --cron "0 9 * * *" --tz Asia/Tehran` or `watch`, without installing
+anything. Quotes work like in a shell. Up and down walk the history, Tab completes a
+command, a job id in the output runs `job ID`, Ctrl+C stops `watch`, `clear` or Ctrl+L
+empties the screen.
+
+Only the tool's commands run (an unknown word is an error, there is no shell) and they go
+to the server itself (`--url` is ignored). The console is behind the same API key check as
+the rest of the API. Scripts can use it too:
+
+```bash
+curl -X POST localhost:8080/console -H 'Content-Type: application/json' \
+  -d '{"line": "jobs --status Failed --limit 5"}'
+# {"output": "ID        QUEUE ...", "exitCode": 0}
+```
 
 ### API keys
 

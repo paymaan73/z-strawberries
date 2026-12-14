@@ -30,6 +30,7 @@ object ApiDocs:
     ("/jobs/{id}/reschedule", "post")-> Op("Jobs", "rescheduleJob", "Give a scheduled job a new time"),
     ("/jobs/{id}/run-now", "post")  -> Op("Jobs", "runNow", "Run a scheduled job now"),
     ("/system", "get")              -> Op("Monitoring", "getSystem", "Server version, uptime and resource usage"),
+    ("/console", "post")            -> Op("Monitoring", "runConsoleCommand", "Run a command line tool command"),
     ("/queues", "get")              -> Op("Queues", "listQueues", "List queues with their load"),
     ("/handlers", "get")            -> Op("Queues", "listHandlers", "List job handler names"),
     ("/topics", "get")              -> Op("Topics", "listTopics", "List hub topics and subscribers"),
@@ -115,6 +116,7 @@ object ApiDocs:
   private val examples: Map[String, Json] = Map(
     "EnqueueRequest" -> """{"queue": "billing", "handler": "bill_customer", "payload": {"customer": "sara", "amount": "42.00", "to": "sara@example.com"}, "idempotencyKey": "order-1001", "retry": [{"error": "network_error", "action": "Retry", "maxAttempts": 5, "backoffMillis": 500, "backoff": "Fixed"}]}""".fromJson[Json].toOption.get,
     "RetryRule" -> """{"error": "user_not_found", "action": "FixThenRetry", "maxAttempts": 3, "followUp": {"queue": "default", "handler": "create_customer"}}""".fromJson[Json].toOption.get,
+    "ConsoleRequest" -> """{"line": "jobs --status Failed --limit 5"}""".fromJson[Json].toOption.get,
     "TopicRequest" -> """{"name": "order_paid", "description": "An order was paid in the shop.", "subscribers": [{"name": "receipt", "queue": "emails", "handler": "send_email"}, {"name": "erp", "queue": "webhooks", "handler": "webhook", "extra": {"url": "https://erp.example.com/hooks/orders"}}]}""".fromJson[Json].toOption.get,
     "SubscriberInfo" -> """{"name": "receipt", "queue": "emails", "handler": "send_email", "extra": {"template": "receipt"}}""".fromJson[Json].toOption.get,
     "RescheduleRequest" -> """{"cron": "0 9 * * 1-5", "timeZone": "Asia/Tehran"}""".fromJson[Json].toOption.get,
