@@ -1,0 +1,7 @@
+data
+**/target/streams
+project/target
+.bsp
+.git
+.github
+docs
