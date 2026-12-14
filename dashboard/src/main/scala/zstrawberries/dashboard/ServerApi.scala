@@ -1,0 +1,43 @@
+// One function per HTTP endpoint of the z-strawberries server that the dashboard uses.
+// The request and response types are the shared model, the same classes the server uses.
+package zstrawberries.dashboard
+
+import com.raquo.laminar.api.L.*
+import scala.scalajs.js.URIUtils.encodeURIComponent
+import zio.json.*
+import zstrawberries.model.*
+
+object ServerApi:
+  def queues: EventStream[Reply[List[QueueInfo]]] = Http.get("/queues")
+
+  /** Only the names of the queues (no names if the call failed). For drop-down lists. */
+  def queueNames: EventStream[List[String]] =
+    queues.map(_.toOption.toList.flatten.map(_.config.name))
+
+  def handlers: EventStream[Reply[List[String]]] = Http.get("/handlers")
+
+  def topics: EventStream[Reply[List[TopicInfo]]] = Http.get("/topics")
+
+  /** Newest jobs first. None means "no filter". */
+  def jobs(queue: Option[String], status: Option[String], limit: Int)
+      : EventStream[Reply[List[Job]]] =
+    val filters = queue.map("queue" -> _).toList ++ status.map("status" -> _).toList
+    val query   = (filters :+ ("limit" -> limit.toString))
+      .map((name, value) => s"$name=${encodeURIComponent(value)}")
+      .mkString("&")
+    Http.get(s"/jobs?$query")
+
+  def job(id: String): EventStream[Reply[JobDetails]] = Http.get(s"/jobs/$id")
+
+  def stop(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/stop", "")
+
+  def interrupt(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/interrupt", "")
+
+  def delete(id: String): EventStream[Reply[Ack]] = Http.delete(s"/jobs/$id")
+
+  def enqueue(request: EnqueueRequest): EventStream[Reply[Job]] =
+    Http.post("/jobs", request.toJson)
+
+  def publish(topic: String, payload: Map[String, String])
+      : EventStream[Reply[PublishResponse]] =
+    Http.post(s"/topics/${encodeURIComponent(topic)}/publish", PublishRequest(payload).toJson)
