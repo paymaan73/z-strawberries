@@ -33,6 +33,10 @@ All notable changes to this project are documented here. The format follows
 - Demo: a `billing` queue with `bill_customer` and `create_customer` showing every rule.
 
 ### Changed
+- The Backup page is redesigned: queue tiles with status bars, a summary of what a backup
+  will contain, a list of backups downloaded in the browser, a drop zone, a preview of the
+  file with a per-queue comparison to the server now, a notice of what the restore will do,
+  and a confirmation before restoring.
 - The `import_users` demo handler saves each row as a step and writes with an upsert, so a
   job that runs again (after a crash or a restore) does not insert a row twice.
 - Retries are driven by retry rules; without a rule a queue retries every error with its
