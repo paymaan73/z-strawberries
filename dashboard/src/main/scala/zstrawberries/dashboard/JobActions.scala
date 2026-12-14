@@ -1,5 +1,6 @@
 // The buttons of a job. A running job can be stopped (its side effects are undone) or
-// interrupted (they are kept); a job that is not running can be deleted. Only the buttons
+// interrupted (they are kept); a scheduled job can get a new time or run now; a job that
+// is not running can be deleted. Only the buttons
 // that work now are shown, each asks for confirmation, and the answer comes as a notice.
 package zstrawberries.dashboard
 
@@ -12,14 +13,20 @@ object JobActions:
     case Stop, Interrupt, Delete
 
   def view(jobId: String, details: Signal[Option[JobDetails]], reload: Observer[Unit]): HtmlElement =
-    val clicks = EventBus[Action]()
-    val busy   = Var(false)
+    val clicks  = EventBus[Action]()
+    val busy    = Var(false)
+    val editing = Var(Option.empty[Job]) // the reschedule form is open for this job
+    def changed(): Unit = { editing.set(None); reload.onNext(()) }
     div(
-      cls := "actions",
-      children <-- details.combineWith(busy.signal).map {
-        case (None, _)          => Nil
-        case (Some(d), working) => buttons(d, working, clicks.writer)
-      },
+      div(
+        cls := "actions",
+        children <-- details.combineWith(busy.signal).map {
+          case (None, _)          => Nil
+          case (Some(d), working) => schedule(d.job, editing, changed) ++ buttons(d, working, clicks.writer)
+        }
+      ),
+      child <-- editing.signal.map(_.fold(emptyNode)(job =>
+        RescheduleForm.view(job, () => editing.set(None), _ => changed()))),
       clicks.events
         .filter(action => dom.window.confirm(question(action, jobId)))
         .tapEach(_ => busy.set(true))
@@ -33,6 +40,15 @@ object JobActions:
               if action == Action.Delete then Router.go(Page.Jobs()) else reload.onNext(())
       }
     )
+
+  // A scheduled job: give it a new time, or run it now.
+  private def schedule(job: Job, editing: Var[Option[Job]], changed: () => Unit): List[HtmlElement] =
+    if job.status != JobStatus.Scheduled then Nil
+    else
+      List(
+        button(cls := "button primary", "Reschedule", onClick --> (_ => editing.set(Some(job)))),
+        button(cls := "button", "Run now", onClick --> (_ => RescheduleForm.runNow(job, _ => changed())))
+      )
 
   private def buttons(d: JobDetails, working: Boolean, clicks: Observer[Action]): List[HtmlElement] =
     val running = d.job.status == JobStatus.Running

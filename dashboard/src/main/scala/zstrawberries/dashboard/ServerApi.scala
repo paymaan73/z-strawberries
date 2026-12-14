@@ -35,6 +35,11 @@ object ServerApi:
 
   def interrupt(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/interrupt", "")
 
+  def reschedule(id: String, req: RescheduleRequest): EventStream[Reply[Job]] =
+    Http.post(s"/jobs/$id/reschedule", req.toJson)
+
+  def runNow(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/run-now", "")
+
   def delete(id: String): EventStream[Reply[Ack]] = Http.delete(s"/jobs/$id")
 
   def enqueue(request: EnqueueRequest): EventStream[Reply[Job]] =

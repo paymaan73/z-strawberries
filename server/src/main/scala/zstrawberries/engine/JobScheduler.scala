@@ -16,7 +16,7 @@ final class JobScheduler(
   def schedule(job: Job): UIO[Unit] =
     val at = job.runAt.getOrElse(0L)
     for
-      _     <- recorder.event(job.id, EventKind.Scheduled, s"runs at ${Instant.ofEpochMilli(at)}")
+      _     <- recorder.event(job.id, EventKind.Scheduled, Timing.describe(job))
       fiber <- (Time.sleepUntil(at) *> fire(job)).forkDaemon
       _     <- sleepers.update(_ + (job.id -> fiber))
     yield ()
@@ -27,6 +27,14 @@ final class JobScheduler(
       case Some(fiber) => fiber.interrupt.as(true)
       case None        => ZIO.succeed(false)
     }
+
+  /** One extra run of a recurring job, now; its schedule stays as it is. Returns the run. */
+  def runOnce(template: Job): UIO[Job] =
+    for
+      run <- JobFactory.runOf(template)
+      _   <- recorder.event(template.id, EventKind.ChildAdded, s"run ${run.id}, started by hand")
+      _   <- queues.enqueue(run).ignoreLogged
+    yield run
 
   private def fire(job: Job): UIO[Unit] =
     sleepers.update(_ - job.id) *> (if job.isRecurring then fireRecurring(job) else fireOnce(job))

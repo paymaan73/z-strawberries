@@ -19,6 +19,11 @@ A job names its handler (`"handler": "charge_card"`) and the worker looks it up 
 | `ctx.sql(name)(query)(undo)` | run a database query as a tracked side effect |
 | `ctx.log(message)` | add a log line to the job's timeline |
 | `ctx.progress(percent)` | set the job's progress (shown in the dashboard) |
+| `ctx.fail(code, message)` | fail the attempt with an error code; retry rules match on it |
+| `ctx.step(name)(work)` | run `work` once per job and save its result; a retry or a run after a restart returns the saved result |
+| `ctx.checkpoint(key, value)` / `ctx.checkpointed(key)` | save and read any value with the job (rows imported so far) |
+| `ctx.idempotencyKey(name)` | `<job id>:<name>`, the same in every attempt; send it to outside APIs |
+| `ctx.attempt` | the number of this attempt, from 1 |
 | `ctx.tools` | `http` (an HTTP client for POST calls), `appDb` (the application database) and `baseUrl` |
 
 ## Side effects with undo

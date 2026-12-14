@@ -26,6 +26,7 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
 
   // Every read is served from memory.
   def get(id: String): UIO[Option[Job]] = memory.get(id)
+  def byIdempotencyKey(key: String): UIO[Option[Job]] = memory.byIdempotencyKey(key)
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]] =
     memory.list(queue, status, limit)
   def children(parentId: String): UIO[List[Job]]       = memory.children(parentId)

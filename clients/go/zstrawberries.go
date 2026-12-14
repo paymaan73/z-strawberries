@@ -28,6 +28,32 @@ type Job struct {
 	Error     *string           `json:"error"`
 	CreatedAt int64             `json:"createdAt"`
 	UpdatedAt int64             `json:"updatedAt"`
+	RunAt     *int64            `json:"runAt"`
+	TimeZone  *string           `json:"timeZone"`
+	// ErrorCode is the code of the last failed attempt, like "user_not_found".
+	ErrorCode      *string           `json:"errorCode"`
+	Checkpoints    map[string]string `json:"checkpoints"` // saved steps; a retry starts after them
+	IdempotencyKey *string           `json:"idempotencyKey"`
+	Retry          []RetryRule       `json:"retry"`
+}
+
+// RetryRule says what happens when an attempt fails with Error (a code, or "*"):
+// Action "Retry", "Fail" or "FixThenRetry" (run FollowUp, then try again).
+type RetryRule struct {
+	Error           string    `json:"error"`
+	Action          string    `json:"action,omitempty"`
+	MaxAttempts     int       `json:"maxAttempts,omitempty"`
+	BackoffMillis   int64     `json:"backoffMillis,omitempty"`
+	Backoff         string    `json:"backoff,omitempty"` // "Exponential" (default) or "Fixed"
+	FollowUp        *FollowUp `json:"followUp,omitempty"`
+	MessageContains string    `json:"messageContains,omitempty"`
+}
+
+// FollowUp is a job a retry rule enqueues: a fix, or the next step after giving up.
+type FollowUp struct {
+	Queue   string            `json:"queue"`
+	Handler string            `json:"handler"`
+	Payload map[string]string `json:"payload,omitempty"`
 }
 
 // SideEffect is one recorded HTTP call or SQL query of a job.
@@ -65,6 +91,22 @@ type EnqueueRequest struct {
 	RunAt        int64             `json:"runAt,omitempty"` // epoch milliseconds
 	EverySeconds int64             `json:"everySeconds,omitempty"`
 	Cron         string            `json:"cron,omitempty"`
+	RunAtLocal   string            `json:"runAtLocal,omitempty"` // "2026-12-31T09:30" in TimeZone
+	TimeZone     string            `json:"timeZone,omitempty"`   // like "Asia/Tehran"; default UTC
+	// The same IdempotencyKey again returns the same job; nothing new is enqueued.
+	IdempotencyKey string      `json:"idempotencyKey,omitempty"`
+	Retry          []RetryRule `json:"retry,omitempty"` // before the queue's own rules
+}
+
+// RescheduleRequest is a new time for a scheduled job: one of DelaySeconds (0 is not
+// sent; use RunNow), RunAt, RunAtLocal, EverySeconds or Cron, with TimeZone.
+type RescheduleRequest struct {
+	DelaySeconds int64  `json:"delaySeconds,omitempty"`
+	RunAt        int64  `json:"runAt,omitempty"`
+	RunAtLocal   string `json:"runAtLocal,omitempty"`
+	EverySeconds int64  `json:"everySeconds,omitempty"`
+	Cron         string `json:"cron,omitempty"`
+	TimeZone     string `json:"timeZone,omitempty"`
 }
 
 // Error is any non-2xx answer.
@@ -148,6 +190,19 @@ func (c *Client) Stop(ctx context.Context, id string) (*Job, error) {
 func (c *Client) Interrupt(ctx context.Context, id string) (*Job, error) {
 	var job Job
 	return &job, c.do(ctx, http.MethodPost, "/jobs/"+id+"/interrupt", nil, &job)
+}
+
+// Reschedule gives a scheduled job a new time. A job that is no longer scheduled is a 409.
+func (c *Client) Reschedule(ctx context.Context, id string, r RescheduleRequest) (*Job, error) {
+	var job Job
+	return &job, c.do(ctx, http.MethodPost, "/jobs/"+id+"/reschedule", r, &job)
+}
+
+// RunNow runs a scheduled job now. A recurring job gets one extra run (returned) and
+// keeps its schedule.
+func (c *Client) RunNow(ctx context.Context, id string) (*Job, error) {
+	var job Job
+	return &job, c.do(ctx, http.MethodPost, "/jobs/"+id+"/run-now", nil, &job)
 }
 
 // Delete deletes a job. A running job is refused with 409 (see IsConflict).

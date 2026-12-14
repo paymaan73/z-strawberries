@@ -12,7 +12,9 @@ final class Jobs(
     scheduler: JobScheduler,
     running: RunningJobs,
     recorder: Recorder,
-    handlers: Handlers
+    handlers: Handlers,
+    completions: Completions,
+    once: Semaphore // enqueues with an idempotency key, one at a time
 ):
   /** Checks the request and builds the job (not stored yet). */
   def build(req: EnqueueRequest): IO[ApiError, Job] =
@@ -23,9 +25,9 @@ final class Jobs(
       _   <- ZIO.when(handlers.get(req.handler).isEmpty)(
                ZIO.fail(BadRequest(s"no handler named '${req.handler}'"))
              )
-      _   <- ZIO.foreachDiscard(req.cron)(c => ZIO.fromEither(Timing.checkCron(c)))
-               .mapError(e => BadRequest(s"bad cron: $e"))
-      job <- JobFactory.fromRequest(withKey(req))
+      _   <- ZIO.fromEither(RetryPolicy.check(req.retry, req.queue, queues.config(_).isDefined,
+               handlers.get(_).isDefined)).mapError(BadRequest(_))
+      job <- JobFactory.fromRequest(withKey(req)).mapError(BadRequest(_))
     yield job
 
   // A queue may take the partition key from a payload field (emails: app_id).
@@ -34,8 +36,38 @@ final class Jobs(
     if req.key.isDefined then req
     else req.copy(key = field.flatMap(req.payload.get))
 
+  /** Enqueues (or schedules) a job. With an idempotency key that a job already has, that
+    * job is returned and nothing new is enqueued. */
   def enqueue(req: EnqueueRequest): IO[ApiError, Job] =
-    build(req).flatMap { job =>
+    req.idempotencyKey.map(_.trim).filter(_.nonEmpty) match
+      case None => build(req).flatMap(submit)
+      case Some(key) =>
+        once.withPermit(store.byIdempotencyKey(key).flatMap {
+          case Some(existing) => ZIO.succeed(existing)
+          case None           => build(req).flatMap(submit)
+        })
+
+  /** Enqueues a job and returns a promise of its end (used to wait for a fix job). */
+  def enqueueAndWatch(req: EnqueueRequest): IO[ApiError, (Job, Promise[String, Unit])] =
+    def watched(job: Job) =
+      for
+        promise <- completions.watch(job.id)
+        latest  <- store.get(job.id).map(_.getOrElse(job))
+        // It may have ended before we watched it: then answer now.
+        _       <- ZIO.when(latest.status.isFinished)(
+                     if latest.status == JobStatus.Succeeded then promise.succeed(())
+                     else promise.fail(s"${latest.id} ${latest.status}${latest.error.fold("")(e => s": $e")}"))
+      yield (latest, promise)
+    req.idempotencyKey.map(_.trim).filter(_.nonEmpty) match
+      case Some(key) =>
+        once.withPermit(store.byIdempotencyKey(key).flatMap {
+          case Some(existing) => watched(existing)
+          case None => build(req).flatMap(job => completions.watch(job.id) *> submit(job).flatMap(watched))
+        })
+      case None => build(req).flatMap(job => completions.watch(job.id) *> submit(job).flatMap(watched))
+
+  private def submit(job: Job): IO[ApiError, Job] =
+    {
       if job.status == JobStatus.Scheduled then
         store.save(job).orDie *> scheduler.schedule(job).as(job)
       else
@@ -82,6 +114,37 @@ final class Jobs(
       _       <- ZIO.when(!stopped)(ZIO.fail(Conflict(s"job $id is not running")))
       job     <- find(id)
     yield job
+
+  /** Gives a scheduled job (once or recurring) a new time; the new timing replaces the old.
+    * A job that is no longer scheduled (it started, or was deleted) is a 409. */
+  def reschedule(id: String, req: RescheduleRequest): IO[ApiError, Job] =
+    for
+      job  <- find(id)
+      _    <- ZIO.when(job.status != JobStatus.Scheduled)(
+                ZIO.fail(Conflict(s"job $id is ${job.status}; only scheduled jobs can be rescheduled")))
+      now  <- Time.now
+      plan <- ZIO.fromEither(Timing.plan(req.delaySeconds, req.runAt, req.runAtLocal, req.everySeconds,
+                req.cron, req.timeZone, now)).mapError(BadRequest(_))
+      p    <- ZIO.fromOption(plan).orElseFail(BadRequest(
+                "give the new time: delaySeconds, runAt, runAtLocal, everySeconds or cron"))
+      held <- scheduler.cancel(id)
+      _    <- ZIO.when(!held)(ZIO.fail(Conflict(s"job $id is starting right now; it can not be rescheduled")))
+      moved = job.copy(runAt = Some(p.runAt), everySeconds = p.everySeconds, cron = p.cron,
+                timeZone = p.timeZone, updatedAt = now)
+      _    <- store.update(moved)
+      _    <- recorder.event(id, EventKind.Rescheduled, s"was ${Timing.describe(job)}; now ${Timing.describe(moved)}")
+      _    <- scheduler.schedule(moved)
+    yield moved
+
+  /** Runs a scheduled job now. A job that runs once runs now instead of later; a recurring
+    * one gets one extra run now and keeps its schedule. Returns the job that runs. */
+  def runNow(id: String): IO[ApiError, Job] =
+    find(id).flatMap { job =>
+      if job.status != JobStatus.Scheduled then
+        ZIO.fail(Conflict(s"job $id is ${job.status}; only scheduled jobs can be run now"))
+      else if job.isRecurring then scheduler.runOnce(job)
+      else reschedule(id, RescheduleRequest(delaySeconds = Some(0)))
+    }
 
   private def find(id: String): IO[ApiError, Job] =
     store.get(id).someOrFail(NotFound(s"no job with id $id"))
