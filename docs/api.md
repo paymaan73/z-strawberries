@@ -1,0 +1,99 @@
+# HTTP API
+
+Base URL: `http://localhost:8080` by default. Request and response bodies are JSON; send
+`Content-Type: application/json` with every request body. The full OpenAPI document is
+served at `/openapi.json` and Swagger UI at `/docs`.
+
+## Endpoints
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler or bad cron, 429 rejected by a full `Dropping` queue |
+| GET | `/jobs?queue=&status=&limit=` | Newest jobs first, optionally filtered | |
+| GET | `/jobs/{id}` | One job with its timeline, side effects and children | 404 |
+| DELETE | `/jobs/{id}` | Delete a job and cancel its schedule | 404, 409 if running |
+| POST | `/jobs/{id}/stop` | Stop a running job and revert its side effects | 404, 409 if not running |
+| POST | `/jobs/{id}/interrupt` | Interrupt a running job, keep its side effects | 404, 409 if not running |
+| GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status | |
+| GET | `/handlers` | Names of all registered handlers | |
+| GET | `/topics` | Hub topics and their subscribers | |
+| POST | `/topics/{name}/publish` | Publish an event to every subscriber of a topic | 404 |
+| POST | `/races` | Start two jobs as a race | 404, 400 |
+| POST | `/flows` | Create a parent job with child jobs | 404, 400 |
+| GET | `/events` | Live timeline events (Server-Sent Events); `?job=ID` for one job | |
+| GET | `/metrics` | Prometheus metrics | |
+| GET | `/docs`, `/openapi.json` | Swagger UI and OpenAPI document | |
+
+## Enqueue a job
+
+```json
+POST /jobs
+{
+  "queue": "emails",
+  "handler": "send_email",
+  "payload": {"to": "user@example.com", "app_id": "7"},
+  "key": "7",
+  "delaySeconds": 60
+}
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `queue` | yes | queue name |
+| `handler` | yes | handler name |
+| `payload` | no | map of string to string |
+| `key` | no | partition key; jobs with the same key run in order. Queues with a `keyField` take it from the payload |
+| `delaySeconds` | no | run once after this many seconds |
+| `runAt` | no | run once at this time (epoch milliseconds) |
+| `everySeconds` | no | run every N seconds |
+| `cron` | no | run on a cron schedule, unix syntax, UTC (`0 9 * * 1` = Mondays 09:00 UTC) |
+
+The response is the stored job, including its `id` and `status` (`Enqueued` or
+`Scheduled`). It is sent after the job is fsynced to disk.
+
+## Job statuses
+
+| Status | Meaning |
+|---|---|
+| `Scheduled` | waiting for its time (delay, `runAt`, or a recurring template) |
+| `Enqueued` | waiting in a lane |
+| `Waiting` | a flow parent waiting for its children |
+| `Running` | a worker is running it |
+| `Succeeded` | finished without error |
+| `Failed` | failed on its last attempt |
+| `Stopped` | stopped; its side effects were reverted |
+| `Interrupted` | interrupted; its side effects were kept |
+| `Cancelled` | lost a race, or cancelled by a failing flow |
+| `Dropped` | removed from a full `Sliding` queue |
+
+## Races and flows
+
+```json
+POST /races
+{"a": {"queue": "default", "handler": "fetch_quote",
+       "payload": {"provider": "slowbank", "delay_ms": "3000"}},
+ "b": {"queue": "default", "handler": "fetch_quote",
+       "payload": {"provider": "fastpay", "delay_ms": "300"}}}
+```
+
+```json
+POST /flows
+{"parent":   {"queue": "reports", "handler": "slow_report"},
+ "children": [{"queue": "imports", "handler": "import_users", "payload": {"count": "3"}},
+              {"queue": "payments", "handler": "charge_card", "payload": {"amount": "10"}}]}
+```
+
+## Errors
+
+Errors are JSON objects with a `message`:
+
+```json
+{"message": "job 1cf0d6ef-... is running; stop or interrupt it first"}
+```
+
+| Status | When |
+|---|---|
+| 400 | invalid request: unknown handler, bad cron expression, malformed body |
+| 404 | unknown job, queue or topic |
+| 409 | the action conflicts with the job's state |
+| 429 | a full `Dropping` queue rejected the job |

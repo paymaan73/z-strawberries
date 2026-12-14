@@ -1,0 +1,102 @@
+# Operations
+
+## Configuration
+
+All settings are environment variables.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ZSTRAWBERRIES_PORT` | `8080` | HTTP port |
+| `ZSTRAWBERRIES_DATA_DIR` | `./data` (`/data` in Docker) | directory for log segments and snapshots |
+| `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | how many finished jobs are kept (unfinished jobs are always kept) |
+| `ZSTRAWBERRIES_BATCH_SIZE` | `2000` | group commit: maximum changes written per fsync |
+| `ZSTRAWBERRIES_BATCH_WAIT_MS` | `5` | group commit: maximum wait to fill a batch |
+| `ZSTRAWBERRIES_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
+| `ZSTRAWBERRIES_DASHBOARD_JS` | `dashboard/target/scala-3.3.7/dashboard-fastopt/main.js` | compiled dashboard served at `/dashboard.js` |
+
+## Running
+
+### From source
+
+```bash
+sbt dashboard/fastLinkJS
+sbt server/run
+```
+
+### Packaged
+
+```bash
+sbt server/stage dashboard/fastLinkJS
+server/target/universal/stage/bin/z-strawberries -J-Xmx512m
+```
+
+### Docker
+
+```bash
+sbt server/stage dashboard/fastLinkJS
+docker build -t z-strawberries .
+docker run -d --name z-strawberries -p 8080:8080 \
+  -v /srv/z-strawberries:/data z-strawberries
+```
+
+The image runs with `-Xmx512m`, listens on 8080 and declares `VOLUME /data`.
+
+## The data directory
+
+```
+data/
+  segment-000007.log      current segment (JSON lines, append-only)
+  segment-000006.log      older segment
+  snapshot-000005.jsonl   full state at the time of the last compaction
+```
+
+- **Mount it.** Without a volume, jobs are lost when the container is removed.
+- **One server per directory.** Two processes writing the same log will corrupt it.
+- **Disk usage** is bounded by compaction: at most a snapshot plus a few 64 MB segments.
+  One million finished no-op jobs used about 130 MB.
+- **Backup.** Stop the server and copy the directory, or copy it from a filesystem snapshot.
+  A copy taken while the server runs is still readable: the replay skips a half-written
+  last line.
+- **Restore.** Put the files back and start the server. It replays the newest snapshot and
+  the segments after it.
+
+## Delivery guarantees
+
+- `POST /jobs` answers after the job is fsynced: an acknowledged job survives a crash.
+- Status changes and timeline events are written in order, shortly after they happen. A
+  crash can lose the last few milliseconds of events, never an acknowledged job.
+- Delivery is **at least once**. A job that was running when the process died runs again
+  from the start. Write idempotent handlers.
+
+## Health and monitoring
+
+- `GET /metrics` (Prometheus):
+  - `zstrawberries_jobs_enqueued_total{queue}`
+  - `zstrawberries_jobs_finished_total{queue,status}`
+  - `zstrawberries_jobs_running{queue}`
+  - `zstrawberries_job_duration_ms{queue}` (histogram)
+- `GET /queues` returns waiting and running counts per queue and per lane; useful for
+  alerting on backlog.
+- `GET /events` streams every timeline event (Server-Sent Events).
+- Logs go to stdout. Lines written while a job runs carry `job_id`.
+
+## Performance and tuning
+
+Measured on an Apple M1 laptop, with k6 on the same machine and 100 connections:
+1,000,000 enqueues in 101 s (about 9,900 per second), p95 13.8 ms, p99 20.4 ms, 0 failures,
+428 MB peak RSS with `-Xmx512m`, about 2 cores.
+
+- **fsync latency is the limit.** Each enqueue waits for its batch's fsync, so throughput
+  is roughly `connections / (2 x fsync time)`. Faster disks and more concurrent clients
+  raise it; CPU and memory are not the bottleneck.
+- **Batch settings.** Larger `ZSTRAWBERRIES_BATCH_WAIT_MS` packs more jobs per fsync at the
+  cost of latency.
+- **Connections.** On macOS the listen backlog is 128; beyond that, new connections are
+  reset. Linux servers usually allow more (`net.core.somaxconn`).
+- **Heap.** `-Xmx512m` handled the 1,000,000-job test. Finished jobs kept in memory are
+  capped by `ZSTRAWBERRIES_KEEP_FINISHED`.
+- **Dashboard.** Each open dashboard tab holds one `/events` connection. Browsers allow six
+  HTTP/1.1 connections per host, so many tabs on one browser can stall.
+
+The load test script is `loadtest/enqueue.js` (k6); `loadtest/sample.sh` samples CPU and
+memory of the server process.
