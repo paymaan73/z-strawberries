@@ -54,6 +54,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Flows** | A parent job with child jobs. The parent runs after all children succeed. If one child fails, the parent fails and the running siblings are stopped and reverted. |
 | **Retries and timeouts** | Per-queue max attempts with exponential backoff, and a per-queue timeout. |
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
+| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `queues`, `topics`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
 | **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules, with Stop, Interrupt and Delete actions. |
 | **HTTP API** | JSON API with an OpenAPI document and Swagger UI at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
@@ -121,6 +122,48 @@ curl -s localhost:8080/jobs/<id>
 
 `scripts/demo.sh` (needs `jq`) walks through every feature: stop and revert, the 409 on
 delete, partitions, the hub, a race, a flow and schedules.
+
+### Command line
+
+The same binary is also a command line tool. Everything the dashboard does works from a
+terminal on the server, over SSH, or in scripts:
+
+```bash
+z-strawberries jobs --status Running        # newest jobs, filtered
+z-strawberries job 1cf0d6ef                 # one job: side effects, timeline, children
+z-strawberries watch 1cf0d6ef               # live timeline (Ctrl+C to stop); no id = all jobs
+z-strawberries enqueue imports import_users count=8 delay_ms=400
+z-strawberries enqueue reports slow_report --cron "0 9 * * 1"
+z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
+z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
+z-strawberries queues                       # lanes, running, waiting, counts
+z-strawberries topics
+z-strawberries publish user_signed_up email=a@b.c app_id=7
+z-strawberries scheduled
+z-strawberries help
+```
+
+```
+$ z-strawberries jobs --status Running
+ID        QUEUE    HANDLER       STATUS   PROGRESS  KEY  UPDATED
+c1128076  imports  import_users  Running  35%       -    2026-12-14 14:06:05
+
+$ z-strawberries watch
+watching all jobs (Ctrl+C to stop)
+14:06:23.740  35f94a98  Enqueued           queue emails, key 7
+14:06:23.741  35f94a98  Started            send_email in emails
+14:06:23.746  35f94a98  SideEffectStarted  #1 http SMTP send to a@b.c
+14:06:23.859  35f94a98  SideEffectFinished #1 http SMTP send to a@b.c: ok in 113 ms
+14:06:23.860  35f94a98  Succeeded          after 1 attempt(s)
+```
+
+- A job id can be shortened to its first characters, as `jobs` shows them.
+- `--json` prints the server's raw answer for scripts; exit codes are 0 (ok), 1 (the server
+  refused, e.g. 404 or 409) and 2 (bad command line).
+- The tool calls the HTTP API: `ZSTRAWBERRIES_URL` (default `http://localhost:8080`) and
+  `ZSTRAWBERRIES_API_KEY`. On the server itself it picks up the server's own API key, so in
+  Docker it works as is: `docker exec zs z-strawberries jobs`.
+- Without arguments (or with `serve`) the binary starts the server, as before.
 
 ### API keys
 
