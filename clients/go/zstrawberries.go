@@ -238,6 +238,39 @@ func (c *Client) Flow(ctx context.Context, parent EnqueueRequest, children []Enq
 	return &res.Parent, res.Children, err
 }
 
+// Backup returns the whole state, or one queue's (queue != ""), as JSON to keep in a file.
+func (c *Client) Backup(ctx context.Context, queue string) (json.RawMessage, error) {
+	var raw json.RawMessage
+	err := c.do(ctx, http.MethodGet, "/backup"+queryOf("queue", queue), nil, &raw)
+	return raw, err
+}
+
+// RestoreResult says what a restore did.
+type RestoreResult struct {
+	Queue       *string `json:"queue"`
+	Removed     int     `json:"removed"`
+	Jobs        int     `json:"jobs"`
+	Events      int     `json:"events"`
+	SideEffects int     `json:"sideEffects"`
+	Enqueued    int     `json:"enqueued"`
+	Scheduled   int     `json:"scheduled"`
+	Message     string  `json:"message"`
+}
+
+// Restore makes the server, or one queue (queue != ""), exactly as in a backup from Backup.
+func (c *Client) Restore(ctx context.Context, backup json.RawMessage, queue string) (*RestoreResult, error) {
+	var res RestoreResult
+	err := c.do(ctx, http.MethodPost, "/restore"+queryOf("queue", queue), backup, &res)
+	return &res, err
+}
+
+func queryOf(name, value string) string {
+	if value == "" {
+		return ""
+	}
+	return "?" + url.Values{name: {value}}.Encode()
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	var reader *bytes.Reader
 	if body != nil {

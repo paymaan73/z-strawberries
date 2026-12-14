@@ -22,6 +22,9 @@ final class RunningJobs(ref: Ref[Map[String, RunningJob]]):
   def remove(id: String): UIO[Unit]       = ref.update(_ - id)
   def isRunning(id: String): UIO[Boolean] = ref.get.map(_.contains(id))
   def count(queue: String): UIO[Int]      = ref.get.map(_.values.count(_.job.queue == queue))
+  /** The running jobs of one queue, or of all queues. */
+  def ids(queue: Option[String]): UIO[List[String]] =
+    ref.get.map(_.values.filter(r => queue.forall(_ == r.job.queue)).map(_.job.id).toList)
 
   /** Interrupts a running job and waits until it is fully finished. False if not running. */
   def stop(id: String, mode: StopMode): UIO[Boolean] =

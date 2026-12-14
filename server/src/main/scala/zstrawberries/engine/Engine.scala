@@ -17,7 +17,8 @@ final case class Engine(
     recorder: Recorder,
     running: RunningJobs,
     store: JobStore,
-    handlerNames: List[String]
+    handlerNames: List[String],
+    backups: Backups
 )
 
 object Engine:
@@ -42,8 +43,11 @@ object Engine:
       flows        = Flows(jobs, queues, store, recorder, running, completions)
       races        = Races(jobs, queues, runner, running, store, recorder)
       topics      <- Topics.make(setup.topics, store, jobs, queues, handlers.names.toSet)
+      restoring   <- Semaphore.make(1)
+      backups      = Backups(store, queues, scheduler, running, flows, recorder, topics, setup.queues,
+                       handlers.names.toSet, restoring)
       _           <- queues.startWorkers
       _           <- Recovery.run(store, queues, scheduler, flows, recorder)
-    yield Engine(jobs, queues, topics, races, flows, recorder, running, store, handlers.names)
+    yield Engine(jobs, queues, topics, races, flows, recorder, running, store, handlers.names, backups)
 
   def layer(setup: Setup): ZLayer[JobStore & Tools, Nothing, Engine] = ZLayer.scoped(make(setup))

@@ -137,3 +137,17 @@ object View:
     ).flatten.mkString(", ")
 
   def rescheduled(j: Job): String = s"job ${j.id} rescheduled: ${when(j)}"
+
+  /** "z-strawberries-backup-all-2026-12-14-1605.json" */
+  def backupFile(b: Backup): String =
+    val at = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm")
+      .format(java.time.Instant.ofEpochMilli(b.createdAt).atZone(java.time.ZoneId.systemDefault()))
+    s"z-strawberries-backup-${b.queue.getOrElse("all")}-$at.json"
+
+  def backupSummary(b: Backup): String =
+    val byStatus = b.jobs.groupBy(_.status.toString).toList.sortBy(_._1).map((s, l) => s"$s ${l.size}").mkString(", ")
+    val topics   = b.topics.fold("")(t => s", ${t.size} topics")
+    s"backup of ${b.queue.fold("the whole server")(q => s"queue $q")} made ${date(b.createdAt)} " +
+      s"(version ${b.version}): ${b.jobs.size} jobs${if byStatus.isEmpty then "" else s" ($byStatus)"}, " +
+      s"${b.timeline.size} events, ${b.sideEffects.size} side effects$topics"
+

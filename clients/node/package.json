@@ -1,0 +1,10 @@
+{
+  "name": "z-strawberries-client",
+  "version": "1.0.0",
+  "description": "Client for the z-strawberries job server: one file, no dependencies",
+  "type": "module",
+  "main": "z-strawberries.mjs",
+  "exports": "./z-strawberries.mjs",
+  "engines": { "node": ">=18" },
+  "private": true
+}

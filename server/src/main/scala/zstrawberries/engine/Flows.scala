@@ -54,7 +54,8 @@ final class Flows(
     )
 
   private def startParent(parentId: String): UIO[Unit] =
-    store.get(parentId).flatMap(ZIO.foreachDiscard(_) { parent =>
+    // Only a parent that still waits: after a restore an old watcher may still fire.
+    store.get(parentId).map(_.filter(_.status == JobStatus.Waiting)).flatMap(ZIO.foreachDiscard(_) { parent =>
       recorder.event(parentId, EventKind.Log, "all children succeeded") *>
         queues.enqueue(parent).ignoreLogged
     })
@@ -62,7 +63,7 @@ final class Flows(
   private def failParent(parentId: String, why: String): UIO[Unit] =
     for
       now <- Time.now
-      job <- store.get(parentId)
+      job <- store.get(parentId).map(_.filter(_.status == JobStatus.Waiting))
       _   <- ZIO.foreachDiscard(job) { parent =>
                val failed =
                  parent.copy(status = JobStatus.Failed, error = Some(why), updatedAt = now)

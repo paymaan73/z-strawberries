@@ -27,3 +27,4 @@ object App:
       case Page.Scheduled     => ScheduledPage.view
       case Page.Enqueue       => EnqueuePage.view
       case Page.Console       => ConsolePage.view
+      case Page.Backups       => BackupPage.view
