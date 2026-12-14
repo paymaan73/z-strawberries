@@ -9,6 +9,7 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_PORT` | `8080` | HTTP port |
 | `ZSTRAWBERRIES_DATA_DIR` | `./data` (`/data` in Docker) | directory for log segments and snapshots |
 | `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | how many finished jobs are kept (unfinished jobs are always kept) |
+| `ZSTRAWBERRIES_MAX_BODY_MB` | `256` | the largest request body; a backup to restore must fit |
 | `ZSTRAWBERRIES_BATCH_SIZE` | `2000` | group commit: maximum changes written per fsync |
 | `ZSTRAWBERRIES_BATCH_WAIT_MS` | `5` | group commit: maximum wait to fill a batch |
 | `ZSTRAWBERRIES_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |

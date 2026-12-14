@@ -13,6 +13,7 @@ final case class AppConfig(
     logLevel: String,
     dashboardJs: String,
     apiKeys: Set[String],
+    maxBodyMb: Int,         // the largest request body, for example a backup to restore
     nodeId: Option[String], // cluster mode: this node's id
     cluster: Option[String] // cluster mode: id=host:raftPort:httpPort,...
 ):
@@ -50,6 +51,7 @@ object AppConfig:
     logLevel = env("ZSTRAWBERRIES_LOG_LEVEL", "INFO"),
     dashboardJs = env("ZSTRAWBERRIES_DASHBOARD_JS", defaultDashboardJs),
     apiKeys = apiKeys,
+    maxBodyMb = env("ZSTRAWBERRIES_MAX_BODY_MB", "256").toInt,
     nodeId = sys.env.get("ZSTRAWBERRIES_NODE_ID").filter(_.nonEmpty),
     cluster = sys.env.get("ZSTRAWBERRIES_CLUSTER").filter(_.nonEmpty)
   )

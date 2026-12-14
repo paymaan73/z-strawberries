@@ -42,6 +42,16 @@ module ZStrawberries
       post("/jobs", request(queue, handler, payload, options))
     end
 
+    # The whole state (or one queue's) as a Hash; keep it with JSON.generate.
+    def backup(queue: nil)
+      get("/backup#{queue ? "?#{URI.encode_www_form(queue: queue)}" : ""}")
+    end
+
+    # Makes the server (or one queue) exactly as in `backup` (a Hash from backup).
+    def restore(backup, queue: nil)
+      post("/restore#{queue ? "?#{URI.encode_www_form(queue: queue)}" : ""}", backup)
+    end
+
     def job(id)
       get("/jobs/#{id}")
     end

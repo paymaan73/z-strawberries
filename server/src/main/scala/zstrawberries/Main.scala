@@ -38,7 +38,7 @@ object Main extends ZIOAppDefault:
       fake    <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
       monitor <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
       locked   = ApiAuth.protect(config.apiKeys)(
-                   ApiRoutes.routes(engine) ++ LiveRoutes.routes(engine) ++ LiveRoutes.system(monitor) ++ console)
+                   ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.routes(engine) ++ LiveRoutes.system(monitor) ++ console)
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
       _      <- warnIfOpen
       _      <- Server.serve(locked ++ localRoutes(fake))
@@ -68,7 +68,8 @@ object Main extends ZIOAppDefault:
     ZLayer.make[Server & Client & AppDb & Tools & prometheus.PrometheusPublisher](
       // On stop, open requests get 2 s (not 10) to finish: API calls are short, and the
       // live event streams never end by themselves, so dashboards see the stop at once.
-      Server.defaultWith(_.port(config.port).gracefulShutdownTimeout(2.seconds)),
+      Server.defaultWith(_.port(config.port).gracefulShutdownTimeout(2.seconds)
+        .disableRequestStreaming(config.maxBodyMb * 1024 * 1024)), // whole bodies, up to the limit
       Client.default,
       AppDb.layer,
       Tools.layer(config.baseUrl),

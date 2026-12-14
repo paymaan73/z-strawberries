@@ -40,6 +40,11 @@ object Cli:
       |  cluster                                     this node's role in a cluster
       |  system                                      server, workers and resource usage
       |
+      |Backup
+      |  backup [--queue Q] [--out FILE]             save everything (or one queue) to a file
+      |  restore FILE [--queue Q] --yes              make the server (or one queue) exactly as
+      |                                              in the backup; what is there now goes
+      |
       |Topics (the hub: one event, one job per subscriber)
       |  topics                                      all topics and their subscribers
       |  topic NAME                                  one topic and the newest jobs it created
@@ -74,7 +79,7 @@ object Cli:
     val json   = flags.contains("json")
     ZIO.serviceWithZIO[Client] { client =>
       val api = CliApi(url, key, client)
-      command(api, words, options, json)
+      command(api, words, options, json, flags)
         .foldZIO(
           e => Console.printLineError(e.message).orDie.as(e.code),
           out => ZIO.when(out.nonEmpty)(Console.printLine(out).orDie).as(0)
@@ -92,9 +97,11 @@ object Cli:
         val (options, flags, cmd)  = parse(args)
         if cmd.headOption.contains("watch") then
           ZIO.succeed(ConsoleResponse("watch streams events; the dashboard console runs it itself", 2))
+        else if cmd.headOption.exists(Set("backup", "restore")) then
+          ZIO.succeed(ConsoleResponse("backup and restore work with files: use the Backup page of the dashboard", 2))
         else
           ZIO.serviceWithZIO[Client] { client =>
-            command(CliApi(self, serverKey, client), cmd, options - "url", flags.contains("json"))
+            command(CliApi(self, serverKey, client), cmd, options - "url", flags.contains("json"), flags)
               .fold(e => ConsoleResponse(e.message, e.code), out => ConsoleResponse(out, 0))
           }
 
@@ -120,7 +127,8 @@ object Cli:
       if inWord || escaped then out += word.result()
       Right(out.result())
 
-  private def command(api: CliApi, words: List[String], o: Map[String, String], json: Boolean) =
+  private def command(api: CliApi, words: List[String], o: Map[String, String], json: Boolean,
+      flags: Set[String] = Set.empty) =
     def raw(text: IO[CliError, String])(pretty: String => IO[CliError, String]) =
       if json then text else text.flatMap(pretty)
     words match
@@ -184,6 +192,27 @@ object Cli:
           raw(api.post(s"/topics/$topic/publish", PublishRequest(p).toJson))(t =>
             api.as[PublishResponse](t).map(r => s"published to ${r.topic}: ${r.subscribers.mkString(", ")}"))
         }
+      case "backup" :: Nil =>
+        val query = o.get("queue").fold("")(q => s"?queue=${enc(q)}")
+        for
+          text <- api.get(s"/backup$query")
+          b    <- api.as[Backup](text)
+          out   = o.getOrElse("out", View.backupFile(b))
+          _    <- ZIO.attemptBlocking(java.nio.file.Files.writeString(java.nio.file.Path.of(out), text))
+                    .mapError(e => CliError(s"could not write $out: ${e.getMessage}"))
+        yield if json then text else s"${View.backupSummary(b)}\nsaved to $out (${text.length / 1024} KB)"
+      case "restore" :: file :: Nil =>
+        for
+          text <- ZIO.attemptBlocking(java.nio.file.Files.readString(java.nio.file.Path.of(file)))
+                    .mapError(e => CliError(s"could not read $file: ${e.getMessage}", 2))
+          b    <- ZIO.fromEither(text.fromJson[Backup]).mapError(e => CliError(s"$file is not a backup: $e", 2))
+          scope = o.get("queue").orElse(b.queue).fold("the whole server")(q => s"queue $q")
+          _    <- ZIO.unless(flags("yes"))(ZIO.fail(CliError(
+                    s"${View.backupSummary(b)}\nrestoring makes $scope exactly as in this backup: the jobs there " +
+                      "now are removed and running ones interrupted. Add --yes to restore.", 2)))
+          query = o.get("queue").fold("")(q => s"?queue=${enc(q)}")
+          out  <- raw(api.post(s"/restore$query", text))(t => api.as[RestoreResult](t).map(_.message))
+        yield out
       case "handlers" :: Nil =>
         raw(api.get("/handlers"))(t => api.as[List[String]](t).map(_.mkString("\n")))
       case "system" :: Nil =>
@@ -282,7 +311,7 @@ object Cli:
     }.map(_.toMap)
 
   // --name value options, --json style flags, and the remaining words.
-  private val flagNames = Set("json")
+  private val flagNames = Set("json", "yes")
 
   private def parse(args: List[String]): (Map[String, String], Set[String], List[String]) =
     @annotation.tailrec

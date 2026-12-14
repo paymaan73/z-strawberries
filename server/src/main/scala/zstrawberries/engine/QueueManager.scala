@@ -58,6 +58,11 @@ final class QueueManager(
       yield QueueInfo(queue.config, lanes.sum, busy, lanes, counts)
     }
 
+  /** Empties the lanes of one queue, or of all: the jobs waiting there are not run. */
+  def drain(queue: Option[String]): UIO[Unit] =
+    ZIO.foreachDiscard(queues.values.filter(q => queue.forall(_ == q.config.name)))(q =>
+      ZIO.foreachDiscard(q.lanes)(_.takeAll))
+
   /** One worker fiber per lane: take a job, run it, take the next one. Forever. */
   def startWorkers: URIO[Scope, Unit] =
     ZIO.foreachDiscard(queues.values) { queue =>

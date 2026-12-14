@@ -91,6 +91,34 @@ final case class FlowResponse(parent: Job, children: List[Job]) derives JsonCode
 
 final case class Ack(message: String) derives JsonCodec, Schema
 
+/** Everything the server knows, or one queue's part of it, as one JSON document. Restoring
+  * it brings that state back: the jobs with their status, payload, attempts, saved steps,
+  * timelines and side effects, and (for a whole-server backup) the hub topics. */
+final case class Backup(
+    format: Int,              // 1; a newer server can still read older formats
+    version: String,          // the server version that wrote it
+    createdAt: Long,          // epoch millis
+    queue: Option[String],    // None: the whole server
+    queues: List[QueueConfig], // the queues' settings when the backup was made (for reading only)
+    jobs: List[Job],
+    timeline: List[TimelineEvent],
+    sideEffects: List[SideEffect],
+    topics: Option[List[TopicInfo]] // only in a whole-server backup
+) derives JsonCodec, Schema
+
+/** What a restore did. */
+final case class RestoreResult(
+    queue: Option[String],  // None: the whole server
+    removed: Int,           // jobs that were there before and are gone now
+    jobs: Int,              // jobs restored
+    events: Int,
+    sideEffects: Int,
+    topics: Option[Int],
+    enqueued: Int,          // waiting or running in the backup: back in their queues
+    scheduled: Int,         // scheduled again for their time
+    message: String
+) derives JsonCodec, Schema
+
 /** One command line for the console, as typed after "z-strawberries". */
 final case class ConsoleRequest(line: String) derives JsonCodec, Schema
 
