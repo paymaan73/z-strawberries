@@ -349,3 +349,28 @@ tr.edit-row td { padding-top: 0; background: none; }
 .rule-row { display: grid; grid-template-columns: 1.2fr 1.2fr 0.6fr 1fr 1fr auto; gap: 8px; width: 100%; }
 .rule-row input, .rule-row select { height: 36px; min-width: 0; }
 @media (max-width: 900px) { .retry-grid, .rule-row { grid-template-columns: 1fr; } }
+
+/* Console */
+.console-examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+.chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 3px 10px;
+  font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); cursor: pointer; }
+.chip:hover { border-color: var(--pale); background: var(--cream); }
+.console { background: #1F1B1C; color: #EDE6E3; border-radius: 12px; padding: 14px 16px 10px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.08); font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.console-screen { height: calc(100vh - 330px); min-height: 280px; overflow-y: auto; }
+.console-welcome { color: #A79E9B; padding: 4px 0 10px; }
+.console-welcome strong { color: #FFFFFF; }
+.console-block { margin-bottom: 10px; }
+.console-line { color: #FFFFFF; display: flex; align-items: center; gap: 8px; }
+.console-sign { color: var(--red); font-weight: 700; }
+.console-busy { color: #A79E9B; font-size: 12px; }
+.console-stop { margin-left: auto; }
+.console-output { margin: 2px 0 0; white-space: pre-wrap; word-break: break-word; font: inherit; color: #EDE6E3; }
+.console-output:empty { display: none; }
+.console-output.failed { color: #FF8A98; }
+.console-id { color: #F7B3BC; cursor: pointer; text-decoration: underline dotted; }
+.console-id:hover { color: #FFFFFF; }
+.console-prompt { display: flex; align-items: center; gap: 8px; border-top: 1px solid #3A3334; padding-top: 10px; }
+.console-input { flex: 1; background: transparent; border: 0; outline: none; color: #FFFFFF; font: inherit; padding: 4px 0; }
+.console-input::placeholder { color: #6E6462; }
+.console-hint { color: #A79E9B; font-size: 12px; padding-top: 4px; }

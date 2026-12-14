@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Console page in the dashboard: run the command line tool's commands in the browser, with
+  history, Tab completion, clickable job ids and live `watch`. `POST /console` runs one
+  command on the server (only the tool's commands, never a shell).
 - Retry policies by error code, on a queue or on one job: `Retry` (attempts, fixed or
   exponential backoff), `Fail` at once, or `FixThenRetry` (run another job, then try
   again), with follow-up jobs when a job gives up. Handlers fail with a code via

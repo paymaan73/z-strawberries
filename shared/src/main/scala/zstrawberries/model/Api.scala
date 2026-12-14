@@ -91,6 +91,12 @@ final case class FlowResponse(parent: Job, children: List[Job]) derives JsonCode
 
 final case class Ack(message: String) derives JsonCodec, Schema
 
+/** One command line for the console, as typed after "z-strawberries". */
+final case class ConsoleRequest(line: String) derives JsonCodec, Schema
+
+/** What the command printed, and its exit code (0 is success, 2 a wrong command). */
+final case class ConsoleResponse(output: String, exitCode: Int) derives JsonCodec, Schema
+
 /** One reading of the server's resources, taken every few seconds. */
 final case class ResourceSample(
     at: Long,          // epoch millis
