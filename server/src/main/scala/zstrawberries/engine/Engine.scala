@@ -17,9 +17,11 @@ final case class Engine(
     recorder: Recorder,
     running: RunningJobs,
     store: JobStore,
-    handlerNames: List[String],
-    backups: Backups
-)
+    handlers: Handlers,
+    backups: Backups,
+    scripts: ScriptWorkers
+):
+  def handlerNames: List[String] = handlers.names
 
 object Engine:
   def make(setup: Setup): ZIO[Scope & JobStore & Tools, Nothing, Engine] =
@@ -27,6 +29,7 @@ object Engine:
       store       <- ZIO.service[JobStore]
       tools       <- ZIO.service[Tools]
       handlers     = Handlers(setup.handlers)
+      scripts     <- ScriptWorkers.make(store, handlers, tools.scripts)
       recorder    <- Recorder.make(store)
       running     <- RunningJobs.make
       completions <- Completions.make
@@ -42,12 +45,12 @@ object Engine:
                          handlers.get(_).isDefined)).orDieWith(e => IllegalArgumentException(s"queue ${q.name}: $e")))
       flows        = Flows(jobs, queues, store, recorder, running, completions)
       races        = Races(jobs, queues, runner, running, store, recorder)
-      topics      <- Topics.make(setup.topics, store, jobs, queues, handlers.names.toSet)
+      topics      <- Topics.make(setup.topics, store, jobs, queues, () => handlers.names.toSet)
       restoring   <- Semaphore.make(1)
       backups      = Backups(store, queues, scheduler, running, flows, recorder, topics, setup.queues,
-                       handlers.names.toSet, restoring)
+                       () => handlers.names.toSet, restoring, scripts)
       _           <- queues.startWorkers
       _           <- Recovery.run(store, queues, scheduler, flows, recorder)
-    yield Engine(jobs, queues, topics, races, flows, recorder, running, store, handlers.names, backups)
+    yield Engine(jobs, queues, topics, races, flows, recorder, running, store, handlers, backups, scripts)
 
   def layer(setup: Setup): ZLayer[JobStore & Tools, Nothing, Engine] = ZLayer.scoped(make(setup))

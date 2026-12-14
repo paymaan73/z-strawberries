@@ -179,3 +179,58 @@ object View:
       s"(version ${b.version}): ${b.jobs.size} jobs${if byStatus.isEmpty then "" else s" ($byStatus)"}, " +
       s"${b.timeline.size} events, ${b.sideEffects.size} side effects$topics"
 
+  def scripts(info: ScriptsInfo): String =
+    val state =
+      if info.enabled then "scripts: on"
+      else "scripts: off (start the server with ZSTRAWBERRIES_SCRIPTS=on to run them)"
+    val found = info.runtimes.map(r => s"  ${r.language.toString.padTo(10, ' ')} ${r.command.padTo(8, ' ')} " +
+      r.version.getOrElse("not found")).mkString("\n")
+    val list = render(
+      List("WORKER", "LANGUAGE", "TIMEOUT", "UPDATED", "DESCRIPTION"),
+      info.workers.map(w => List(w.name, w.language.toString, s"${w.timeoutSeconds} s", date(w.updatedAt),
+        if w.description.isEmpty then "-" else w.description))
+    )
+    s"$state\nlanguages:\n$found\n\n$list"
+
+  def script(w: ScriptWorker): String =
+    val head = List(
+      "worker"      -> w.name,
+      "language"    -> w.language.toString,
+      "timeout"     -> s"${w.timeoutSeconds} s",
+      "description" -> (if w.description.isEmpty then "-" else w.description),
+      "updated"     -> date(w.updatedAt)
+    ).map((k, v) => s"${k.padTo(12, ' ')}$v").mkString("\n")
+    s"$head\n\n${w.code}"
+
+  def scriptTest(r: ScriptTestResult): String =
+    val head = (if r.ok then "ok" else "failed") +
+      r.exitCode.fold(", no exit code")(c => s", exit code $c") + s", ${r.millis} ms" +
+      r.progress.fold("")(p => s", progress $p%") + r.errorCode.fold("")(c => s", error code $c")
+    val lines = if r.output.isEmpty then "(no output)" else r.output.mkString("\n")
+    s"$head${r.error.fold("")(e => s"\nerror: $e")}\n\n$lines"
+
+  def overview(o: PayloadOverview): String =
+    val head = s"${o.format} file: ${o.rows} row(s), ${o.columns.size} column(s)" +
+      (if o.duplicates > 0 then s", ${o.duplicates} duplicate(s)" else "")
+    val cols = render(
+      List("COLUMN", "FILLED", "DISTINCT", "SAMPLES"),
+      o.columns.map(c => List(c.name, s"${c.filled}/${o.rows}", c.distinct.toString,
+        c.samples.map(v => if v.length > 30 then v.take(27) + "..." else v).mkString(", ")))
+    )
+    val problems = if o.problems.isEmpty then "no problems found" else o.problems.map("warning: " + _).mkString("\n")
+    s"$head\n\n$cols\n\n$problems"
+
+  def importPlan(r: BulkEnqueue): String =
+    val start = r.runAt.map(t => s"at ${date(t)}").orElse(r.delaySeconds.map(d => s"in $d s")).getOrElse("now")
+    val spread = r.spreadSeconds.filter(_ > 0).fold("")(s =>
+      f", spread over $s s (about ${r.payloads.size * 60.0 / s}%.1f a minute)")
+    s"${r.payloads.size} job(s) into ${r.queue}, handler ${r.handler}, starting $start$spread" +
+      r.keyField.fold("")(k => s", partition key from $k") + r.idempotencyPrefix.fold("")(p => s", once (keys $p-N)") + "."
+
+  def bulkResult(r: BulkResult, queue: String): String =
+    val times = (r.firstRunAt, r.lastRunAt) match
+      case (Some(a), Some(b)) if a != b => s"\nfirst runs at ${date(a)}, last at ${date(b)}"
+      case _                            => ""
+    val old = if r.existing > 0 then s"; ${r.existing} row(s) already had a job and were skipped" else ""
+    s"enqueued ${r.enqueued} job(s)$old$times\nsee them with: z-strawberries jobs --queue $queue"
+

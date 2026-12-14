@@ -10,6 +10,7 @@ object Header:
     Page.Jobs()    -> "Jobs",
     Page.Scheduled -> "Scheduled",
     Page.Topics    -> "Topics",
+    Page.Workers   -> "Workers",
     Page.Console   -> "Console",
     Page.Backups   -> "Backup"
   )
@@ -63,4 +64,5 @@ object Header:
     page match
       case Page.JobDetail(_) | Page.Jobs(_, _) => Page.Jobs()
       case Page.TopicDetail(_)                 => Page.Topics
+      case Page.Import(_, _)                   => Page.Enqueue
       case other                               => other

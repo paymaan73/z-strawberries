@@ -50,6 +50,9 @@ final class JobContext(
   /** A value saved with checkpoint, if any. */
   def checkpointed(key: String): UIO[Option[String]] = saved.get.map(_.get(key))
 
+  /** Every value saved with checkpoint so far. */
+  def checkpoints: UIO[Map[String, String]] = saved.get
+
   private def save(key: String, value: String): UIO[Unit] =
     saved.updateAndGet(_ + (key -> value)).flatMap { all =>
       store.get(job.id).flatMap(ZIO.foreachDiscard(_)(j => store.update(j.copy(checkpoints = all))))

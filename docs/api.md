@@ -33,6 +33,24 @@ Every call below goes to one project:
 
 The project `default` can not be changed or removed (`409`): its queues come from the server's code.
 
+## Script workers and bulk enqueue
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/scripts` | Script workers, `enabled` (`ZSTRAWBERRIES_SCRIPTS`), and the languages the server found | |
+| POST | `/scripts` | Create: `{"name":"send-welcome","language":"Python","code":"...","description":"","timeoutSeconds":300}` | 400 bad name, empty code, language not found; 409 name taken, a handler in the code, or scripts off |
+| GET | `/scripts/{name}` | One script worker with its code | 404 |
+| PUT | `/scripts/{name}` | Change `language`, `code`, `description` or `timeoutSeconds` | 400, 404, 409 scripts off |
+| DELETE | `/scripts/{name}` | Remove it | 404, 409 while unfinished jobs use it |
+| POST | `/scripts/{name}/test` | Run once: `{"payload":{...}}`, or with `code` and `language` for unsaved code. Answers `ok`, `exitCode`, `millis`, `output`, `progress`, `errorCode`, `error` | 400, 404, 409 scripts off |
+| POST | `/jobs/bulk` | One job per payload: `{"queue":"emails","handler":"send-welcome","payloads":[{...}],"keyField":"app_id","runAt":1767171600000,"spreadSeconds":3600,"idempotencyPrefix":"welcome-dec"}`. Answers `enqueued`, `existing` (rows whose key already had a job), first and last id and run time. At most 100,000 | 400, 404 unknown queue |
+
+A script reads the payload as JSON on stdin (also `$ZS_PAYLOAD`; and `$ZS_JOB_ID`,
+`$ZS_QUEUE`, `$ZS_HANDLER`, `$ZS_ATTEMPT`, `$ZS_CHECKPOINTS`). Lines it prints on stdout:
+`progress: N`, `checkpoint: key=value`, `error_code: CODE`; other lines go to the timeline.
+Exit code 0 is success; any other ends the attempt with the error code (default
+`script_failed`) for the retry rules.
+
 ## Endpoints
 
 | Method | Path | Description | Errors |

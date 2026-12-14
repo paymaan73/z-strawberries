@@ -19,12 +19,12 @@ object TestKit:
     EnqueueRequest(queue, handler, payload.toMap)
 
   /** A fresh engine on a fresh in-memory store (and its own H2 "app database"). */
-  def engine(setup: Setup, store: JobStore): ZIO[Scope, Throwable, Engine] =
+  def engine(setup: Setup, store: JobStore, scripts: ScriptConfig = ScriptConfig.off): ZIO[Scope, Throwable, Engine] =
     for
       calls <- Ref.make(Vector.empty[String])
       name  <- Random.nextUUID
       db    <- AppDb.make(s"test-$name")
-      tools  = Tools(FakeHttp(calls), db, "http://fake")
+      tools  = Tools(FakeHttp(calls), db, "http://fake", scripts)
       eng   <- Engine.make(setup).provideSome[Scope](ZLayer.succeed(store), ZLayer.succeed(tools))
     yield eng
 

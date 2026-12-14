@@ -15,7 +15,7 @@ object ClusterRoutes:
   private val forwardedHeader = "X-ZStrawberries-Forwarded"
 
   /** The paths only a project's leader can answer. */
-  private val leaderOnly = Set("jobs", "queues", "handlers", "topics", "races", "flows")
+  private val leaderOnly = Set("jobs", "queues", "handlers", "topics", "races", "flows", "scripts")
 
   /** How one project answers on this node. */
   def project(name: String, member: ClusterProjects.Member, console: Routes[Client, Response]): Answer =
