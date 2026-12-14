@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Python client (`clients/python`) and Go client (`clients/go`), standard library only.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added

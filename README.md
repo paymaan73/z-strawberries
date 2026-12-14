@@ -56,7 +56,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
 | **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules, with Stop, Interrupt and Delete actions. |
 | **HTTP API** | JSON API with an OpenAPI document and Swagger UI at `/docs`. |
-| **Rails** | A dependency-free Ruby client, and a `webhook` handler that keeps your job logic in Rails. |
+| **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python and Go, and a `webhook` handler that keeps your job logic in your own app. |
 | **Durability** | Append-only log, group commit with one fsync per batch, snapshots, compaction, retention, crash recovery. |
 
 ## Screenshots
@@ -149,20 +149,117 @@ the job's timeline and push its undo. If the job is stopped, the undos run newes
 `ctx.log` and `ctx.progress` write to the timeline and the dashboard. See
 [docs/handlers.md](docs/handlers.md).
 
-## Using it from Rails
+## Use it from any language
+
+z-strawberries is a plain JSON-over-HTTP service, so any language or framework can enqueue,
+inspect, stop and delete jobs: Rails, Django, FastAPI, Go, Node.js, PHP, Java and so on.
+Ready-made clients with no third-party dependencies are included for Ruby, Python and Go;
+for anything else, call the [HTTP API](docs/api.md) directly (`/openapi.json` can also
+generate a client).
+
+There are two ways to integrate:
+
+1. **Enqueue and manage jobs over HTTP.** The job logic runs in z-strawberries handlers.
+2. **Keep the job logic in your own app.** The built-in `webhook` handler POSTs the payload
+   to a URL in your app (and to an `undo_url` if the job is stopped). z-strawberries handles
+   queuing, ordering, retries, scheduling and monitoring.
+
+### Ruby / Rails
 
 ```ruby
-ZS = ZStrawberries::Client.new(ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"))
+require_relative "lib/z_strawberries"   # clients/ruby/z_strawberries.rb
+zs = ZStrawberries::Client.new(ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"))
 
-ZS.enqueue(queue: "emails", handler: "send_email",
-           payload: { to: user.email, app_id: current_app.id })
-ZS.publish("user_signed_up", { email: user.email, app_id: current_app.id })
-ZS.stop(job_id)   # revert what the job did
+job = zs.enqueue(queue: "emails", handler: "send_email",
+                 payload: { to: user.email, app_id: current_app.id })
+zs.publish("user_signed_up", { email: user.email, app_id: current_app.id })
+zs.stop(job["id"])   # revert what the job did
+
+begin
+  zs.delete(job["id"])
+rescue ZStrawberries::Conflict
+  # still running: stop or interrupt it first
+end
 ```
 
-Keep job logic in Ruby with the built-in `webhook` handler: it POSTs the payload to a URL
-in your app and, if the job is stopped, POSTs to an `undo_url`. See
-[docs/rails.md](docs/rails.md).
+See [docs/rails.md](docs/rails.md) for an initializer, controllers and the webhook handler.
+
+### Python
+
+```python
+from z_strawberries import Client, Conflict   # clients/python/z_strawberries.py
+
+zs = Client("http://localhost:8080")          # or $ZSTRAWBERRIES_URL
+
+job = zs.enqueue("emails", "send_email", {"to": user.email, "app_id": app.id})
+zs.enqueue("reports", "slow_report", delay_seconds=600)
+zs.enqueue("default", "heartbeat", cron="0 9 * * 1")   # Mondays 09:00 UTC
+zs.publish("user_signed_up", {"email": user.email, "app_id": app.id})
+
+details = zs.job(job["id"])            # job, timeline, side effects, children
+zs.stop(job["id"])                     # revert what the job did
+
+try:
+    zs.delete(job["id"])
+except Conflict:
+    pass                               # still running
+```
+
+Python 3.8+, standard library only. Works the same from Django, Flask, FastAPI or a script.
+A webhook endpoint for job logic in Python (Flask shown; any framework works):
+
+```python
+@app.post("/jobs/sync-user")
+def sync_user():
+    body = request.get_json()            # the payload plus "job_id"
+    crm.push(body["user_id"], idempotency_key=body["job_id"])
+    return "", 200                       # any 2xx = done; anything else = retry
+```
+
+### Go
+
+```go
+import zs "github.com/paymaan73/z-strawberries/clients/go"
+
+client := zs.New("http://localhost:8080") // or "" for $ZSTRAWBERRIES_URL
+
+job, err := client.Enqueue(ctx, zs.EnqueueRequest{
+    Queue:   "emails",
+    Handler: "send_email",
+    Payload: map[string]string{"to": "user@example.com", "app_id": "7"},
+})
+
+details, err := client.Job(ctx, job.ID)  // job, timeline, side effects, children
+_, err = client.Stop(ctx, job.ID)        // revert what the job did
+
+if err := client.Delete(ctx, job.ID); zs.IsConflict(err) {
+    // still running: stop or interrupt it first
+}
+```
+
+Standard library only. A webhook endpoint for job logic in Go:
+
+```go
+http.HandleFunc("POST /jobs/sync-user", func(w http.ResponseWriter, r *http.Request) {
+    var body map[string]string // the payload plus "job_id"
+    json.NewDecoder(r.Body).Decode(&body)
+    if err := crm.Push(body["user_id"], body["job_id"]); err != nil {
+        http.Error(w, err.Error(), http.StatusBadGateway) // non-2xx = retry
+        return
+    }
+    w.WriteHeader(http.StatusOK)
+})
+```
+
+### Any other language
+
+```bash
+curl -X POST http://localhost:8080/jobs -H 'Content-Type: application/json' \
+  -d '{"queue":"emails","handler":"send_email","payload":{"to":"a@b.c","app_id":"7"}}'
+```
+
+Each client folder has a runnable example (`example.rb`, `example.py`, `example/main.go`)
+that exercises enqueue, the 409 on delete, stop with revert and the hub.
 
 ## Performance
 
@@ -194,7 +291,7 @@ for tuning and `loadtest/` for the k6 script.
 shared/      model and API types, compiled for the JVM and for JavaScript
 server/      log store, engine (queues, workers, revert, hub, race, schedule, flows), HTTP API
 dashboard/   Laminar dashboard (Scala.js)
-clients/     Ruby client
+clients/     Ruby, Python and Go clients
 loadtest/    k6 load test
 scripts/     demo script
 docs/        documentation

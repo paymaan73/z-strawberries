@@ -1,0 +1,211 @@
+// Package zstrawberries is a client for the z-strawberries HTTP API. Standard library only.
+package zstrawberries
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"time"
+)
+
+// Job is a job as returned by the API.
+type Job struct {
+	ID        string            `json:"id"`
+	Queue     string            `json:"queue"`
+	Handler   string            `json:"handler"`
+	Payload   map[string]string `json:"payload"`
+	Key       *string           `json:"key"`
+	Status    string            `json:"status"`
+	Attempts  int               `json:"attempts"`
+	Progress  int               `json:"progress"`
+	ParentID  *string           `json:"parentId"`
+	Error     *string           `json:"error"`
+	CreatedAt int64             `json:"createdAt"`
+	UpdatedAt int64             `json:"updatedAt"`
+}
+
+// SideEffect is one recorded HTTP call or SQL query of a job.
+type SideEffect struct {
+	Seq        int    `json:"seq"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	DurationMs int64  `json:"durationMs"`
+	Ok         bool   `json:"ok"`
+	Undo       string `json:"undo"`
+}
+
+// TimelineEvent is one step in a job's life.
+type TimelineEvent struct {
+	At      int64  `json:"at"`
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+}
+
+// JobDetails is a job with its timeline, side effects and children.
+type JobDetails struct {
+	Job         Job             `json:"job"`
+	Timeline    []TimelineEvent `json:"timeline"`
+	SideEffects []SideEffect    `json:"sideEffects"`
+	Children    []Job           `json:"children"`
+}
+
+// EnqueueRequest describes a job to enqueue or schedule. Only Queue and Handler are required.
+type EnqueueRequest struct {
+	Queue        string            `json:"queue"`
+	Handler      string            `json:"handler"`
+	Payload      map[string]string `json:"payload,omitempty"`
+	Key          string            `json:"key,omitempty"`
+	DelaySeconds int64             `json:"delaySeconds,omitempty"`
+	RunAt        int64             `json:"runAt,omitempty"` // epoch milliseconds
+	EverySeconds int64             `json:"everySeconds,omitempty"`
+	Cron         string            `json:"cron,omitempty"`
+}
+
+// Error is any non-2xx answer.
+type Error struct {
+	Status  int
+	Message string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Message) }
+
+// IsNotFound, IsConflict and IsRejected match 404, 409 (e.g. deleting a running job) and 429.
+func IsNotFound(err error) bool { return hasStatus(err, http.StatusNotFound) }
+func IsConflict(err error) bool { return hasStatus(err, http.StatusConflict) }
+func IsRejected(err error) bool { return hasStatus(err, http.StatusTooManyRequests) }
+
+func hasStatus(err error, status int) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == status
+}
+
+// Client talks to one z-strawberries server.
+type Client struct {
+	BaseURL string
+	HTTP    *http.Client
+}
+
+// New returns a client for baseURL, or for $ZSTRAWBERRIES_URL (default http://localhost:8080).
+func New(baseURL string) *Client {
+	if baseURL == "" {
+		baseURL = os.Getenv("ZSTRAWBERRIES_URL")
+	}
+	if baseURL == "" {
+		baseURL = "http://localhost:8080"
+	}
+	return &Client{BaseURL: baseURL, HTTP: &http.Client{Timeout: 30 * time.Second}}
+}
+
+// Enqueue enqueues or schedules a job. It returns after the job is stored on disk.
+func (c *Client) Enqueue(ctx context.Context, r EnqueueRequest) (*Job, error) {
+	var job Job
+	return &job, c.do(ctx, http.MethodPost, "/jobs", r, &job)
+}
+
+// Job returns a job with its timeline, side effects and children.
+func (c *Client) Job(ctx context.Context, id string) (*JobDetails, error) {
+	var d JobDetails
+	return &d, c.do(ctx, http.MethodGet, "/jobs/"+id, nil, &d)
+}
+
+// Jobs lists the newest jobs. Empty queue or status means no filter.
+func (c *Client) Jobs(ctx context.Context, queue, status string, limit int) ([]Job, error) {
+	q := url.Values{}
+	if queue != "" {
+		q.Set("queue", queue)
+	}
+	if status != "" {
+		q.Set("status", status)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var jobs []Job
+	return jobs, c.do(ctx, http.MethodGet, "/jobs?"+q.Encode(), nil, &jobs)
+}
+
+// Stop interrupts a running job and reverts its side effects.
+func (c *Client) Stop(ctx context.Context, id string) (*Job, error) {
+	var job Job
+	return &job, c.do(ctx, http.MethodPost, "/jobs/"+id+"/stop", nil, &job)
+}
+
+// Interrupt interrupts a running job and keeps its side effects.
+func (c *Client) Interrupt(ctx context.Context, id string) (*Job, error) {
+	var job Job
+	return &job, c.do(ctx, http.MethodPost, "/jobs/"+id+"/interrupt", nil, &job)
+}
+
+// Delete deletes a job. A running job is refused with 409 (see IsConflict).
+func (c *Client) Delete(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/jobs/"+id, nil, nil)
+}
+
+// Publish sends an event to every subscriber of a hub topic and returns their names.
+func (c *Client) Publish(ctx context.Context, topic string, payload map[string]string) ([]string, error) {
+	var res struct {
+		Subscribers []string `json:"subscribers"`
+	}
+	err := c.do(ctx, http.MethodPost, "/topics/"+topic+"/publish",
+		map[string]any{"payload": payload}, &res)
+	return res.Subscribers, err
+}
+
+// Race starts two jobs; the first to succeed wins and the other is cancelled and reverted.
+func (c *Client) Race(ctx context.Context, a, b EnqueueRequest) ([2]Job, error) {
+	var res struct{ A, B Job }
+	err := c.do(ctx, http.MethodPost, "/races", map[string]any{"a": a, "b": b}, &res)
+	return [2]Job{res.A, res.B}, err
+}
+
+// Flow creates a parent job that runs after all children succeed.
+func (c *Client) Flow(ctx context.Context, parent EnqueueRequest, children []EnqueueRequest) (*Job, []Job, error) {
+	var res struct {
+		Parent   Job   `json:"parent"`
+		Children []Job `json:"children"`
+	}
+	err := c.do(ctx, http.MethodPost, "/flows",
+		map[string]any{"parent": parent, "children": children}, &res)
+	return &res.Parent, res.Children, err
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	var reader *bytes.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(data)
+	} else {
+		reader = bytes.NewReader(nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		var e struct {
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&e)
+		return &Error{Status: res.StatusCode, Message: e.Message}
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(res.Body).Decode(out)
+}
