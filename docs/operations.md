@@ -9,6 +9,8 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_ORG` | `default` | the organization this server belongs to (lowercase letters, digits and `-`); fixed at build or start, never changed from the API |
 | `ZSTRAWBERRIES_ORG_TITLE` | the org name | the organization's name shown in the dashboard |
 | `ZSTRAWBERRIES_PROJECT` | `default` | command line tool and clients: the project to use (same as `--project`) |
+| `ZSTRAWBERRIES_SCRIPTS` | `off` | `on` lets the dashboard, command line and API create script workers (JavaScript, Python, Ruby) and run them as jobs; see Script workers below |
+| `ZSTRAWBERRIES_NODE`, `ZSTRAWBERRIES_PYTHON`, `ZSTRAWBERRIES_RUBY` | `node`, `python3`, `ruby` | the program that runs each language's scripts |
 | `ZSTRAWBERRIES_PORT` | `8080` | HTTP port |
 | `ZSTRAWBERRIES_DATA_DIR` | `./data` (`/data` in Docker) | directory for log segments and snapshots; every project keeps its log in `projects/<name>` inside it, and the list of projects in `projects.json` |
 | `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | how many finished jobs are kept (unfinished jobs are always kept) |
@@ -133,3 +135,28 @@ Measured on an Apple M1 laptop, with k6 on the same machine and 100 connections:
 
 The load test script is `loadtest/enqueue.js` (k6); `loadtest/sample.sh` samples CPU and
 memory of the server process.
+
+## Script workers
+
+With `ZSTRAWBERRIES_SCRIPTS=on`, anyone who can call the API can store a script and have the
+server run it, with the server's user, files and environment. Treat it like a deploy right:
+
+- Turn on API keys (`ZSTRAWBERRIES_API_KEYS`) and give keys only to people who may deploy.
+- Run the server as a user with few rights, in a container, with only the environment
+  variables the scripts need (an email service key, not your cloud credentials).
+- Each run is a child process in a temporary file that is deleted afterwards; it is killed
+  when its job is stopped or interrupted, or after the worker's timeout (default 300 s).
+  Output past 200 lines per job is not written to the timeline.
+
+The image in `Dockerfile` has only Java. Add the languages you use in your own image:
+
+```dockerfile
+FROM z-strawberries
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs ruby \
+    && rm -rf /var/lib/apt/lists/*
+ENV ZSTRAWBERRIES_SCRIPTS=on
+```
+
+`GET /scripts` (or `z-strawberries scripts`) shows which programs the server found.
+

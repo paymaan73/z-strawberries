@@ -38,3 +38,11 @@ trait JobStore:
   def saveTopic(topic: TopicInfo): Task[Unit]
 
   def deleteTopic(name: String): Task[Unit]
+
+  /** The script workers, by name order. */
+  def scripts: UIO[List[ScriptWorker]]
+
+  /** Saves a new or changed script worker and waits until it is stored. */
+  def saveScript(script: ScriptWorker): Task[Unit]
+
+  def deleteScript(name: String): Task[Unit]

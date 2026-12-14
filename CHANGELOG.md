@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Script workers: job handlers written in JavaScript, Python or Ruby from the dashboard
+  (Workers page), the command line (`scripts`, `script create/update/delete/test`) or the
+  API (`/scripts`). A script reads the payload on stdin and reports progress, checkpoints
+  and error codes on stdout; stopping a job kills it. Stored in the project's log,
+  replicated in a cluster and part of whole-server backups. Off unless
+  `ZSTRAWBERRIES_SCRIPTS=on`.
+- Import from a file: one job per row of a CSV or JSON file, from the dashboard (Import
+  page), the command line (`import FILE`) or the API (`POST /jobs/bulk`), with an overview of
+  the file first, a partition key column, a start time, a period to spread the jobs over and
+  an idempotency key prefix.
 - Organization and projects: a server belongs to one organization, set when the image is
   built or the server starts (`ZSTRAWBERRIES_ORG`, `ZSTRAWBERRIES_ORG_TITLE`, Docker build
   args). Projects are created, changed and removed at run time (`/org`, `/projects`, the
