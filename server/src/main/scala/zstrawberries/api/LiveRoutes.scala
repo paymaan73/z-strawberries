@@ -4,18 +4,28 @@ package zstrawberries.api
 import zio.*
 import zio.http.*
 import zio.metrics.connectors.prometheus.PrometheusPublisher
+import zio.stream.ZStream
 import zstrawberries.engine.Engine
+import zstrawberries.model.TimelineEvent
 
 object LiveRoutes:
-  def routes(engine: Engine): Routes[PrometheusPublisher, Response] =
+  def routes(engine: Engine): Routes[PrometheusPublisher, Response] = events(engine) ++ metrics
+
+  // GET /events          -> every timeline event, live
+  // GET /events?job=ID   -> only the events of one job
+  def events(engine: Engine): Routes[Any, Response] = eventsFrom(engine.recorder.liveEvents)
+
+  def eventsFrom(live: ZStream[Any, Nothing, TimelineEvent]): Routes[Any, Response] =
     Routes(
-      // GET /events          -> every timeline event, live
-      // GET /events?job=ID   -> only the events of one job
       Method.GET / "events" -> handler { (req: Request) =>
         val only   = req.queryParam("job")
-        val events = engine.recorder.liveEvents.filter(e => only.forall(_ == e.jobId))
+        val events = live.filter(e => only.forall(_ == e.jobId))
         Response.fromServerSentEvents(events.map(e => ServerSentEvent(e)))
-      },
+      }
+    )
+
+  val metrics: Routes[PrometheusPublisher, Response] =
+    Routes(
       Method.GET / "metrics" -> handler {
         ZIO.serviceWithZIO[PrometheusPublisher](_.get).map(text => Response.text(text))
       }

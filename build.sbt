@@ -5,6 +5,7 @@ ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature")
 
 val zioVersion    = "2.1.23"
 val schemaVersion = "1.7.5"
+val ratisVersion  = "3.2.2"
 
 // The model: case classes with JSON codecs and Schemas, compiled for JVM and for JS.
 lazy val shared = crossProject(JVMPlatform, JSPlatform)
@@ -39,7 +40,11 @@ lazy val server = project
       // H2 only stands for "your app's database" in the ctx.sql demos.
       "com.h2database"      % "h2"                                % "2.3.232",
       "com.cronutils"       % "cron-utils"                        % "9.2.1",
-      "dev.zio"            %% "zio-logging-slf4j2-bridge"         % "2.3.1", // library logs
+      // Cluster mode: Raft (leader election + replicated log) from Apache Ratis.
+      "org.apache.ratis"    % "ratis-server"                      % ratisVersion,
+      "org.apache.ratis"    % "ratis-grpc"                        % ratisVersion,
+      "org.apache.ratis"    % "ratis-metrics-default"             % ratisVersion,
+      "dev.zio"            %% "zio-logging-slf4j2-bridge"         % "2.3.1", // library logs (Ratis and others)
       "dev.zio"            %% "zio-test"                          % zioVersion % Test,
       "dev.zio"            %% "zio-test-sbt"                      % zioVersion % Test
     ),
