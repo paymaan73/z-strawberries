@@ -183,7 +183,54 @@ object Endpoints:
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("A parent job that runs after all its children succeeded.")
 
-  val all = List(
+  // The organization and its projects. These calls are not sent to a project: they manage them.
+  val getOrg =
+    Endpoint(Method.GET / "org")
+      .out[OrgInfo]
+      ?? Doc.p("This server's organization (set when it was built or started, ZSTRAWBERRIES_ORG) with " +
+        "every project, its queues and job counts, and in a cluster the node that leads it now.")
+
+  val listProjects =
+    Endpoint(Method.GET / "projects")
+      .out[List[ProjectInfo]]
+      ?? Doc.p("Every project of the organization. `default` is the built-in project, whose queues " +
+        "come from the server's code.")
+
+  val createProject =
+    Endpoint(Method.POST / "projects")
+      .in[NewProject]
+      .out[ProjectInfo]
+      .outErrors[ApiError](badRequest, conflict)
+      ?? Doc.p("Create a project with its queues. It starts at once with its own workers, memory, " +
+        "jobs, topics and log (in a cluster: its own Raft group and leader). Its jobs may use every " +
+        "handler of the server (GET /handlers). The name is 1 to 40 lowercase letters, digits and '-'.")
+
+  val getProject =
+    Endpoint(Method.GET / "projects" / string("project"))
+      .out[ProjectInfo]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("One project with its queues and job counts.")
+
+  val updateProject =
+    Endpoint(Method.PUT / "projects" / string("project"))
+      .in[ProjectChange]
+      .out[ProjectInfo]
+      .outErrors[ApiError](notFound, badRequest, conflict)
+      ?? Doc.p("Change a project's title and/or replace its list of queues. New queues restart the " +
+        "project's workers: waiting jobs are enqueued again and running ones go on after their saved " +
+        "steps. A queue that still has unfinished jobs can not be removed (409).")
+
+  val deleteProject =
+    Endpoint(Method.DELETE / "projects" / string("project"))
+      .query(HttpCodec.query[String]("confirm"))
+      .out[Ack]
+      .outErrors[ApiError](notFound, badRequest, conflict)
+      ?? Doc.p("Stop a project and delete its jobs, topics and log. `confirm` must be the project's " +
+        "name again, so a typo removes nothing.")
+
+  val projects = List(getOrg, listProjects, createProject, getProject, updateProject, deleteProject)
+
+  val all = projects ++ List(
     system, console, backup, restore,
     enqueue, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
     listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,

@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Organization and projects: a server belongs to one organization, set when the image is
+  built or the server starts (`ZSTRAWBERRIES_ORG`, `ZSTRAWBERRIES_ORG_TITLE`, Docker build
+  args). Projects are created, changed and removed at run time (`/org`, `/projects`, the
+  `org` and `project` commands, `queue add` and `queue remove`, and the dashboard's Manage
+  page). Every project has its own queues, workers, memory, jobs, topics, backups and log.
+  Calls pick their project with `/projects/<name>/...`, the `X-Project` header, `--project`,
+  or the dashboard's project picker.
+- Cluster: multi-Raft. Every project is its own Raft group with its own leader; leaders are
+  spread over the nodes (multi-master). The list of projects is replicated in its own group.
+  `GET /cluster` shows the leader of every project.
 - Backup and restore: `GET /backup` (the whole server or `?queue=`) and `POST /restore`
   bring back the exact state: every job in any status with its timeline, side effects and
   saved steps, and the hub topics. Unfinished jobs go on by themselves; running ones after
@@ -33,6 +43,8 @@ All notable changes to this project are documented here. The format follows
 - Demo: a `billing` queue with `bill_customer` and `create_customer` showing every rule.
 
 ### Changed
+- The dashboard has an E Ink look: paper and ink, high contrast, flat, no motion; color
+  only for job states. The live icon slowly fades out and in.
 - The Backup page is redesigned: queue tiles with status bars, a summary of what a backup
   will contain, a list of backups downloaded in the browser, a drop zone, a preview of the
   file with a per-queue comparison to the server now, a notice of what the restore will do,

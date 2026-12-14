@@ -1,0 +1,201 @@
+// The organization and its projects: every project with its queues, jobs and (in a cluster)
+// the node leading it, switching the dashboard to a project, creating projects with their
+// queues, changing a project's queues, and removing projects. The organization itself is set
+// when the server is built or started (ZSTRAWBERRIES_ORG) and is not changed here.
+package zstrawberries.dashboard
+
+import com.raquo.laminar.api.L.*
+import org.scalajs.dom
+import zstrawberries.model.*
+
+object ProjectsPage:
+  def view: HtmlElement =
+    val reloads = EventBus[Unit]()
+    val org     = Refresh.load(EventStream.merge(EventStream.unit(), reloads.events,
+                    EventStream.periodic(10000).drop(1).mapToUnit))(ServerApi.org)
+    val reload  = () => reloads.emit(())
+    div(
+      cls := "projects-page",
+      child <-- Loaded.view(org) { o =>
+        div(
+          div(
+            cls := "pj-head",
+            div(
+              h1(o.title),
+              p(cls := "lead", s"Organization ${o.name}, ${if o.cluster then "a cluster" else "a single server"}. " +
+                "Every project has its own queues, workers, memory, jobs, topics and backups" +
+                (if o.cluster then ", and its own leader node. " else ". ") +
+                "The job handlers are the server's code and every project can use them.")
+            ),
+            div(cls := "pj-current", span(cls := "muted small", "This dashboard shows"), strong(Project.current))
+          ),
+          sectionTag(
+            cls := "card pj-org",
+            div(cls := "pj-org-head", div(h2("Projects"), span(cls := "pill", Format.plural(o.projects.size, "project")))),
+            div(cls := "pj-projects", o.projects.map(p => projectRow(p, reload)))
+          ),
+          div(cls := "pj-forms one", newProjectForm(reload))
+        )
+      }
+    )
+
+  private def projectRow(p: ProjectInfo, reload: () => Unit): HtmlElement =
+    val editing = Var(false)
+    val here    = p.name == Project.current
+    div(
+      cls := "pj-project",
+      cls("current") := here,
+      div(
+        cls := "pj-project-main",
+        div(
+          cls := "pj-name",
+          strong(p.title),
+          span(cls := "muted mono small", p.name),
+          Option.when(here)(span(cls := "pj-badge", "shown now")),
+          Option.when(p.builtIn)(span(cls := "pj-badge plain", "queues from the server's code")),
+          p.leader.map(n => span(cls := "pj-badge plain", s"leader: $n"))
+        ),
+        div(
+          cls := "pj-stats",
+          stat(p.jobs, "jobs"), stat(p.unfinished, "unfinished"), stat(p.running, "running"),
+          stat(p.queues.size, if p.queues.size == 1 then "queue" else "queues")
+        ),
+        div(
+          cls := "pj-actions",
+          if here then span(cls := "muted small", "Open now")
+          else button(cls := "button primary", "Open", onClick --> (_ => Project.use(p.name))),
+          Option.when(!p.builtIn)(
+            button(cls := "button", child.text <-- editing.signal.map(if _ then "Close" else "Queues"),
+              onClick --> (_ => editing.update(!_)))),
+          Option.when(!p.builtIn)(
+            button(cls := "button danger-outline", "Remove", onClick.flatMap { _ =>
+              val typed = dom.window.prompt(
+                s"This removes project ${p.name} with all its ${p.jobs} jobs, its topics and its log. " +
+                  s"Type ${p.name} to remove it.", "")
+              if typed == p.name then ServerApi.deleteProject(p.name) else EventStream.empty
+            } --> {
+              case Left(error) => Toast.error(error)
+              case Right(ack)  => Toast.ok(ack.message); reload()
+            }))
+        )
+      ),
+      div(cls := "pj-queues", if p.queues.isEmpty then span(cls := "muted small", "No queues.")
+        else p.queues.map(q => span(cls := "pj-queue", q.name, span(cls := "muted", s" ${Format.plural(q.partitions, "lane")}")))),
+      child.maybe <-- editing.signal.map(open => Option.when(open)(queueEditor(p, reload)))
+    )
+
+  private def stat(n: Int, label: String): HtmlElement =
+    div(cls := "pj-stat", strong(n.toString), span(label))
+
+  // A project's queues, changed together: saving restarts its workers.
+  private def queueEditor(p: ProjectInfo, reload: () => Unit): HtmlElement =
+    val rows  = Var(p.queues.map(QueueRow.of))
+    val saves = EventBus[Unit]()
+    div(
+      cls := "pj-editor",
+      QueueRow.editor(rows),
+      div(
+        cls := "pj-editor-foot",
+        span(cls := "muted small", "Saving restarts this project's workers: waiting jobs are enqueued again and " +
+          "running ones go on after their saved steps. A queue with unfinished jobs can not be removed."),
+        button(cls := "button primary", "Save queues", onClick.mapToUnit --> saves)
+      ),
+      saves.events.flatMapSwitch { _ =>
+        QueueRow.configs(rows.now()) match
+          case Left(problem) => EventStream.fromValue(Left(problem))
+          case Right(queues) => ServerApi.changeProject(p.name, ProjectChange(None, Some(queues)))
+      } --> {
+        case Left(error) => Toast.error(error)
+        case Right(info) => Toast.ok(s"Queues of ${info.name} saved"); reload()
+      }
+    )
+
+  private def newProjectForm(reload: () => Unit): HtmlElement =
+    val name  = Var("")
+    val title = Var("")
+    val rows  = Var(List(QueueRow.blank("default")))
+    val sends = EventBus[Unit]()
+    form(
+      cls := "card pj-form",
+      onSubmit.preventDefault.mapToUnit --> sends,
+      h2("New project"),
+      p(cls := "muted small", "A project starts at once with its own workers and memory. Its jobs, topics and backups are its own."),
+      div(
+        cls := "pj-form-row",
+        Field("Name", "lowercase letters, digits and -", Field.textBox(name, "shop")),
+        Field("Title", "shown in the dashboard", Field.textBox(title, "Web shop"))
+      ),
+      h3("Queues"),
+      QueueRow.editor(rows),
+      button(typ := "submit", cls := "button primary", "Create project"),
+      sends.events.flatMapSwitch { _ =>
+        QueueRow.configs(rows.now()) match
+          case Left(problem) => EventStream.fromValue(Left(problem))
+          case Right(queues) =>
+            ServerApi.createProject(NewProject(name.now().trim, Option(title.now().trim).filter(_.nonEmpty), queues))
+      } --> {
+        case Left(error) => Toast.error(error)
+        case Right(p) =>
+          Toast.ok(s"Project ${p.name} created. Open it to enqueue its first jobs.")
+          name.set(""); title.set(""); rows.set(List(QueueRow.blank("default"))); reload()
+      }
+    )
+
+/** One queue in the editor, as the user types it. `base` keeps what the editor does not show. */
+final case class QueueRow(key: Int, name: String, lanes: String, attempts: String, timeout: String,
+    capacity: String, strategy: String, base: Option[QueueConfig])
+
+object QueueRow:
+  private var next = 0
+  private def key(): Int = { next += 1; next }
+
+  def blank(name: String = ""): QueueRow = QueueRow(key(), name, "1", "3", "300", "", "BackPressure", None)
+
+  def of(q: QueueConfig): QueueRow =
+    QueueRow(key(), q.name, q.partitions.toString, q.maxAttempts.toString, q.timeoutSeconds.toString,
+      q.capacity.fold("")(_.toString), q.strategy.toString, Some(q))
+
+  def configs(rows: List[QueueRow]): Either[String, List[QueueConfig]] =
+    rows.filter(_.name.trim.nonEmpty).foldLeft[Either[String, List[QueueConfig]]](Right(Nil)) { (done, r) =>
+      def num(text: String, what: String) =
+        text.trim.toIntOption.filter(_ > 0).toRight(s"Queue ${r.name}: $what must be a number above 0.")
+      for
+        list     <- done
+        lanes    <- num(r.lanes, "lanes")
+        attempts <- num(r.attempts, "attempts")
+        timeout  <- num(r.timeout, "timeout")
+        capacity <- if r.capacity.trim.isEmpty then Right(None) else num(r.capacity, "limit").map(Some(_))
+      yield
+        val base = r.base.getOrElse(QueueConfig(r.name, None, FullStrategy.BackPressure, 1, 3, 1000, 300))
+        list :+ base.copy(name = r.name.trim, partitions = lanes, maxAttempts = attempts,
+          timeoutSeconds = timeout.toLong, capacity = capacity,
+          strategy = FullStrategy.values.find(_.toString == r.strategy).getOrElse(FullStrategy.BackPressure))
+    }
+
+  def editor(rows: Var[List[QueueRow]]): HtmlElement =
+    def cell(r: QueueRow, get: QueueRow => String, set: (QueueRow, String) => QueueRow, hint: String, kind: String) =
+      td(input(typ := kind, placeholder := hint, aria.label := hint, value := get(r),
+        onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then set(x, v) else x)))))
+    div(
+      cls := "pj-qtable",
+      table(
+        thead(tr(th("Queue"), th("Lanes"), th("Attempts"), th("Timeout (s)"), th("Limit"), th("When full"), th(""))),
+        tbody(
+          children <-- rows.signal.split(_.key) { (_, r, _) =>
+            tr(
+              cell(r, _.name, (x, v) => x.copy(name = v), "queue name", "text"),
+              cell(r, _.lanes, (x, v) => x.copy(lanes = v), "lanes", "number"),
+              cell(r, _.attempts, (x, v) => x.copy(attempts = v), "attempts", "number"),
+              cell(r, _.timeout, (x, v) => x.copy(timeout = v), "timeout in seconds", "number"),
+              cell(r, _.capacity, (x, v) => x.copy(capacity = v), "no limit", "number"),
+              td(select(aria.label := "When full",
+                FullStrategy.values.toList.map(s => option(value := s.toString, s.toString, selected := (s.toString == r.strategy))),
+                onChange.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(strategy = v) else x))))),
+              td(button(typ := "button", cls := "button link", "Remove",
+                onClick --> (_ => rows.update(_.filterNot(_.key == r.key)))))
+            )
+          }
+        )
+      ),
+      button(typ := "button", cls := "button", "Add a queue", onClick --> (_ => rows.update(_ :+ blank())))
+    )

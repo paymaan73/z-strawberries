@@ -24,44 +24,66 @@ object Main extends ZIOAppDefault:
     ApiRoutes.docs ++ StaticRoutes.routes(config.dashboardJs) ++ fake.routes
 
   // The console's commands call this node itself, on the loopback address.
-  private val console = LiveRoutes.console(s"http://127.0.0.1:${config.port}", config.apiKeys.headOption)
+  private val self = s"http://127.0.0.1:${config.port}"
+
+  private val setup = DemoSetup.setup(config.baseUrl)
+
+  // What every project serves: its jobs, queues, topics, backup, live events and console.
+  private def projectRoutes(name: String, engine: Engine): ProjectRoutes.Answer =
+    ProjectRoutes.answer(ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.events(engine) ++
+      LiveRoutes.console(self, config.apiKeys.headOption, name))
+
+  private val org = ZIO.fromEither(Projects.checkOrg(config.org)).mapError(IllegalArgumentException(_))
 
   private val warnIfOpen =
     if config.apiKeys.nonEmpty then ZIO.logInfo(s"API keys: ${config.apiKeys.size}")
     else ZIO.logWarning("No API keys set: anyone who can reach this port can use " +
       "the API. Set ZSTRAWBERRIES_API_KEYS or ZSTRAWBERRIES_API_KEYS_FILE.")
 
-  /** One server that owns all jobs, stored in the append-only log under the data dir. */
+  /** One server that owns all jobs, stored in append-only logs under the data dir: the
+    * built-in project's in the data dir itself, every other project's in its own folder. */
   val single =
     for
-      engine  <- ZIO.service[Engine]
-      fake    <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
-      monitor <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
-      locked   = ApiAuth.protect(config.apiKeys)(
-                   ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.routes(engine) ++ LiveRoutes.system(monitor) ++ console)
+      engine   <- ZIO.service[Engine]
+      fake     <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
+      monitor  <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
+      _        <- org
+      projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine, projectRoutes)
+      locked    = ApiAuth.protect(config.apiKeys)(
+                    ProjectRoutes.manage(projects) ++ LiveRoutes.metrics ++ LiveRoutes.system(monitor) ++
+                      ProjectRoutes.dispatch(projects))
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
       _      <- warnIfOpen
       _      <- Server.serve(locked ++ localRoutes(fake))
     yield ()
 
-  /** One node of a cluster: Raft replicates every change; only the leader runs jobs. */
+  /** One node of a cluster. Every project is its own Raft group: its own replicated log and
+    * memory on every node, and its own leader, which alone runs its jobs. Leaders are spread
+    * over the nodes, so every node is the master of some projects (multi-master). */
   def clustered(nodeId: String, members: String) =
     for
-      cluster <- ZIO.fromEither(ClusterConfig.parse(nodeId, members)).mapError(IllegalArgumentException(_))
-      node    <- RaftNode.make(cluster, config.dataDir, config.keepFinished)
-      tools   <- ZIO.service[Tools]
-      fake    <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
-      setup    = DemoSetup.setup(config.baseUrl)
-      leader  <- LeaderEngine.make(node, setup, tools, config.batchSize, config.store.batchWait)
-      monitor <- SystemMonitor.make(
-                   node.status.map(s => s"cluster node ${cluster.self.id} (${s.role.toLowerCase})"),
-                   config.dataDir)
-      locked   = ApiAuth.protect(config.apiKeys)(
-                   ClusterRoutes.routes(node, leader) ++ LiveRoutes.metrics ++ LiveRoutes.system(monitor) ++ console)
-      peers    = cluster.peers.map(_.id).mkString(", ")
-      _       <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}")
-      _       <- warnIfOpen
-      _       <- Server.serve(locked ++ localRoutes(fake))
+      _        <- org
+      cluster  <- ZIO.fromEither(ClusterConfig.parse(nodeId, members)).mapError(IllegalArgumentException(_))
+      server   <- ClusterServer.make(cluster, config.dataDir, config.keepFinished)
+      tools    <- ZIO.service[Tools]
+      fake     <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
+      projects <- ClusterProjects.make(config.org, config.orgTitle, server, setup, tools, config.batchSize,
+                    config.store.batchWait,
+                    (name, member) => ClusterRoutes.project(name, member,
+                      LiveRoutes.console(self, config.apiKeys.headOption, name)))
+      monitor  <- SystemMonitor.make(
+                    projects.member(Projects.builtInName).flatMap {
+                      case Some(m) => m.node.status.map(s => s"cluster node ${cluster.self.id} (${s.role.toLowerCase} of default)")
+                      case None    => ZIO.succeed(s"cluster node ${cluster.self.id}")
+                    },
+                    config.dataDir)
+      locked    = ApiAuth.protect(config.apiKeys)(
+                    ClusterRoutes.manage(projects) ++ ClusterRoutes.status(projects) ++ LiveRoutes.metrics ++
+                      LiveRoutes.system(monitor) ++ ProjectRoutes.dispatch(projects))
+      peers     = cluster.peers.map(_.id).mkString(", ")
+      _        <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}, organization ${config.org}")
+      _        <- warnIfOpen
+      _        <- Server.serve(locked ++ localRoutes(fake))
     yield ()
 
   private val common =
@@ -94,7 +116,7 @@ object Main extends ZIOAppDefault:
         ZIO.scoped(single).provide(
           common,
           LogStore.layer(config.store),
-          Engine.layer(DemoSetup.setup(config.baseUrl))
+          Engine.layer(setup)
         )
       case _ => ZIO.fail(IllegalArgumentException(
         "set both ZSTRAWBERRIES_NODE_ID and ZSTRAWBERRIES_CLUSTER, or neither"))

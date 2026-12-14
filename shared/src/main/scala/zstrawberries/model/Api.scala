@@ -163,3 +163,31 @@ final case class SystemInfo(
     current: ResourceSample,
     history: List[ResourceSample] // oldest first, about the last 10 minutes
 ) derives JsonCodec, Schema
+
+// The organization and its projects. A server belongs to one organization, set when it is
+// built or started (ZSTRAWBERRIES_ORG). Every project has its own queues, jobs, topics and
+// log, and in a cluster its own Raft group with its own leader. The built-in project
+// "default" is the one the server's code sets up.
+
+/** A project with its queues and how many jobs it has now. */
+final case class ProjectInfo(
+    name: String,
+    title: String,
+    createdAt: Long,
+    builtIn: Boolean,             // "default": its queues come from the server's code
+    queues: List[QueueConfig],
+    jobs: Int,
+    unfinished: Int,
+    running: Int,
+    leader: Option[String] = None // cluster mode: the node that runs this project's jobs now
+) derives JsonCodec, Schema
+
+final case class OrgInfo(name: String, title: String, cluster: Boolean, projects: List[ProjectInfo])
+    derives JsonCodec, Schema
+
+final case class NewProject(name: String, title: Option[String] = None, queues: List[QueueConfig] = Nil)
+    derives JsonCodec, Schema
+
+/** A change to a project: a new title, and/or its whole new list of queues. */
+final case class ProjectChange(title: Option[String] = None, queues: Option[List[QueueConfig]] = None)
+    derives JsonCodec, Schema
