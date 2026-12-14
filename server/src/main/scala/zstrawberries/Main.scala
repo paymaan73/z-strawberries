@@ -57,7 +57,9 @@ object Main extends ZIOAppDefault:
 
   private val common =
     ZLayer.make[Server & Client & AppDb & Tools & prometheus.PrometheusPublisher](
-      Server.defaultWithPort(config.port),
+      // On stop, open requests get 2 s (not 10) to finish: API calls are short, and the
+      // live event streams never end by themselves, so dashboards see the stop at once.
+      Server.defaultWith(_.port(config.port).gracefulShutdownTimeout(2.seconds)),
       Client.default,
       AppDb.layer,
       Tools.layer(config.baseUrl),
