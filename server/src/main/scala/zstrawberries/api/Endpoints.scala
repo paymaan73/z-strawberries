@@ -228,11 +228,58 @@ object Endpoints:
       ?? Doc.p("Stop a project and delete its jobs, topics and log. `confirm` must be the project's " +
         "name again, so a typo removes nothing.")
 
+  val enqueueMany =
+    Endpoint(Method.POST / "jobs" / "bulk")
+      .in[BulkEnqueue]
+      .out[BulkResult]
+      .outErrors[ApiError](notFound, badRequest, rejected)
+      ?? Doc.p("Enqueue one job per payload (for example the rows of a CSV file), now, at a time, or spread over a period. Everything is checked first: a bad request enqueues nothing.")
+
+  val listScripts =
+    Endpoint(Method.GET / "scripts")
+      .out[ScriptsInfo]
+      ?? Doc.p("The project's script workers, whether this server runs scripts (ZSTRAWBERRIES_SCRIPTS) and which languages it has.")
+
+  val getScript =
+    Endpoint(Method.GET / "scripts" / string("script"))
+      .out[ScriptWorker]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("One script worker with its code.")
+
+  val createScript =
+    Endpoint(Method.POST / "scripts")
+      .in[NewScriptWorker]
+      .out[ScriptWorker]
+      .outErrors[ApiError](badRequest, conflict)
+      ?? Doc.p("Create a script worker. Jobs can name it as their handler at once. 409 if the name is taken or is a handler in the server's code; also 409 if the server does not run scripts.")
+
+  val updateScript =
+    Endpoint(Method.PUT / "scripts" / string("script"))
+      .in[ScriptWorkerChange]
+      .out[ScriptWorker]
+      .outErrors[ApiError](notFound, badRequest, conflict)
+      ?? Doc.p("Change a script worker's code, language, description or timeout. Jobs that start after the change run the new code.")
+
+  val deleteScript =
+    Endpoint(Method.DELETE / "scripts" / string("script"))
+      .out[Ack]
+      .outErrors[ApiError](notFound, conflict)
+      ?? Doc.p("Remove a script worker. Refused (409) while unfinished jobs would run it.")
+
+  val testScript =
+    Endpoint(Method.POST / "scripts" / string("script") / "test")
+      .in[ScriptTest]
+      .out[ScriptTestResult]
+      .outErrors[ApiError](notFound, badRequest, conflict)
+      ?? Doc.p("Run a script once with a payload and see its output, outside any job: nothing is stored. Give code and language to test code that is not saved yet.")
+
+  val scripts = List(listScripts, getScript, createScript, updateScript, deleteScript, testScript)
+
   val projects = List(getOrg, listProjects, createProject, getProject, updateProject, deleteProject)
 
-  val all = projects ++ List(
+  val all = projects ++ scripts ++ List(
     system, console, backup, restore,
-    enqueue, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
+    enqueue, enqueueMany, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
     listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,
     addSubscriber, updateSubscriber, removeSubscriber, publish, race, flow
   )

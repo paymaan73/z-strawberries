@@ -17,7 +17,8 @@ final case class AppConfig(
     nodeId: Option[String], // cluster mode: this node's id
     cluster: Option[String], // cluster mode: id=host:raftPort:httpPort,...
     org: String,             // the organization this server belongs to (fixed at build or start)
-    orgTitle: String
+    orgTitle: String,
+    scripts: zstrawberries.engine.ScriptConfig // script workers: on or off, and the program per language
 ):
   def baseUrl: String = s"http://localhost:$port"
 
@@ -58,5 +59,18 @@ object AppConfig:
     cluster = sys.env.get("ZSTRAWBERRIES_CLUSTER").filter(_.nonEmpty),
     org = env("ZSTRAWBERRIES_ORG", "default").trim,
     orgTitle = sys.env.get("ZSTRAWBERRIES_ORG_TITLE").map(_.trim).filter(_.nonEmpty)
-      .getOrElse(env("ZSTRAWBERRIES_ORG", "default").trim)
+      .getOrElse(env("ZSTRAWBERRIES_ORG", "default").trim),
+    scripts = scriptConfig
   )
+
+  // Scripts run code that API callers send, so they are off unless asked for.
+  private def scriptConfig: zstrawberries.engine.ScriptConfig =
+    import zstrawberries.model.ScriptLanguage.*
+    val on = env("ZSTRAWBERRIES_SCRIPTS", "off").trim.toLowerCase match
+      case "on" | "true" | "yes" | "1" => true
+      case _                           => false
+    zstrawberries.engine.ScriptConfig(on, Map(
+      JavaScript -> env("ZSTRAWBERRIES_NODE", "node"),
+      Python     -> env("ZSTRAWBERRIES_PYTHON", "python3"),
+      Ruby       -> env("ZSTRAWBERRIES_RUBY", "ruby")
+    ))
