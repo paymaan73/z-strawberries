@@ -12,7 +12,26 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_BATCH_SIZE` | `2000` | group commit: maximum changes written per fsync |
 | `ZSTRAWBERRIES_BATCH_WAIT_MS` | `5` | group commit: maximum wait to fill a batch |
 | `ZSTRAWBERRIES_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
+| `ZSTRAWBERRIES_API_KEYS` | (none: API open) | comma-separated API keys; when set, the API, `/events` and `/metrics` need `Authorization: Bearer <key>` |
+| `ZSTRAWBERRIES_API_KEYS_FILE` | (none) | file with one API key per line (`#` starts a comment), e.g. a mounted secret; combined with `ZSTRAWBERRIES_API_KEYS` |
 | `ZSTRAWBERRIES_DASHBOARD_JS` | `dashboard/target/scala-3.3.7/dashboard-fastopt/main.js` | compiled dashboard served at `/dashboard.js` |
+
+## Authentication
+
+With `ZSTRAWBERRIES_API_KEYS` or `ZSTRAWBERRIES_API_KEYS_FILE` set, every request to the
+API, `/events` and `/metrics` must send `Authorization: Bearer <key>` (the dashboard sends
+the key in a `SameSite=Strict` cookie instead). Wrong or missing keys get `401`. Keys are
+compared in constant time. With no keys the API is open and a warning is logged at startup.
+
+- **Rotation.** Several keys can be active at a time: add the new key, restart, move the
+  clients, remove the old key, restart.
+- **TLS.** The server speaks plain HTTP. Put it behind a reverse proxy or load balancer
+  that terminates TLS so keys are never sent in clear text.
+- **Prometheus.** Scrape `/metrics` with the key, e.g.
+  `authorization: { type: Bearer, credentials_file: /etc/prometheus/zs-key }`.
+- **Public routes.** `/`, `/dashboard.js`, `/dashboard.css`, the icons, `/docs` and
+  `/openapi.json` hold no job data and stay public. The `/fake/...` routes belong to the
+  demo handlers.
 
 ## Running
 
@@ -36,7 +55,9 @@ server/target/universal/stage/bin/z-strawberries -J-Xmx512m
 sbt server/stage dashboard/fastLinkJS
 docker build -t z-strawberries .
 docker run -d --name z-strawberries -p 8080:8080 \
-  -v /srv/z-strawberries:/data z-strawberries
+  -v /srv/z-strawberries:/data \
+  -v /srv/secrets/zs-api-keys:/run/secrets/zs-api-keys:ro \
+  -e ZSTRAWBERRIES_API_KEYS_FILE=/run/secrets/zs-api-keys z-strawberries
 ```
 
 The image runs with `-Xmx512m`, listens on 8080 and declares `VOLUME /data`.

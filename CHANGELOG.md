@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- API keys: `ZSTRAWBERRIES_API_KEYS` / `ZSTRAWBERRIES_API_KEYS_FILE`. The API, `/events` and
+  `/metrics` then require `Authorization: Bearer <key>`; the dashboard has a sign-in form.
+  The Ruby, Python and Go clients send `ZSTRAWBERRIES_API_KEY`.
 - Python client (`clients/python`) and Go client (`clients/go`), standard library only.
 
 ## [0.1.0] - 2026-12-14

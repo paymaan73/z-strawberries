@@ -56,6 +56,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
 | **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules, with Stop, Interrupt and Delete actions. |
 | **HTTP API** | JSON API with an OpenAPI document and Swagger UI at `/docs`. |
+| **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
 | **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python and Go, and a `webhook` handler that keeps your job logic in your own app. |
 | **Durability** | Append-only log, group commit with one fsync per batch, snapshots, compaction, retention, crash recovery. |
 
@@ -121,12 +122,41 @@ curl -s localhost:8080/jobs/<id>
 `scripts/demo.sh` (needs `jq`) walks through every feature: stop and revert, the 409 on
 delete, partitions, the hub, a race, a flow and schedules.
 
+### API keys
+
+Without keys the API is open, which is convenient on a laptop; the server logs a warning at
+startup. In any shared environment, turn keys on:
+
+```bash
+export ZSTRAWBERRIES_API_KEYS="$(openssl rand -hex 32)"   # comma separated; several allowed
+sbt server/run
+```
+
+Then every request to the API, `/events` and `/metrics` must carry a key:
+
+```bash
+curl -s localhost:8080/queues -H "Authorization: Bearer $ZSTRAWBERRIES_API_KEYS"
+```
+
+| What | Needs a key |
+|---|---|
+| `/jobs`, `/queues`, `/handlers`, `/topics`, `/races`, `/flows` | yes |
+| `/events` (SSE) and `/metrics` | yes |
+| Dashboard files (`/`, `/dashboard.js`, icons) | no; the dashboard asks for the key and keeps it in a `SameSite=Strict` cookie |
+| `/docs`, `/openapi.json` | no; after signing in to the dashboard, Swagger UI's "Try it out" uses the same cookie |
+
+Missing or wrong keys get `401 {"message":"missing or invalid API key"}`. To rotate, add the
+new key next to the old one, move the clients over, then remove the old key. Keys can also
+come from a file, one per line (`ZSTRAWBERRIES_API_KEYS_FILE`), for example a Docker or
+Kubernetes secret. Always serve keys over TLS (for example behind a reverse proxy).
+
 ### Docker
 
 ```bash
 sbt server/stage dashboard/fastLinkJS
 docker build -t z-strawberries .
-docker run -p 8080:8080 -v zs-data:/data z-strawberries
+docker run -p 8080:8080 -v zs-data:/data \
+  -e ZSTRAWBERRIES_API_KEYS="$(openssl rand -hex 32)" z-strawberries
 ```
 
 All state lives in `/data`. Mount a volume or a host directory there to keep jobs across
@@ -168,7 +198,8 @@ There are two ways to integrate:
 
 ```ruby
 require_relative "lib/z_strawberries"   # clients/ruby/z_strawberries.rb
-zs = ZStrawberries::Client.new(ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"))
+zs = ZStrawberries::Client.new(ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"),
+                               api_key: ENV["ZSTRAWBERRIES_API_KEY"])
 
 job = zs.enqueue(queue: "emails", handler: "send_email",
                  payload: { to: user.email, app_id: current_app.id })
@@ -187,9 +218,10 @@ See [docs/rails.md](docs/rails.md) for an initializer, controllers and the webho
 ### Python
 
 ```python
+import os
 from z_strawberries import Client, Conflict   # clients/python/z_strawberries.py
 
-zs = Client("http://localhost:8080")          # or $ZSTRAWBERRIES_URL
+zs = Client("http://localhost:8080", api_key=os.environ["ZSTRAWBERRIES_API_KEY"])
 
 job = zs.enqueue("emails", "send_email", {"to": user.email, "app_id": app.id})
 zs.enqueue("reports", "slow_report", delay_seconds=600)
@@ -222,6 +254,7 @@ def sync_user():
 import zs "github.com/paymaan73/z-srawberries/clients/go"
 
 client := zs.New("http://localhost:8080") // or "" for $ZSTRAWBERRIES_URL
+client.APIKey = os.Getenv("ZSTRAWBERRIES_API_KEY") // the default; shown for clarity
 
 job, err := client.Enqueue(ctx, zs.EnqueueRequest{
     Queue:   "emails",
@@ -255,8 +288,14 @@ http.HandleFunc("POST /jobs/sync-user", func(w http.ResponseWriter, r *http.Requ
 
 ```bash
 curl -X POST http://localhost:8080/jobs -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ZSTRAWBERRIES_API_KEY" \
   -d '{"queue":"emails","handler":"send_email","payload":{"to":"a@b.c","app_id":"7"}}'
 ```
+
+Every client reads the server URL from `ZSTRAWBERRIES_URL` and the API key from
+`ZSTRAWBERRIES_API_KEY`, or takes them as arguments (`api_key:` in Ruby, `api_key=` in
+Python, `Client.APIKey` in Go). A missing or wrong key raises `Unauthorized` (Ruby, Python)
+or matches `zs.IsUnauthorized(err)` (Go).
 
 Each client folder has a runnable example (`example.rb`, `example.py`, `example/main.go`)
 that exercises enqueue, the 409 on delete, stop with revert and the hub.

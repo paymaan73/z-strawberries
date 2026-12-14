@@ -8,8 +8,10 @@ get an answer within a few working days.
 
 ## Deployment notes
 
-- The HTTP API and the dashboard have no built-in authentication. Run z-strawberries on a
-  private network or behind a reverse proxy that handles authentication and TLS.
+- Turn on API keys (`ZSTRAWBERRIES_API_KEYS` or `ZSTRAWBERRIES_API_KEYS_FILE`) in every
+  shared environment. Without keys the API and the dashboard are open to anyone who can
+  reach the port. Keys give full access; there are no per-key permissions.
+- The server speaks plain HTTP. Terminate TLS in front of it so keys are not sent in clear.
 - The `webhook` handler POSTs to the URLs given in job payloads. Only let trusted clients
   enqueue jobs.
 - The data directory contains job payloads. Protect it like application data.

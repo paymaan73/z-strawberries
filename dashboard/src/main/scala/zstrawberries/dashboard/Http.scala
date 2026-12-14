@@ -26,6 +26,7 @@ object Http:
   // A 2xx answer is decoded as A; any other answer becomes its error message.
   private def read[A: JsonDecoder](response: dom.Response): EventStream[Reply[A]] =
     EventStream.fromJsPromise(response.text()).map { text =>
+      if response.status == 401 then Auth.needed.set(true)
       if response.ok then text.fromJson[A]
       else Left(s"${response.status}: ${messageOf(text)}")
     }

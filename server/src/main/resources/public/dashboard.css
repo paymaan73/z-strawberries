@@ -177,3 +177,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--pale);
 .kind-effect { --dot: var(--pale); }
 .kind-warn   { --dot: #A86A00; }
 .kind-info   { --dot: #C9BCB8; }
+
+/* Sign-in form, shown when the server needs an API key */
+.signin { max-width: 380px; margin: 64px auto; }
+.signin .signin-title { margin-top: 0; }
+.signin form { display: flex; gap: 8px; }
+.signin input { flex: 1; }
+.top .signout { margin-left: 12px; font-weight: 400; padding: 4px 12px; }

@@ -7,7 +7,11 @@ object App:
   def view: HtmlElement =
     div(
       Header.view,
-      mainTag(cls := "page", child <-- Router.page.map(render))
+      // After a 401 the sign-in form replaces the page, so the page stops calling the server.
+      mainTag(cls := "page", child <-- Router.page.combineWith(Auth.needed.signal).map {
+        case (_, true)     => Auth.view
+        case (page, false) => render(page)
+      })
     )
 
   // A new page element is built each time the page changes. Its live streams start when it

@@ -17,7 +17,8 @@ object Header:
       cls := "top",
       a(cls := "brand", href := "#/", img(src := "/icon.svg", alt := ""), "z-strawberries"),
       navTag(menu.map((page, text) => menuLink(page, text))),
-      a(cls := "docs", href := "/docs", target := "_blank", "API docs")
+      a(cls := "docs", href := "/docs", target := "_blank", "API docs"),
+      Option.when(Auth.signedIn)(button(cls := "button signout", onClick --> (_ => Auth.signOut()), "Sign out"))
     )
 
   // The link of the page we are on is highlighted. A job's page belongs to "Jobs".

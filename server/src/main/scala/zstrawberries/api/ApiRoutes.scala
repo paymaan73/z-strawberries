@@ -1,4 +1,4 @@
-// The API endpoints implemented with the engine, plus OpenAPI JSON and Swagger UI.
+// The API endpoints implemented with the engine, and (in `docs`) OpenAPI JSON and Swagger UI.
 package zstrawberries.api
 
 import zio.*
@@ -27,12 +27,12 @@ object ApiRoutes:
       Endpoints.publish.implement((name, req) => engine.topics.publish(name, req.payload)),
       Endpoints.race.implement(req => engine.races.start(req)),
       Endpoints.flow.implement(req => engine.flows.start(req))
-    ) ++ docs
+    )
 
   val openApi: OpenAPI = OpenAPIGen.fromEndpoints("z-strawberries API", "1.0", Endpoints.all)
 
   // GET /openapi.json and the Swagger UI at GET /docs
-  private def docs: Routes[Any, Response] =
+  def docs: Routes[Any, Response] =
     Routes(
       Method.GET / "openapi.json" -> handler(Response.json(openApi.toJsonPretty))
     ) ++ SwaggerUI.routes("docs", openApi)

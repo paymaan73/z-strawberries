@@ -14,6 +14,10 @@ class Error(Exception):
         self.status = status
 
 
+class Unauthorized(Error):
+    """401: missing or wrong API key."""
+
+
 class NotFound(Error):
     """404: no such job, queue or topic."""
 
@@ -26,12 +30,14 @@ class Rejected(Error):
     """429: a full Dropping queue rejected the job."""
 
 
-_ERRORS = {404: NotFound, 409: Conflict, 429: Rejected}
+_ERRORS = {401: Unauthorized, 404: NotFound, 409: Conflict, 429: Rejected}
 
 
 class Client:
-    def __init__(self, base_url=None, timeout=30):
+    def __init__(self, base_url=None, api_key=None, timeout=30):
+        """`api_key` (or $ZSTRAWBERRIES_API_KEY) is needed when the server has API keys set."""
         self.base = (base_url or os.environ.get("ZSTRAWBERRIES_URL", "http://localhost:8080")).rstrip("/")
+        self.api_key = api_key or os.environ.get("ZSTRAWBERRIES_API_KEY")
         self.timeout = timeout
 
     def enqueue(self, queue, handler, payload=None, key=None, delay_seconds=None,
@@ -77,8 +83,10 @@ class Client:
 
     def _call(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method, headers={
-            "Content-Type": "application/json", "Accept": "application/json"})
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = "Bearer " + self.api_key
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
                 text = res.read().decode()

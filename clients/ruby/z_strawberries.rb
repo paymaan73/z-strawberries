@@ -1,7 +1,7 @@
 # A tiny Ruby client for the z-strawberries HTTP API. Plain Net::HTTP, no gems.
 #
 #   require_relative "z_strawberries"
-#   zs  = ZStrawberries::Client.new("http://localhost:8080")
+#   zs  = ZStrawberries::Client.new("http://localhost:8080", api_key: ENV["ZSTRAWBERRIES_API_KEY"])
 #   job = zs.enqueue(queue: "emails", handler: "send_email", payload: { to: "a@b.c" })
 #   zs.job(job["id"])["timeline"]
 require "json"
@@ -19,13 +19,17 @@ module ZStrawberries
     end
   end
 
+  class Unauthorized < Error; end # 401: missing or wrong API key
   class NotFound < Error; end   # 404: no such job, queue or topic
   class Conflict < Error; end   # 409: e.g. deleting a running job
   class Rejected < Error; end   # 429: a full Dropping queue dropped the job
 
   class Client
-    def initialize(base_url = ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"))
+    # api_key is needed when the server has ZSTRAWBERRIES_API_KEYS set.
+    def initialize(base_url = ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"),
+                   api_key: ENV["ZSTRAWBERRIES_API_KEY"])
       @base = URI(base_url)
+      @api_key = api_key
     end
 
     # Options: key:, delay_seconds:, run_at: (a Time), every_seconds:, cron:
@@ -107,12 +111,15 @@ module ZStrawberries
     def call(req)
       req["Content-Type"] = "application/json"
       req["Accept"] = "application/json"
-      res = Net::HTTP.start(@base.host, @base.port) { |http| http.request(req) }
+      req["Authorization"] = "Bearer #{@api_key}" if @api_key
+      res = Net::HTTP.start(@base.host, @base.port, use_ssl: @base.scheme == "https") do |http|
+        http.request(req)
+      end
       data = res.body.to_s.empty? ? nil : JSON.parse(res.body)
       return data if res.is_a?(Net::HTTPSuccess)
 
       message = data.is_a?(Hash) ? data["message"] : res.body
-      error = { 404 => NotFound, 409 => Conflict, 429 => Rejected }.fetch(res.code.to_i, Error)
+      error = { 401 => Unauthorized, 404 => NotFound, 409 => Conflict, 429 => Rejected }.fetch(res.code.to_i, Error)
       raise error.new(res.code.to_i, message)
     end
   end

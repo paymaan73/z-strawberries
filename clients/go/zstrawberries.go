@@ -75,10 +75,12 @@ type Error struct {
 
 func (e *Error) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Message) }
 
-// IsNotFound, IsConflict and IsRejected match 404, 409 (e.g. deleting a running job) and 429.
-func IsNotFound(err error) bool { return hasStatus(err, http.StatusNotFound) }
-func IsConflict(err error) bool { return hasStatus(err, http.StatusConflict) }
-func IsRejected(err error) bool { return hasStatus(err, http.StatusTooManyRequests) }
+// IsUnauthorized, IsNotFound, IsConflict and IsRejected match 401 (missing or wrong API
+// key), 404, 409 (e.g. deleting a running job) and 429.
+func IsUnauthorized(err error) bool { return hasStatus(err, http.StatusUnauthorized) }
+func IsNotFound(err error) bool     { return hasStatus(err, http.StatusNotFound) }
+func IsConflict(err error) bool     { return hasStatus(err, http.StatusConflict) }
+func IsRejected(err error) bool     { return hasStatus(err, http.StatusTooManyRequests) }
 
 func hasStatus(err error, status int) bool {
 	var e *Error
@@ -88,10 +90,12 @@ func hasStatus(err error, status int) bool {
 // Client talks to one z-strawberries server.
 type Client struct {
 	BaseURL string
+	APIKey  string // sent as a Bearer token when set; needed if the server has API keys
 	HTTP    *http.Client
 }
 
 // New returns a client for baseURL, or for $ZSTRAWBERRIES_URL (default http://localhost:8080).
+// The API key comes from $ZSTRAWBERRIES_API_KEY; set Client.APIKey to use another one.
 func New(baseURL string) *Client {
 	if baseURL == "" {
 		baseURL = os.Getenv("ZSTRAWBERRIES_URL")
@@ -99,7 +103,11 @@ func New(baseURL string) *Client {
 	if baseURL == "" {
 		baseURL = "http://localhost:8080"
 	}
-	return &Client{BaseURL: baseURL, HTTP: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{
+		BaseURL: baseURL,
+		APIKey:  os.Getenv("ZSTRAWBERRIES_API_KEY"),
+		HTTP:    &http.Client{Timeout: 30 * time.Second},
+	}
 }
 
 // Enqueue enqueues or schedules a job. It returns after the job is stored on disk.
@@ -192,6 +200,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		return err

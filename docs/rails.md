@@ -15,7 +15,8 @@ Copy it to `lib/` and create the client once:
 ```ruby
 # config/initializers/z_strawberries.rb
 require Rails.root.join("lib/z_strawberries")
-ZS = ZStrawberries::Client.new(ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"))
+ZS = ZStrawberries::Client.new(ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"),
+                               api_key: Rails.application.credentials.dig(:z_strawberries, :api_key))
 ```
 
 | Method | HTTP |
