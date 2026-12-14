@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The strawberry icon in the dashboard header shows the live connection: in color with a
+  soft glow while live updates arrive, grey when the server can not be reached (it
+  replaces the "Live" label). On stop the server gives open requests 2 s instead of 10,
+  so dashboards see the stop at once.
 - Topics managed at run time: create, describe and delete topics, and add, change and
   remove subscribers (with extra payload values) from the dashboard (Topics page and a
   page per topic with its recent jobs), the API (`POST /topics`, `GET|PUT|DELETE
