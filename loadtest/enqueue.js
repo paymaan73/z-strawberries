@@ -1,10 +1,11 @@
 // k6 load test: enqueue no-op jobs as fast as possible.
-// Run: k6 run -e TOTAL=1000000 -e VUS=128 loadtest/enqueue.js
+// Run: k6 run -e TOTAL=1000000 -e VUS=128 loadtest/enqueue.js  (-e BASE_URL=http://host:port)
 import http from 'k6/http';
 import { check } from 'k6';
 
 const TOTAL = parseInt(__ENV.TOTAL || '100000');
 const VUS = parseInt(__ENV.VUS || '64');
+const BASE = __ENV.BASE_URL || 'http://localhost:8080';
 
 export const options = {
   discardResponseBodies: true,
@@ -21,7 +22,7 @@ if (__ENV.ZSTRAWBERRIES_API_KEY) headers['Authorization'] = `Bearer ${__ENV.ZSTR
 const params = { headers };
 
 export default function () {
-  const res = http.post('http://localhost:8080/jobs', body, params);
+  const res = http.post(`${BASE}/jobs`, body, params);
   const ok = check(res, { 'status is 200': (r) => r.status === 200 });
   if (!ok) console.warn(`status=${res.status} error=${res.error}`);
 }

@@ -12,7 +12,9 @@ final case class AppConfig(
     batchWaitMs: Int,
     logLevel: String,
     dashboardJs: String,
-    apiKeys: Set[String]
+    apiKeys: Set[String],
+    nodeId: Option[String], // cluster mode: this node's id
+    cluster: Option[String] // cluster mode: id=host:raftPort:httpPort,...
 ):
   def baseUrl: String = s"http://localhost:$port"
 
@@ -47,5 +49,7 @@ object AppConfig:
     batchWaitMs = env("ZSTRAWBERRIES_BATCH_WAIT_MS", "5").toInt,
     logLevel = env("ZSTRAWBERRIES_LOG_LEVEL", "INFO"),
     dashboardJs = env("ZSTRAWBERRIES_DASHBOARD_JS", defaultDashboardJs),
-    apiKeys = apiKeys
+    apiKeys = apiKeys,
+    nodeId = sys.env.get("ZSTRAWBERRIES_NODE_ID").filter(_.nonEmpty),
+    cluster = sys.env.get("ZSTRAWBERRIES_CLUSTER").filter(_.nonEmpty)
   )
