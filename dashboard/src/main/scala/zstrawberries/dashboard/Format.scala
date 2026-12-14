@@ -28,7 +28,32 @@ object Format:
 
   /** "in 12 s" or "due now", for scheduled jobs. */
   def until(at: Long, now: Long): String =
-    if at <= now then "due now" else s"in ${duration(at - now)}"
+    if at <= now then "due now" else s"in ${span(at - now)}"
+
+  /** 45 s, 4 min 30 s, 3 h 5 min, 6 d 21 h: two units are enough to read at a glance. */
+  def span(ms: Long): String =
+    val s = ms / 1000
+    if s < 60 then s"$s s"
+    else if s < 3600 then (if s % 60 == 0 then s"${s / 60} min" else s"${s / 60} min ${s % 60} s")
+    else if s < 86400 then s"${s / 3600} h ${s % 3600 / 60} min"
+    else s"${s / 86400} d ${s % 86400 / 3600} h"
+
+  /** "just now", "12 s ago", "5 min ago", "3 h ago", then the date. */
+  def ago(at: Long, now: Long): String =
+    val s = (now - at) / 1000
+    if s < 5 then "just now"
+    else if s < 60 then s"$s s ago"
+    else if s < 3600 then s"${s / 60} min ago"
+    else if s < 86400 then s"${s / 3600} h ago"
+    else dateTime(at)
+
+  /** "SideEffectFinished" becomes "Side effect finished". */
+  def words(name: String): String =
+    val spaced = name.replaceAll("([a-z])([A-Z])", "$1 $2")
+    spaced.headOption.fold("")(first => first.toString + spaced.drop(1).toLowerCase)
+
+  /** "1 attempt", "3 attempts" */
+  def plural(n: Int, word: String): String = if n == 1 then s"1 $word" else s"$n ${word}s"
 
   /** The first 8 characters of a job id are enough to tell jobs apart on screen. */
   def shortId(id: String): String = id.take(8)

@@ -1,9 +1,9 @@
-// The API endpoints implemented with the engine, and (in `docs`) OpenAPI JSON and Swagger UI.
+// The API endpoints implemented with the engine, and (in `docs`) the OpenAPI document and
+// its reference page.
 package zstrawberries.api
 
 import zio.*
 import zio.http.*
-import zio.http.endpoint.openapi.*
 import zstrawberries.engine.Engine
 import zstrawberries.model.*
 
@@ -29,13 +29,15 @@ object ApiRoutes:
       Endpoints.flow.implement(req => engine.flows.start(req))
     )
 
-  val openApi: OpenAPI = OpenAPIGen.fromEndpoints("z-strawberries API", "1.0", Endpoints.all)
-
-  // GET /openapi.json and the Swagger UI at GET /docs
+  // GET /openapi.json (the API description) and GET /docs (its reference page)
   def docs: Routes[Any, Response] =
     Routes(
-      Method.GET / "openapi.json" -> handler(Response.json(openApi.toJsonPretty))
-    ) ++ SwaggerUI.routes("docs", openApi)
+      Method.GET / "openapi.json" -> handler(Response.json(ApiDocs.jsonText)),
+      Method.GET / "docs" -> handler(
+        Response(body = Body.fromString(ApiDocs.page))
+          .addHeader(Header.ContentType(MediaType.text.html, charset = Some(Charsets.Utf8)))
+      )
+    )
 
   private def parseStatus(text: Option[String]): Either[String, Option[JobStatus]] =
     text match
