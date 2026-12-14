@@ -23,6 +23,9 @@ object Main extends ZIOAppDefault:
   private def localRoutes(fake: FakeWorld) =
     ApiRoutes.docs ++ StaticRoutes.routes(config.dashboardJs) ++ fake.routes
 
+  // The console's commands call this node itself, on the loopback address.
+  private val console = LiveRoutes.console(s"http://127.0.0.1:${config.port}", config.apiKeys.headOption)
+
   private val warnIfOpen =
     if config.apiKeys.nonEmpty then ZIO.logInfo(s"API keys: ${config.apiKeys.size}")
     else ZIO.logWarning("No API keys set: anyone who can reach this port can use " +
@@ -35,7 +38,7 @@ object Main extends ZIOAppDefault:
       fake    <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
       monitor <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
       locked   = ApiAuth.protect(config.apiKeys)(
-                   ApiRoutes.routes(engine) ++ LiveRoutes.routes(engine) ++ LiveRoutes.system(monitor))
+                   ApiRoutes.routes(engine) ++ LiveRoutes.routes(engine) ++ LiveRoutes.system(monitor) ++ console)
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
       _      <- warnIfOpen
       _      <- Server.serve(locked ++ localRoutes(fake))
@@ -54,7 +57,7 @@ object Main extends ZIOAppDefault:
                    node.status.map(s => s"cluster node ${cluster.self.id} (${s.role.toLowerCase})"),
                    config.dataDir)
       locked   = ApiAuth.protect(config.apiKeys)(
-                   ClusterRoutes.routes(node, leader) ++ LiveRoutes.metrics ++ LiveRoutes.system(monitor))
+                   ClusterRoutes.routes(node, leader) ++ LiveRoutes.metrics ++ LiveRoutes.system(monitor) ++ console)
       peers    = cluster.peers.map(_.id).mkString(", ")
       _       <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}")
       _       <- warnIfOpen
