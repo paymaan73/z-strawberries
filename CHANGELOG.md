@@ -39,6 +39,11 @@ All notable changes to this project are documented here. The format follows
   The Ruby, Python and Go clients send `ZSTRAWBERRIES_API_KEY`.
 - Python client (`clients/python`) and Go client (`clients/go`), standard library only.
 
+### Fixed
+- Browsers kept an old copy of the dashboard's stylesheet after an upgrade: files from
+  the jar all carried a date from 2009. They are now sent with `Cache-Control: no-store`,
+  and `dashboard.js` with `no-cache`.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added
