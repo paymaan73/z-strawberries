@@ -18,6 +18,8 @@ trait JobStore:
   def saveSideEffect(effect: SideEffect): UIO[Unit]
 
   def get(id: String): UIO[Option[Job]]
+  /** The job enqueued with this idempotency key, if it still exists. */
+  def byIdempotencyKey(key: String): UIO[Option[Job]]
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]]
   def children(parentId: String): UIO[List[Job]]
   def timeline(id: String): UIO[List[TimelineEvent]]

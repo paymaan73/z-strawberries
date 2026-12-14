@@ -21,7 +21,7 @@ ZS = ZStrawberries::Client.new(ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:
 
 | Method | HTTP |
 |---|---|
-| `ZS.enqueue(queue:, handler:, payload: {}, key:, delay_seconds:, run_at:, run_at_local:, every_seconds:, cron:, time_zone:)` | `POST /jobs` |
+| `ZS.enqueue(queue:, handler:, payload: {}, key:, delay_seconds:, run_at:, run_at_local:, every_seconds:, cron:, time_zone:, idempotency_key:, retry:)` | `POST /jobs` |
 | `ZS.reschedule(id, cron: "0 9 * * 1-5", time_zone: "Asia/Tehran")` (any timing option) | `POST /jobs/{id}/reschedule` |
 | `ZS.run_now(id)` | `POST /jobs/{id}/run-now` |
 | `ZS.job(id)` | `GET /jobs/{id}` |
@@ -57,6 +57,19 @@ def cancel_import
 rescue ZStrawberries::Conflict
   redirect_back fallback_location: root_path, alert: "The import is not running."
 end
+```
+
+Charge an order at most once, whatever happens: the order id is the idempotency key (a
+double click or a retried request returns the same job), and the rules say what each error
+means.
+
+```ruby
+ZS.enqueue(queue: "billing", handler: "bill_customer",
+           payload: { customer: order.customer_id, amount: order.total },
+           idempotency_key: "order-#{order.id}",
+           retry: [{ error: "card_declined", action: "Fail",
+                     followUp: { queue: "emails", handler: "send_email",
+                                 payload: { template: "payment_failed" } } }])
 ```
 
 ## Job logic in Rails: the webhook handler

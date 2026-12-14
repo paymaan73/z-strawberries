@@ -21,6 +21,8 @@ object JobHeader:
         fact("handler", job.handler),
         fact("partition key", job.key.getOrElse("none")),
         fact("attempts", job.attempts.toString),
+        job.errorCode.map(c => fact("error code", code(c))),
+        job.idempotencyKey.map(k => fact("idempotency key", code(k))),
         fact("created", Format.dateTime(job.createdAt)),
         fact("updated", Format.dateTime(job.updatedAt)),
         fact("repeats", Format.repeats(job)),

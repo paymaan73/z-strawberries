@@ -20,7 +20,8 @@ final case class QueueConfig(
     maxAttempts: Int,        // 1 = no retry
     backoffMillis: Long,     // first retry delay, doubled each time
     timeoutSeconds: Long,    // one attempt may run at most this long
-    keyField: Option[String] = None // e.g. Some("app_id"): the payload field used as key
+    keyField: Option[String] = None, // e.g. Some("app_id"): the payload field used as key
+    retry: List[RetryRule] = Nil    // by error code; without a match: maxAttempts and backoffMillis
 ) derives JsonCodec, Schema
 
 object QueueConfig:
