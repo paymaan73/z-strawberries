@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Cluster mode for high availability (`ZSTRAWBERRIES_CLUSTER`, `ZSTRAWBERRIES_NODE_ID`):
+  Raft via Apache Ratis replicates every change to a majority; only the leader runs jobs;
+  a new leader recovers the old leader's running jobs; followers forward the API and serve
+  `/events` from their own copy; `GET /cluster` shows the node's role.
 - API keys: `ZSTRAWBERRIES_API_KEYS` / `ZSTRAWBERRIES_API_KEYS_FILE`. The API, `/events` and
   `/metrics` then require `Authorization: Bearer <key>`; the dashboard has a sign-in form.
   The Ruby, Python and Go clients send `ZSTRAWBERRIES_API_KEY`.

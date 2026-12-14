@@ -58,6 +58,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **HTTP API** | JSON API with an OpenAPI document and Swagger UI at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
 | **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python and Go, and a `webhook` handler that keeps your job logic in your own app. |
+| **Cluster (HA)** | Run 3 or 5 nodes with `ZSTRAWBERRIES_CLUSTER`. Raft (Apache Ratis) replicates every change to a majority before it is acknowledged; if the leader dies, another node takes over within seconds and finishes its jobs. Call any node. |
 | **Durability** | Append-only log, group commit with one fsync per batch, snapshots, compaction, retention, crash recovery. |
 
 ## Screenshots
@@ -149,6 +150,18 @@ Missing or wrong keys get `401 {"message":"missing or invalid API key"}`. To rot
 new key next to the old one, move the clients over, then remove the old key. Keys can also
 come from a file, one per line (`ZSTRAWBERRIES_API_KEYS_FILE`), for example a Docker or
 Kubernetes secret. Always serve keys over TLS (for example behind a reverse proxy).
+
+### Cluster
+
+For high availability, run three nodes with the same member list:
+
+```bash
+CL="n1=10.0.0.1:9090:8080,n2=10.0.0.2:9090:8080,n3=10.0.0.3:9090:8080"
+ZSTRAWBERRIES_CLUSTER=$CL ZSTRAWBERRIES_NODE_ID=n1 server/target/universal/stage/bin/z-strawberries
+```
+
+One node is elected leader and runs the jobs; the others keep a full copy and forward API
+calls to it. `GET /cluster` shows each node's role. See [docs/cluster.md](docs/cluster.md).
 
 ### Docker
 
@@ -316,6 +329,20 @@ before its response:
 Throughput is bound by fsync latency, not CPU or memory. See [docs/operations.md](docs/operations.md)
 for tuning and `loadtest/` for the k6 script.
 
+**Cluster mode**, three nodes on the same laptop (so all three share one disk), 200 clients
+sending to the leader, every job on a majority of disks before its response:
+
+| | |
+|---|---|
+| Enqueued | 60,000 jobs at about **3,600 per second** |
+| Latency | median 45 ms, p95 65 ms, p99 110 ms |
+| Memory | `-Xmx512m` each; RSS 455 MB on the leader, 230-270 MB on the followers |
+| Failover | a running job continues on the new leader after `kill -9` of the old one |
+
+A cluster trades throughput for availability: every change waits for a network round trip
+and an fsync on a majority. On separate machines with their own disks the numbers are
+expected to be better than on one laptop, but measure on your own hardware.
+
 ## Documentation
 
 - [Architecture](docs/architecture.md): modules, the engine, the log store, how stop and revert work
@@ -323,12 +350,14 @@ for tuning and `loadtest/` for the k6 script.
 - [Handlers](docs/handlers.md): writing jobs, side effects and undos
 - [Rails integration](docs/rails.md): the Ruby client and the webhook handler
 - [Operations](docs/operations.md): configuration, Docker, data directory, backups, tuning
+- [Cluster mode](docs/cluster.md): high availability with Raft, setup, failover, limits
 
 ## Project layout
 
 ```
 shared/      model and API types, compiled for the JVM and for JavaScript
-server/      log store, engine (queues, workers, revert, hub, race, schedule, flows), HTTP API
+server/      log store, engine (queues, workers, revert, hub, race, schedule, flows), HTTP API,
+             cluster mode (Raft)
 dashboard/   Laminar dashboard (Scala.js)
 clients/     Ruby, Python and Go clients
 loadtest/    k6 load test
