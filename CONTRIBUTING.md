@@ -1,0 +1,31 @@
+# Contributing
+
+## Development setup
+
+Requirements: Java 21, sbt 1.11.
+
+```bash
+sbt test                  # all tests
+sbt dashboard/fastLinkJS  # compile the dashboard
+sbt server/run            # run locally on :8080
+scripts/demo.sh           # exercise every feature against the running server (needs jq)
+```
+
+## Guidelines
+
+- Keep files small and focused: one concept per file, a short comment at the top saying
+  what it does.
+- Lines are at most 100 characters.
+- Prefer plain ZIO building blocks (`Ref`, `Queue`, `Hub`, `Promise`, `ZStream`, `ZLayer`)
+  over abstractions.
+- Every behavior change needs a test. Use `InMemoryStore` for engine tests and a temporary
+  directory for `LogStore` tests.
+- Model changes go in `shared/` so the server and the dashboard stay in sync. New fields
+  need defaults so existing log files still replay.
+
+## Pull requests
+
+1. Create a branch from `main`.
+2. Make your change with tests and docs.
+3. Update `CHANGELOG.md` under "Unreleased".
+4. Open a pull request and fill in the template.

@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-14
+
+### Added
+- Bounded and unbounded queues with `BackPressure`, `Dropping` and `Sliding` strategies.
+- Partitioned queues: ordered per key, parallel across keys, optional key from payload.
+- Side effect tracking for HTTP calls and SQL queries with undo.
+- Stop (with revert), interrupt and protected delete for running jobs.
+- Retries with exponential backoff and per-queue timeouts.
+- Hub topics with fan-out to several subscribers.
+- Races between two jobs.
+- Delayed, `runAt`, interval and cron schedules.
+- Parent and child job flows.
+- Append-only log store with group commit, snapshots, compaction, retention and crash
+  recovery.
+- HTTP API with OpenAPI and Swagger UI.
+- Job timelines, Prometheus metrics and Server-Sent Events.
+- Laminar dashboard.
+- Ruby client and `webhook` handler for Rails applications.
+- Dockerfile and k6 load test.

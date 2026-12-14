@@ -1,0 +1,76 @@
+# Writing handlers
+
+A handler is a named function from a `JobContext` to a ZIO effect:
+
+```scala
+final case class JobHandler(name: String, run: JobContext => Task[Unit])
+```
+
+A job names its handler (`"handler": "charge_card"`) and the worker looks it up by name.
+
+## The job context
+
+| Member | Purpose |
+|---|---|
+| `ctx.job` | the job: id, queue, payload, key, attempts |
+| `ctx.param(key)` | a payload value; fails the attempt with a clear message if missing |
+| `ctx.paramOr(key, default)` | a payload value with a default |
+| `ctx.http(name)(call)(undo)` | run an HTTP call as a tracked side effect |
+| `ctx.sql(name)(query)(undo)` | run a database query as a tracked side effect |
+| `ctx.log(message)` | add a log line to the job's timeline |
+| `ctx.progress(percent)` | set the job's progress (shown in the dashboard) |
+| `ctx.tools` | `http` (an HTTP client for POST calls), `appDb` (the application database) and `baseUrl` |
+
+## Side effects with undo
+
+```scala
+val chargeCard = JobHandler("charge_card", ctx =>
+  for
+    amount <- ctx.param("amount")
+    charge <- ctx.http(s"charge $amount")(payments.charge(amount))(id => payments.refund(id))
+    _      <- ctx.log(s"charged $amount as $charge")
+  yield ()
+)
+```
+
+- The undo receives the result of the call (here, the charge id) so it can reverse exactly
+  that effect.
+- Undos run only when the job is **stopped**, loses a **race**, or a sibling in a **flow**
+  fails. They run newest first and each result is recorded.
+- A side effect that failed has nothing to undo.
+- Side effects that cannot be reversed (an email) can use `_ => ZIO.unit` as undo; they are
+  still recorded in the timeline.
+
+## Rules for reliable handlers
+
+1. **Be idempotent.** Delivery is at least once: after a crash, a running job starts again
+   from the beginning. Use the job id as an idempotency key with external APIs.
+2. **Make undos safe to repeat** for the same reason.
+3. **Use the context** for every call that changes the outside world. Effects that bypass
+   `ctx.http` / `ctx.sql` are invisible to monitoring and cannot be reverted.
+4. **Keep payloads small.** Payload values are strings; pass ids, not documents.
+
+## Registering handlers, queues and topics
+
+Handlers, queues and topics are registered when the engine is built. The built-in set lives
+in `server/src/main/scala/zstrawberries/examples/DemoSetup.scala`; add your own handlers to
+the `handlers` list and your queues to `queues`:
+
+```scala
+val queues = List(
+  QueueConfig("payments", None, BackPressure, partitions = 2, maxAttempts = 3,
+              backoffMillis = 500, timeoutSeconds = 30)
+)
+val handlers = List(chargeCard)
+```
+
+## Built-in handlers
+
+| Handler | What it does |
+|---|---|
+| `webhook` | POSTs the payload to `url`; on stop, POSTs it to `undo_url` (see [rails.md](rails.md)) |
+| `send_email` | sample email sender, partitioned by `app_id` |
+| `charge_card` | sample payment with refund as undo |
+| `import_users` | sample import: one SQL insert per user, deleted again on stop |
+| `slow_report` | sample long-running job for stop and interrupt |
+| `noop` | does nothing; used for load tests |
