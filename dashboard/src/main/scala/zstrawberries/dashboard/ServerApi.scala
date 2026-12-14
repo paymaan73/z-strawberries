@@ -14,6 +14,9 @@ object ServerApi:
   def queueNames: EventStream[List[String]] =
     queues.map(_.toOption.toList.flatten.map(_.config.name))
 
+  def console(line: String): EventStream[Reply[ConsoleResponse]] =
+    Http.post("/console", ConsoleRequest(line).toJson)
+
   def system: EventStream[Reply[SystemInfo]] = Http.get("/system")
 
   def handlers: EventStream[Reply[List[String]]] = Http.get("/handlers")

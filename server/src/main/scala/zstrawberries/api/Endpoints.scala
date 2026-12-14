@@ -77,6 +77,15 @@ object Endpoints:
       Doc.p("This server's version, uptime and resource usage (CPU, memory, threads, disk), " +
         "with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers.")
 
+  val console =
+    Endpoint(Method.POST / "console")
+      .in[ConsoleRequest]
+      .out[ConsoleResponse]
+      ?? Doc.p("Run one command of the command line tool on this server, like the dashboard's " +
+        "Console page: for example `jobs --status Failed` or `enqueue emails send_email to=a@b.c`. " +
+        "The answer is the text the tool prints and its exit code. Only the tool's commands run; " +
+        "`watch` is not available here (use GET /events).")
+
   val listHandlers =
     Endpoint(Method.GET / "handlers").out[List[String]] ?? Doc.p("Names of all job handlers.")
 
@@ -151,7 +160,7 @@ object Endpoints:
       ?? Doc.p("A parent job that runs after all its children succeeded.")
 
   val all = List(
-    system,
+    system, console,
     enqueue, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
     listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,
     addSubscriber, updateSubscriber, removeSubscriber, publish, race, flow
