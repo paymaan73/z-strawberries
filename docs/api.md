@@ -2,7 +2,11 @@
 
 Base URL: `http://localhost:8080` by default. Request and response bodies are JSON; send
 `Content-Type: application/json` with every request body. The full OpenAPI document is
-served at `/openapi.json` and Swagger UI at `/docs`.
+served at `/openapi.json` (OpenAPI 3.1) with an interactive reference at `/docs`. The
+document groups operations by tag (Jobs, Queues, Topics, Workflows, Monitoring), gives each
+an `operationId` for client generators, and describes every error response and the
+`apiKey` (HTTP Bearer) security scheme. Generate a client with any OpenAPI generator, for
+example `openapi-generator-cli generate -i http://localhost:8080/openapi.json -g kotlin`.
 
 When the server has API keys (`ZSTRAWBERRIES_API_KEYS`), send one with every request:
 `Authorization: Bearer <key>`. Without a valid key the API, `/events` and `/metrics`
@@ -26,7 +30,7 @@ answer `401`.
 | POST | `/flows` | Create a parent job with child jobs | 404, 400 |
 | GET | `/events` | Live timeline events (Server-Sent Events); `?job=ID` for one job | |
 | GET | `/metrics` | Prometheus metrics | |
-| GET | `/docs`, `/openapi.json` | Swagger UI and OpenAPI document | |
+| GET | `/docs`, `/openapi.json` | API reference page and OpenAPI 3.1 document | |
 
 ## Enqueue a job
 

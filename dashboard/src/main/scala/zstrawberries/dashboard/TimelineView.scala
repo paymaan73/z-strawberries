@@ -16,7 +16,7 @@ object TimelineView:
       cls := s"kind-${group(event.kind)}",
       span(cls := "when", Format.clockMillis(event.at)),
       span(cls := "since", s"+${Format.duration(event.at - start)}"),
-      span(cls := "kind", event.kind.toString),
+      span(cls := "kind", Format.words(event.kind.toString)),
       span(cls := "what", event.message)
     )
 

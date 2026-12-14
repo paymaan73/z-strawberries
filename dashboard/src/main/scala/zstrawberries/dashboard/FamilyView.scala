@@ -9,7 +9,7 @@ object FamilyView:
   def view(job: Job, kids: List[Job]): HtmlElement =
     div(
       job.parentId.map(parentId =>
-        p("Child of job ", Router.link(Page.JobDetail(parentId), code(Format.shortId(parentId))))
+        p(cls := "notice", "Part of a larger job: ", Router.link(Page.JobDetail(parentId), "open the parent job ", code(Format.shortId(parentId))))
       ),
       Option.when(kids.nonEmpty)(
         sectionTag(h2(s"Children (${kids.size})"), JobsTable.view(kids))

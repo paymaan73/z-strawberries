@@ -13,10 +13,19 @@ object ScheduledPage:
       p(cls := "lead", "Delayed and recurring jobs, the next run first."),
       child <-- Loaded.view(jobs) { all =>
         val (recurring, once) = all.sortBy(_.runAt.getOrElse(0L)).partition(_.isRecurring)
-        div(
-          sectionTag(h2("Recurring"), jobTable(recurring)),
-          sectionTag(h2("Delayed (run once)"), jobTable(once))
-        )
+        if all.isEmpty then
+          p(
+            cls := "empty",
+            "Nothing is scheduled. Choose \"After a delay\", \"At a time\", \"Repeat\" or ",
+            "\"Cron\" on ", Router.link(Page.Enqueue, "New job"), ", or send ",
+            code("delaySeconds"), ", ", code("runAt"), ", ", code("everySeconds"), " or ",
+            code("cron"), " with POST /jobs."
+          )
+        else
+          div(
+            sectionTag(h2(s"Recurring (${recurring.size})"), jobTable(recurring)),
+            sectionTag(h2(s"Delayed, run once (${once.size})"), jobTable(once))
+          )
       }
     )
 

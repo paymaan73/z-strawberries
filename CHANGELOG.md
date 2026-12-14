@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Dashboard: search on the Jobs page; queue and status filters kept in the address; every
+  number on the Overview links to its jobs; a notice when jobs failed; each job's status
+  explained in a sentence; only the actions that apply are shown, each confirmed; results
+  as notices; a "New job" form with payload fields and Now / delay / time / repeat / cron;
+  relative times; a live connection indicator; works on narrow screens.
+- API reference: OpenAPI 3.1 document with an introduction, tags, summaries, operation ids,
+  parameter and field descriptions, examples, shared error responses, the Bearer security
+  scheme, and `/events` and `/metrics`; a branded reference page at `/docs`.
 - Command line tool in the same binary: `z-strawberries jobs`, `job`, `watch` (live
   timeline), `enqueue` (with `--delay`, `--at`, `--every`, `--cron`), `stop`, `interrupt`,
   `delete`, `queues`, `topics`, `publish`, `scheduled`, `handlers`, `cluster`; `--json` for
