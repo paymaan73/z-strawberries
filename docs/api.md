@@ -26,6 +26,8 @@ answer `401`.
 | POST | `/jobs/{id}/run-now` | Run a scheduled job now; a recurring one gets one extra run and keeps its schedule | 404, 409 if not scheduled |
 | GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status | |
 | GET | `/handlers` | Names of all registered handlers | |
+| GET | `/backup` | The whole state, or one queue (`?queue=`), as one JSON document. | |
+| POST | `/restore` | Makes the server, or one queue (`?queue=`), exactly as in a backup. | `Backup` |
 | POST | `/console` | Run one command of the command line tool on the server, like the dashboard's Console page. | `ConsoleRequest` |
 | GET | `/system` | This server's version, uptime and resource usage (CPU, memory, threads, GC, disk), with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers. | |
 | GET | `/topics` | Hub topics and their subscribers | |
@@ -188,4 +190,21 @@ line tool on the server and answers `{"output": "...", "exitCode": 0}` (2 for a 
 command). The line is split like a shell does (quotes, backslash). Only the tool's
 commands run; `--url` is ignored and `watch` is not available (use `GET /events`). The
 dashboard's Console page uses it.
+
+## Backup and restore
+
+`GET /backup` answers a `Backup`: `format` (1), `version`, `createdAt`, `queue` (null for
+the whole server), `queues` (their settings, for reading), `jobs`, `timeline`,
+`sideEffects` and `topics` (whole server only). `GET /backup?queue=billing` has only that
+queue's jobs and no topics.
+
+`POST /restore` takes that document as it is and answers a `RestoreResult` (`removed`,
+`jobs`, `events`, `sideEffects`, `topics`, `enqueued`, `scheduled`, `message`). With
+`?queue=billing` only that queue of a whole-server backup is restored and the other queues
+stay as they are. The jobs in the restored part are removed first (running ones are
+interrupted), then the backup's are stored and unfinished ones go on: enqueued and running
+jobs are enqueued again (running ones go on after their saved steps), scheduled jobs wait
+for their time, flow parents for their children. `400` when the backup has jobs of queues
+or (unfinished) handlers this server does not have; nothing changes then. Single-server
+mode only. The body limit is `ZSTRAWBERRIES_MAX_BODY_MB` (default 256).
 
