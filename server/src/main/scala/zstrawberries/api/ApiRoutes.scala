@@ -49,10 +49,12 @@ object ApiRoutes:
   def docs: Routes[Any, Response] =
     Routes(
       Method.GET / "openapi.json" -> handler(Response.json(ApiDocs.jsonText)),
-      Method.GET / "docs" -> handler(
-        Response(body = Body.fromString(ApiDocs.page))
-          .addHeader(Header.ContentType(MediaType.text.html, charset = Some(Charsets.Utf8)))
-      )
+      Method.GET / "docs" -> Handler.fromResource("public/reference.html").orDie
+        .map(_.addHeader(Header.CacheControl.NoCache)),
+      Method.GET / "reference.css" -> Handler.fromResource("public/reference.css").orDie
+        .map(_.addHeader(Header.CacheControl.NoCache)),
+      Method.GET / "reference.js" -> Handler.fromResource("public/reference.js").orDie
+        .map(_.addHeader(Header.CacheControl.NoCache))
     )
 
   private def parseStatus(text: Option[String]): Either[String, Option[JobStatus]] =
