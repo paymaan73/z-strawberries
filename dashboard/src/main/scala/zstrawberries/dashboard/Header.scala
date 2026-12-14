@@ -32,10 +32,27 @@ object Header:
         // connection on every page.
         LiveEvents.watched --> Observer.empty
       ),
+      switcher,
       navTag(menu.map((page, text) => menuLink(page, text))),
       a(cls := "docs", href := "/docs", target := "_blank", "API docs"),
       Router.link(Page.Enqueue, cls := "button primary new-job", "New job"),
       Option.when(Auth.signedIn)(button(cls := "button signout", onClick --> (_ => Auth.signOut()), "Sign out"))
+    )
+
+  // The project this dashboard shows, and a list to switch to another one.
+  private def switcher: HtmlElement =
+    val projects = ServerApi.org.map(_.toOption.toList.flatMap(_.projects.map(_.name))).startWith(Nil)
+    div(
+      cls := "project-switch",
+      span(cls := "project-label", "Project"),
+      select(
+        aria.label := "Project",
+        children <-- projects.map { refs =>
+          (refs :+ Project.current).distinct.map(r => option(value := r, r, selected := (r == Project.current)))
+        },
+        onChange.mapToValue.filter(_ != Project.current) --> (ref => Project.use(ref))
+      ),
+      Router.link(Page.Projects, cls := "project-manage", title := "The organization and its projects", "Manage")
     )
 
   // The link of the page we are on is highlighted. A job's page belongs to "Jobs".

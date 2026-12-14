@@ -5,20 +5,37 @@ own disk. If that machine dies, the service is down until it comes back, and a l
 loses the jobs.
 
 Cluster mode runs **three or more nodes** that keep the same state through
-[Raft](https://raft.github.io/) (Apache Ratis). One node is the **leader**: it runs the
-workers and accepts every change. The others are **followers**: they keep a full copy of
-the log and of all jobs, and take over when the leader goes away.
+[Raft](https://raft.github.io/) (Apache Ratis). It is **multi-Raft**: every project of the
+organization is its own Raft group, with its own replicated log, its own memory (job state)
+on every node, and its own **leader** (master). The leader of a project runs that project's
+workers and accepts its changes; the other nodes are its **followers**: they keep a full
+copy and take over when the leader goes away. Every project prefers one node (chosen by its
+name), so the leaders are spread over the nodes and every node is the master of some
+projects (**multi-master**).
 
 ```
               Rails / Python / Go / dashboard  (any node)
                  |              |              |
-             +---v---+      +---v---+      +---v---+
-             |  n1   |      |  n2   |      |  n3   |
-             |follower| <-- | LEADER| -->  |follower|
-             +-------+ Raft +-------+ Raft +-------+
-               copy of      workers,        copy of
-               all jobs     all jobs        all jobs
+             +---v----+     +---v----+     +---v----+
+             |   n1   |     |   n2   |     |   n3   |
+             | shop   |     | mobile |     | default|   <- projects this node leads
+             | LEADER |     | LEADER |     | LEADER |
+             +--------+     +--------+     +--------+
+               every node keeps a copy of every project's log and memory,
+               one Raft group per project, plus one for the list of projects
 ```
+
+Groups of one node:
+
+- **default**: the built-in project, whose queues come from the server's code (the group a
+  cluster always had, so an existing cluster keeps its jobs).
+- **meta**: the list of projects and their queues. Creating, changing or removing a project
+  is a change to this group, made on its leader (any node forwards it there). Every node
+  watches the list and joins or leaves the project groups.
+- **one group per project**: the project's jobs, timelines, side effects and topics.
+
+All groups share one Raft port per node. A project's queues change without a restart: its
+leader stops the engine and starts it with the new queues.
 
 ## What you get
 
@@ -61,7 +78,10 @@ for i in 1 2 3; do
 done
 
 curl -s localhost:8081/cluster
-# {"node":"n1","role":"FOLLOWER","leader":"n3","term":1,"appliedIndex":2,"peers":["n1","n2","n3"]}
+# {"node":"n1","role":"FOLLOWER","leader":"n3","term":1,"appliedIndex":2,"peers":["n1","n2","n3"],
+#  "projectListLeader":"n1",
+#  "projects":[{"project":"default","role":"FOLLOWER","leader":"n3",...},
+#              {"project":"shop","role":"LEADER","leader":"n1",...}]}
 ```
 
 Kill the leader (`kill -9`), call `/cluster` on another node, and watch a running job

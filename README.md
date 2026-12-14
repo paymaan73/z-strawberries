@@ -42,6 +42,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 
 | Area | What you get |
 |---|---|
+| **Organization and projects** | A server belongs to one organization, fixed when the image is built or the server starts (`ZSTRAWBERRIES_ORG`). The organization has projects, created, changed and removed at run time from the dashboard, the API or the command line. Every project is isolated: its own queues, workers, memory, jobs, topics, backups and log. Pick the project with `/projects/<name>/...`, the `X-Project` header, `--project`, or the dashboard's project picker. |
 | **Queues** | Bounded or unbounded queues. When a bounded queue is full: `BackPressure` (the caller waits), `Dropping` (reject the new job with 429) or `Sliding` (drop the oldest waiting job). |
 | **Partitions** | Each queue has N lanes. Jobs with the same key (for example `app_id`) run in order, one at a time; different keys run in parallel. A queue can take the key from a payload field automatically. |
 | **Stop and revert** | `POST /jobs/{id}/stop` interrupts the job and undoes its recorded side effects in reverse order. Every undo and its result appear in the timeline. |
@@ -58,12 +59,12 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
 | **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `reschedule`, `run-now`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). Enqueue with `--idempotency-key` and `--retry` rules. The same commands run in the dashboard's Console. |
 | **Console** | A terminal in the dashboard: type the command line tool's commands (`jobs --status Failed`, `enqueue ...`, `reschedule ...`, `watch`) and get the same output. Only the tool's commands run, never a shell; history, Tab completion, and job ids you can click. Also `POST /console` for scripts. |
-| **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON (with retry rules and an idempotency key). Each job shows its retry rules, the rule that matched its last error and its saved progress. A Console page runs the command line tool in the browser. |
+| **Dashboard** | An E Ink look: paper and ink, high contrast, flat, no motion; color only where it means something (green succeeded, red failed, blue running, teal scheduled, ochre waiting). A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON (with retry rules and an idempotency key). Each job shows its retry rules, the rule that matched its last error and its saved progress. A Console page runs the command line tool in the browser. |
 | **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
 | **Backup and restore** | Download the whole state, or one queue, as one JSON file: every job in any status with its payload, attempts, saved steps, timeline and side effects, and the hub topics. Restoring it makes the server (or the queue) exactly as it was; unfinished jobs go on by themselves (running ones after their last saved step). From the dashboard, the command line or the API. |
 | **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python, Node.js and Go, and a `webhook` handler that keeps your job logic in your own app. |
-| **Cluster (HA)** | Run 3 or 5 nodes with `ZSTRAWBERRIES_CLUSTER`. Raft (Apache Ratis) replicates every change to a majority before it is acknowledged; if the leader dies, another node takes over within seconds and finishes its jobs. Call any node. |
+| **Cluster (HA, multi-master)** | Run 3 or 5 nodes with `ZSTRAWBERRIES_CLUSTER`. Every project is its own Raft group (Apache Ratis, multi-Raft): its own replicated log and memory, and its own leader (master) with the other nodes as followers. Leaders are spread over the nodes, so every node is the master of some projects. Every change is on a majority before it is acknowledged; if a node dies, its projects get new leaders within seconds that finish their jobs. Call any node. |
 | **Durability** | Append-only log, group commit with one fsync per batch, snapshots, compaction, retention, crash recovery. |
 
 ## Screenshots
@@ -92,6 +93,10 @@ the worker in the middle of a step. z-strawberries is built around that moment:
       <sub><b>New job:</b> pick queue and handler, fill the payload as fields, run now, later, repeated or on cron.</sub></td>
     <td><img src="docs/images/topics.png" alt="Topics"><br>
       <sub><b>Hub topics:</b> add, change and remove subscribers, publish an event, see the jobs it created.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/projects.png" alt="Organization and projects"><br>
+      <sub><b>Organization and projects:</b> the organization set at build or start, every project with its jobs and queues, open a project (the picker in the header switches the whole dashboard), change its queues, remove it, or create a new one with its queues.</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/images/backup.png" alt="Backup"><br>
@@ -198,6 +203,42 @@ watching all jobs (Ctrl+C to stop)
 - Without arguments (or with `serve`) the binary starts the server, as before.
 - The same commands run in the browser on the dashboard's Console page (see below).
 
+### Organization and projects
+
+A server belongs to one organization, set when it is built or started:
+
+```bash
+ZSTRAWBERRIES_ORG=acme ZSTRAWBERRIES_ORG_TITLE="Acme Inc" server/target/universal/stage/bin/z-strawberries
+```
+
+The organization has projects. Every project has its own queues, workers, memory, jobs,
+topics, backups and log (`<data dir>/projects/<name>`); the job handlers are the server's
+code and every project can use them. The built-in project `default` has the queues the
+code sets up. Create the others at run time:
+
+```bash
+z-strawberries org                                   # the organization and its projects
+z-strawberries project create shop --title "Web shop" --queues "emails:4:3,billing:2:5"
+z-strawberries --project shop queue add reports --partitions 2 --timeout 900
+z-strawberries --project shop enqueue emails send_email to=a@b.c
+z-strawberries --project shop jobs
+z-strawberries project delete shop --yes             # with its jobs, topics and log
+```
+
+Every call goes to one project: `GET /projects/shop/jobs`, or `GET /jobs` with the header
+`X-Project: shop`; without either, to `default`. `--project` (or `$ZSTRAWBERRIES_PROJECT`)
+does it for the command line and `X-Project` for the clients. In the dashboard, the
+project picker in the header switches every page; the **Manage** page lists the projects,
+creates them with their queues, changes their queues and removes them.
+
+| Call | What it does |
+|---|---|
+| `GET /org` | the organization, its projects, their queues and job counts (and leaders in a cluster) |
+| `GET /projects`, `GET /projects/{name}` | the projects, one project |
+| `POST /projects` | create a project with its queues |
+| `PUT /projects/{name}` | new title and/or replace its queues (a queue with unfinished jobs stays) |
+| `DELETE /projects/{name}?confirm={name}` | remove a project with its jobs, topics and log |
+
 ### Backup and restore
 
 A backup is one JSON file with everything the server knows, or one queue's part of it:
@@ -301,17 +342,26 @@ CL="n1=10.0.0.1:9090:8080,n2=10.0.0.2:9090:8080,n3=10.0.0.3:9090:8080"
 ZSTRAWBERRIES_CLUSTER=$CL ZSTRAWBERRIES_NODE_ID=n1 server/target/universal/stage/bin/z-strawberries
 ```
 
-One node is elected leader and runs the jobs; the others keep a full copy and forward API
-calls to it. `GET /cluster` shows each node's role. See [docs/cluster.md](docs/cluster.md).
+Every project is its own Raft group: each node keeps a full copy of every project's log and
+memory, and each project elects its own leader, which alone runs that project's jobs. A
+project prefers one node (by its name), so the leaders are spread over the nodes: every node
+is the master of some projects and a follower of the others. A list of the projects is
+replicated in its own group too, so a project created on any node appears on all of them.
+Call any node: it answers, or forwards to the project's leader. `GET /cluster` shows this
+node's role and the leader of every project. See [docs/cluster.md](docs/cluster.md).
 
 ### Docker
 
 ```bash
 sbt server/stage dashboard/fastLinkJS
-docker build -t z-strawberries .
+docker build -t z-strawberries \
+  --build-arg ZSTRAWBERRIES_ORG=acme --build-arg ZSTRAWBERRIES_ORG_TITLE="Acme Inc" .
 docker run -p 8080:8080 -v zs-data:/data \
   -e ZSTRAWBERRIES_API_KEYS="$(openssl rand -hex 32)" z-strawberries
 ```
+
+The organization is part of the image (`--build-arg`), or set per container with
+`-e ZSTRAWBERRIES_ORG=acme`. It can not be changed from the API or the dashboard.
 
 All state lives in `/data`. Mount a volume or a host directory there to keep jobs across
 container restarts. See [docs/operations.md](docs/operations.md).

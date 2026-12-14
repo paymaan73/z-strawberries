@@ -10,7 +10,10 @@ import zio.stream.ZPipeline
 /** A failed command: the message is printed and the tool exits with `code`. */
 final case class CliError(message: String, code: Int = 1)
 
-final class CliApi(base: String, apiKey: Option[String], client: Client):
+final class CliApi(base: String, apiKey: Option[String], client: Client, project: Option[String] = None):
+  /** The project these calls go to, as org/project (None: the server's default/default). */
+  def projectName: Option[String] = project
+
   def get(path: String): IO[CliError, String]                 = call(Method.GET, path, None)
   def post(path: String, body: String = "{}"): IO[CliError, String] = call(Method.POST, path, Some(body))
   def delete(path: String): IO[CliError, String]              = call(Method.DELETE, path, None)
@@ -42,7 +45,8 @@ final class CliApi(base: String, apiKey: Option[String], client: Client):
 
   private def request(method: Method, path: String, body: Option[String]): Request =
     val url  = URL.decode(base.stripSuffix("/") + path).getOrElse(URL.root)
-    val auth = apiKey.map(k => Headers("Authorization" -> s"Bearer $k")).getOrElse(Headers.empty)
+    val auth = apiKey.map(k => Headers("Authorization" -> s"Bearer $k")).getOrElse(Headers.empty) ++
+      project.map(p => Headers("X-Project" -> p)).getOrElse(Headers.empty)
     Request(method = method, url = url, body = body.fold(Body.empty)(Body.fromString(_)))
       .addHeaders(auth ++ Headers("Content-Type" -> "application/json", "Accept" -> "application/json"))
 
