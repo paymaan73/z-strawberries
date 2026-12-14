@@ -22,6 +22,8 @@ answer `401`.
 | DELETE | `/jobs/{id}` | Delete a job and cancel its schedule | 404, 409 if running |
 | POST | `/jobs/{id}/stop` | Stop a running job and revert its side effects | 404, 409 if not running |
 | POST | `/jobs/{id}/interrupt` | Interrupt a running job, keep its side effects | 404, 409 if not running |
+| POST | `/jobs/{id}/reschedule` | Give a scheduled job a new time (`RescheduleRequest`) | 400, 404, 409 if not scheduled |
+| POST | `/jobs/{id}/run-now` | Run a scheduled job now; a recurring one gets one extra run and keeps its schedule | 404, 409 if not scheduled |
 | GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status | |
 | GET | `/handlers` | Names of all registered handlers | |
 | GET | `/system` | This server's version, uptime and resource usage (CPU, memory, threads, GC, disk), with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers. | |
@@ -120,3 +122,61 @@ Errors are JSON objects with a `message`:
 | 404 | unknown job, queue or topic |
 | 409 | the action conflicts with the job's state |
 | 429 | a full `Dropping` queue rejected the job |
+
+## Scheduling and time zones
+
+A job's timing is one of these fields, in `POST /jobs` and in `POST /jobs/{id}/reschedule`:
+
+| Field | Meaning |
+|---|---|
+| `delaySeconds` | Run once, N seconds from now (0 = now) |
+| `runAt` | Run once at this instant (epoch milliseconds) |
+| `runAtLocal` | Run once at this wall-clock time, like `2026-12-31T09:30`, in `timeZone` |
+| `everySeconds` | Run every N seconds |
+| `cron` | Run on a unix cron line (`minute hour day month weekday`), in `timeZone` |
+
+`timeZone` is an IANA name such as `Asia/Tehran`, `Europe/Berlin` or `America/New_York`;
+without it, UTC is used. A cron line follows the zone's daylight saving changes: `0 9 * * *`
+in `Europe/Berlin` runs at 09:00 Berlin time in summer and in winter. Give only one timing
+field; two are a 400, and so is an unknown zone.
+
+Rescheduling replaces the job's whole timing, so a job that ran once can become recurring
+and the other way round. The job's timeline records the old and the new timing.
+
+```bash
+curl -X POST localhost:8080/jobs/$ID/reschedule -H 'Content-Type: application/json' \
+  -d '{"cron": "0 9 * * 1-5", "timeZone": "Asia/Tehran"}'
+```
+
+## Retries, saved progress and idempotency
+
+An attempt that fails has an error code: the code a handler gives with
+`ctx.fail(code, message)`, `timeout`, or the exception's class name. It is kept on the job
+as `errorCode`. Retry rules match it; a job's own `retry` rules are checked before its
+queue's. Without a match the queue's `maxAttempts` and `backoffMillis` apply.
+
+```json
+{"error": "user_not_found", "action": "FixThenRetry", "maxAttempts": 3,
+ "followUp": {"queue": "default", "handler": "create_customer"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `error` | the code to match, or `"*"` for every error |
+| `messageContains` | optional: the message must also contain this text |
+| `action` | `Retry` (default), `Fail` (give up at once) or `FixThenRetry` |
+| `maxAttempts` | attempts in total; default the queue's (`FixThenRetry`: at least 2) |
+| `backoffMillis`, `backoff` | wait before the next attempt; `Exponential` (default, at most 1 hour) or `Fixed` |
+| `followUp` | `{queue, handler, payload}`. `FixThenRetry`: run it, wait for it, try again (it must use another queue). `Retry`/`Fail`: enqueue it when the job gives up |
+
+A follow-up job gets the failed job's payload, its own `payload`, and `failed_job_id`,
+`error_code` and `error`. Its idempotency key is `<job id>:follow-up:<attempt>`, so it is
+created once even when the job runs again after a crash. Rules are checked on enqueue
+(`400` for an unknown queue or handler, a fix in the same queue, or `maxAttempts` below 1).
+
+Every job carries `checkpoints`: the steps (`step:<name>`) and values a handler saved. A
+retry, or a run after a restart, starts after them; `attempts` goes on counting.
+
+`idempotencyKey` on `POST /jobs`: when a job with that key exists, it is returned and
+nothing new is enqueued, also for requests that arrive at the same time.
+

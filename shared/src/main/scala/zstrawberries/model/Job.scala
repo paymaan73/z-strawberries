@@ -19,6 +19,11 @@ final case class Job(
     cron: Option[String],         // recurring: a unix cron expression
     error: Option[String],
     createdAt: Long,              // epoch millis
-    updatedAt: Long
+    updatedAt: Long,
+    timeZone: Option[String] = None, // IANA zone of runAtLocal and cron; None = UTC
+    errorCode: Option[String] = None, // the code of the last error, e.g. "user_not_found"
+    checkpoints: Map[String, String] = Map.empty, // saved progress; a retry resumes from it
+    retry: List[RetryRule] = Nil,     // this job's own retry rules (before its queue's)
+    idempotencyKey: Option[String] = None // a second enqueue with this key returns this job
 ) derives JsonCodec, Schema:
   def isRecurring: Boolean = everySeconds.isDefined || cron.isDefined

@@ -21,6 +21,8 @@ object QueueCard:
         div(strong(info.config.partitions.toString), span(if config.partitions == 1 then "lane" else "lanes"))
       ),
       Option.when(config.partitions > 1 && info.waiting > 0)(lanes(info.lanes)),
+      Option.when(config.retry.nonEmpty)(
+        div(cls := "rules small", strong("Retry rules"), config.retry.map(r => div(RetryRule.describe(r))))),
       counts(info.counts)
     )
 

@@ -50,11 +50,13 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Side effect tracking** | `ctx.http(...)` and `ctx.sql(...)` record kind, name, start time, duration, result and undo status. |
 | **Hub topics** | Publish one event to a topic; every subscriber enqueues its own job (fan-out), each in its own queue with its own handler. Create, change and remove topics and subscribers at run time from the dashboard, the API or the command line; changes are stored and survive restarts. |
 | **Races** | Start two jobs together. The first to succeed wins; the loser is cancelled and reverted. |
-| **Scheduling** | Run after a delay, at a point in time (`runAt`), every N seconds, or on a cron expression (UTC). |
+| **Scheduling** | Run after a delay, at a point in time (`runAt`, or `runAtLocal` on the wall clock of a `timeZone` like `Asia/Tehran`), every N seconds, or on a cron expression in any time zone (daylight saving is followed). Reschedule a scheduled job to a new time, or run it now; a recurring job then gets one extra run and keeps its schedule. |
 | **Flows** | A parent job with child jobs. The parent runs after all children succeed. If one child fails, the parent fails and the running siblings are stopped and reverted. |
-| **Retries and timeouts** | Per-queue max attempts with exponential backoff, and a per-queue timeout. |
+| **Retry policies** | Rules by error code, on a queue or on one job: `Retry` (attempts, fixed or exponential backoff), `Fail` at once, or `FixThenRetry`: run another job first (create the missing user), then try again. A follow-up job can be enqueued when a job gives up (email the customer). Without a rule: the queue's max attempts and backoff. Per-queue timeout. |
+| **Resume where it failed** | `ctx.step(name)` saves each finished step with the job. A retry, or a run after a crash or restart, skips the saved steps and goes on from the one that failed, so a card is never charged twice. `ctx.checkpoint` saves any value (rows imported so far). |
+| **Idempotency** | `idempotencyKey` on enqueue: the same key returns the same job, also under concurrent requests. `ctx.idempotencyKey(step)` gives a stable key per job and step for outside APIs (an `Idempotency-Key` header). Fix and follow-up jobs are idempotent too. |
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
-| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
+| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `reschedule`, `run-now`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
 | **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON. |
 | **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
@@ -81,13 +83,17 @@ the worker in the middle of a step. z-strawberries is built around that moment:
     <td><img src="docs/images/flow.png" alt="Flow"><br>
       <sub><b>Flows:</b> a parent job, its children, and why it failed.</sub></td>
     <td><img src="docs/images/scheduled.png" alt="Scheduled"><br>
-      <sub><b>Scheduled:</b> delayed, recurring and cron jobs with a countdown to the next run.</sub></td>
+      <sub><b>Scheduled:</b> delayed, recurring and cron jobs in any time zone; reschedule or run now.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/enqueue.png" alt="New job"><br>
       <sub><b>New job:</b> pick queue and handler, fill the payload as fields, run now, later, repeated or on cron.</sub></td>
     <td><img src="docs/images/topics.png" alt="Topics"><br>
       <sub><b>Hub topics:</b> add, change and remove subscribers, publish an event, see the jobs it created.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/job-retry.png" alt="Retry rules and saved progress"><br>
+      <sub><b>Retry rules and saved progress:</b> user_not_found ran create_customer and tried again; network_error was retried and resumed at the receipt step, so the card was charged once.</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/images/api-docs.png" alt="API reference"><br>
@@ -138,7 +144,9 @@ z-strawberries jobs --status Running        # newest jobs, filtered
 z-strawberries job 1cf0d6ef                 # one job: side effects, timeline, children
 z-strawberries watch 1cf0d6ef               # live timeline (Ctrl+C to stop); no id = all jobs
 z-strawberries enqueue imports import_users count=8 delay_ms=400
-z-strawberries enqueue reports slow_report --cron "0 9 * * 1"
+z-strawberries enqueue reports slow_report --cron "0 9 * * 1" --tz Asia/Tehran
+z-strawberries reschedule 3f2a --at "2026-12-31 18:00" --tz Europe/Berlin
+z-strawberries run-now 3f2a                 # a recurring job keeps its schedule
 z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
 z-strawberries queues                       # lanes, running, waiting, counts
@@ -244,6 +252,90 @@ the job's timeline and push its undo. If the job is stopped, the undos run newes
 `ctx.log` and `ctx.progress` write to the timeline and the dashboard. See
 [docs/handlers.md](docs/handlers.md).
 
+## Retries, resuming and idempotency
+
+A job that fails is not just "tried again N times". Each failure has an **error code**, and
+rules decide what that code means.
+
+```scala
+// The handler: three steps. Each finished step is saved with the job.
+val billCustomer = JobHandler("bill_customer", ctx =>
+  for
+    customer <- ctx.param("customer")
+    _        <- ctx.step("find customer")(
+                  customers.find(customer).someOrElseZIO(
+                    ctx.fail("user_not_found", s"customer $customer does not exist")))
+    charge   <- ctx.step("charge")(        // never runs twice for one job
+                  ctx.http("charge")(payments.charge(amount, key = ctx.idempotencyKey("charge")))(
+                    id => payments.refund(id)))
+    _        <- ctx.step("receipt")(mailer.receipt(customer, charge)) // may fail: network_error
+  yield ()
+)
+
+// The queue: what each error code means.
+QueueConfig("billing", None, BackPressure, partitions = 2, maxAttempts = 3, backoffMillis = 500,
+  timeoutSeconds = 60, retry = List(
+    RetryRule("user_not_found", OnError.FixThenRetry, maxAttempts = Some(3),
+      followUp = Some(FollowUp("default", "create_customer"))),       // create it, then retry
+    RetryRule("card_declined", OnError.Fail,                           // retrying will not help
+      followUp = Some(FollowUp("emails", "send_email", Map("template" -> "payment_failed")))),
+    RetryRule("network_error", OnError.Retry, maxAttempts = Some(5),   // try again, every 500 ms
+      backoffMillis = Some(500), backoff = Backoff.Fixed)
+  ))
+```
+
+What happens to `bill_customer customer=sara` when sara does not exist yet and the receipt
+service fails once:
+
+1. Attempt 1: `find customer` fails with `user_not_found`. The rule runs `create_customer`
+   (it gets the job's payload plus `failed_job_id`, `error_code` and `error`), waits for it,
+   then tries again.
+2. Attempt 2: `find customer` and `charge` work and are saved; `receipt` fails with
+   `network_error`. The rule waits 500 ms.
+3. Attempt 3: `find customer` and `charge` are **skipped** (their saved results are used),
+   `receipt` works. The card was charged once.
+
+| Rule part | Meaning |
+|---|---|
+| `error` | The error code to match: the code from `ctx.fail(code, message)`, `timeout`, or the exception's class name (`ConnectException`). `"*"` matches every error. `messageContains` also requires a text in the message. |
+| `action` | `Retry`, `Fail` (give up at once) or `FixThenRetry` (run `followUp`, wait for it, then try again). |
+| `maxAttempts` | Attempts in total, the first included. Default: the queue's `maxAttempts`. |
+| `backoffMillis`, `backoff` | The wait before the next attempt: `Exponential` (doubled each time, at most 1 hour) or `Fixed`. |
+| `followUp` | A job (`queue`, `handler`, extra `payload`). For `FixThenRetry` it runs before the next attempt and must use another queue; for `Retry` and `Fail` it is enqueued when the job gives up. |
+
+Rules can be set on a queue (for every job in it) and on one job (`retry` in `POST /jobs`,
+the "Retry rules" rows on the New job page, or `--retry` on the command line); a job's own
+rules are checked first. Without a matching rule, the queue's `maxAttempts` and
+`backoffMillis` apply to every error, as before.
+
+**Saved progress.** `ctx.step(name)(work)` runs `work` once per job and saves its result
+(JSON) on the job. `ctx.checkpoint(key, value)` and `ctx.checkpointed(key)` save and read any
+value, for example the last imported row. Saved progress is part of the job in the log (and
+replicated in a cluster), so after a crash the job is run again from its last saved step;
+attempts go on counting. The job page shows the saved steps and the rules that apply, with
+the one that matched the last error highlighted.
+
+**Idempotency.** An `idempotencyKey` on `POST /jobs` (or `--idempotency-key`) makes the
+enqueue happen at most once: the same key returns the existing job, also when many requests
+arrive at the same time. Inside a handler, `ctx.idempotencyKey("charge")` is the same in
+every attempt (`<job id>:charge`): send it to outside APIs that support idempotency keys, so
+even a crash between a call and its saved step can not repeat the call. Fix and follow-up
+jobs get idempotency keys too, so a job run again after a crash does not create them twice.
+
+```bash
+curl -X POST localhost:8080/jobs -H 'Content-Type: application/json' -d '{
+  "queue": "billing", "handler": "bill_customer",
+  "payload": {"customer": "sara", "amount": "42.00", "to": "sara@example.com"},
+  "idempotencyKey": "order-1001",
+  "retry": [{"error": "network_error", "action": "Retry", "maxAttempts": 5,
+             "backoffMillis": 500, "backoff": "Fixed"}]
+}'
+
+z-strawberries enqueue billing bill_customer customer=sara amount=42.00 \
+  --idempotency-key order-1001 \
+  --retry "user_not_found=fix:default/create_customer:3;card_declined=fail;*=retry:5"
+```
+
 ## Use it from any language
 
 z-strawberries is a plain JSON-over-HTTP service, so any language or framework can enqueue,
@@ -290,7 +382,8 @@ zs = Client("http://localhost:8080", api_key=os.environ["ZSTRAWBERRIES_API_KEY"]
 
 job = zs.enqueue("emails", "send_email", {"to": user.email, "app_id": app.id})
 zs.enqueue("reports", "slow_report", delay_seconds=600)
-zs.enqueue("default", "heartbeat", cron="0 9 * * 1")   # Mondays 09:00 UTC
+zs.enqueue("default", "heartbeat", cron="0 9 * * 1", time_zone="Asia/Tehran")  # Mondays 09:00 Tehran
+zs.reschedule(job["id"], run_at_local="2026-12-31 18:00", time_zone="Europe/Berlin")
 zs.publish("user_signed_up", {"email": user.email, "app_id": app.id})
 
 details = zs.job(job["id"])            # job, timeline, side effects, children

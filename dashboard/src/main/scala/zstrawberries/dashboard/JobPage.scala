@@ -14,16 +14,18 @@ object JobPage:
     )
     val details = Refresh.load(refresh)(ServerApi.job(jobId))
     val loaded  = details.map(_.flatMap(_.toOption))
+    val queues  = ServerApi.queues.map(_.getOrElse(Nil)).startWith(Nil)
     div(
       p(cls := "crumbs", Router.link(Page.Jobs(), "Jobs"), " / ", code(Format.shortId(jobId))),
       child <-- Loaded.view(details)(d => JobHeader.view(d)),
       // The buttons stay on the page while the parts around them are redrawn, so the
       // answer of a slow Stop (it waits for the undos) is not lost.
       JobActions.view(jobId, loaded, reloads.writer),
-      child <-- loaded.map(_.fold(emptyNode)(body))
+      child <-- loaded.combineWith(queues).map((d, qs) =>
+        d.fold(emptyNode)(x => body(x, qs.find(_.config.name == x.job.queue).map(_.config))))
     )
 
-  private def body(d: JobDetails): HtmlElement =
+  private def body(d: JobDetails, queue: Option[QueueConfig]): HtmlElement =
     val undone = d.sideEffects.count(_.undo == UndoStatus.Undone)
     val effectsTitle =
       if d.sideEffects.isEmpty then "Side effects"
@@ -32,6 +34,7 @@ object JobPage:
     div(
       ProgressBar.view(d.job.progress),
       FamilyView.view(d.job, d.children),
+      RetryView.view(d.job, queue),
       sectionTag(
         h2(effectsTitle),
         p(cls := "muted small", "Every HTTP call and SQL query the job made, and whether it was undone."),

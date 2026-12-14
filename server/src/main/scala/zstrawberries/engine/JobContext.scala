@@ -1,7 +1,10 @@
-// Given to every handler: the job, plus tracked side effects (with undo), logs and progress.
+// Given to every handler: the job, plus tracked side effects (with undo), logs, progress,
+// and saved progress: a step that finished is not run again when the job is retried (or
+// run again after a crash); its saved result is used instead.
 package zstrawberries.engine
 
 import zio.*
+import zio.json.*
 import zstrawberries.model.*
 import zstrawberries.store.JobStore
 
@@ -14,8 +17,46 @@ final class JobContext(
     recorder: Recorder,
     store: JobStore,
     undos: Ref[List[Undo]], // newest first: a stack
-    counter: Ref[Int]
+    counter: Ref[Int],
+    saved: Ref[Map[String, String]], // checkpoints, also stored on the job
+    attemptRef: Ref[Int]
 ):
+  /** Fails this attempt with an error code that retry rules can match. */
+  def fail(code: String, message: String): Task[Nothing] = ZIO.fail(JobError(code, message))
+
+  /** The attempt now running: 1 for the first. */
+  def attempt: UIO[Int] = attemptRef.get
+
+  /** A key that is the same in every attempt of this job, for idempotent outside calls
+    * (an Idempotency-Key header, a unique column): "<job id>:<name>". */
+  def idempotencyKey(name: String): String = s"${job.id}:$name"
+
+  /** Runs `work` once per job. When it finished in an earlier attempt, its saved result is
+    * returned and it does not run again: a retry resumes after the last finished step. */
+  def step[A: JsonEncoder: JsonDecoder](name: String)(work: Task[A]): Task[A] =
+    saved.get.map(_.get(s"step:$name")).flatMap {
+      case Some(json) =>
+        ZIO.fromEither(json.fromJson[A]).mapError(e => RuntimeException(s"step $name: saved result unreadable: $e"))
+          .tap(_ => recorder.event(job.id, EventKind.Checkpoint, s"step $name: done before, skipped"))
+      case None =>
+        work.tap(value =>
+          save(s"step:$name", value.toJson) *>
+            recorder.event(job.id, EventKind.Checkpoint, s"step $name: done and saved"))
+    }
+
+  /** Saves a value (for example how many rows were imported) that survives retries and restarts. */
+  def checkpoint(key: String, value: String): UIO[Unit] = save(key, value)
+
+  /** A value saved with checkpoint, if any. */
+  def checkpointed(key: String): UIO[Option[String]] = saved.get.map(_.get(key))
+
+  private def save(key: String, value: String): UIO[Unit] =
+    saved.updateAndGet(_ + (key -> value)).flatMap { all =>
+      store.get(job.id).flatMap(ZIO.foreachDiscard(_)(j => store.update(j.copy(checkpoints = all))))
+    }
+
+  private[engine] def startAttempt(n: Int): UIO[Unit] = attemptRef.set(n)
+
   /** An HTTP call with its undo (`undo` gets the call's result, e.g. a charge id). */
   def http[A](name: String)(call: Task[A])(undo: A => Task[Unit]): Task[A] =
     track("http", name, call, undo)
@@ -80,4 +121,6 @@ object JobContext:
     for
       undos   <- Ref.make(List.empty[Undo])
       counter <- Ref.make(0)
-    yield JobContext(job, tools, recorder, store, undos, counter)
+      saved   <- Ref.make(job.checkpoints)
+      attempt <- Ref.make(0)
+    yield JobContext(job, tools, recorder, store, undos, counter, saved, attempt)

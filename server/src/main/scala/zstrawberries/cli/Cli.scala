@@ -22,7 +22,13 @@ object Cli:
       |  job ID                                      details: side effects, timeline, children
       |  watch [ID]                                  live timeline of one job or of all jobs
       |  enqueue QUEUE HANDLER [k=v ...] [--key K] [--delay SEC] [--at "YYYY-MM-DD HH:MM"]
-      |          [--every SEC] [--cron "M H D M W"]   enqueue or schedule a job
+      |          [--every SEC] [--cron "M H D M W"] [--tz ZONE]
+      |          [--idempotency-key K] [--retry RULES]
+      |                                              enqueue or schedule a job
+      |  reschedule ID (--delay SEC | --at "YYYY-MM-DD HH:MM" | --every SEC | --cron "M H D M W")
+      |          [--tz ZONE]                         give a scheduled job a new time
+      |  run-now ID                                  run a scheduled job now (a recurring one
+      |                                              gets one extra run and keeps its schedule)
       |  stop ID                                     interrupt and revert its side effects
       |  interrupt ID                                interrupt and keep its side effects
       |  delete ID                                   delete a job that is not running
@@ -51,6 +57,12 @@ object Cli:
       |The server is $ZSTRAWBERRIES_URL (default http://localhost:8080). The API key is
       |$ZSTRAWBERRIES_API_KEY, or else the first of the server's own keys
       |($ZSTRAWBERRIES_API_KEYS / _FILE), so it works as is next to the server.
+      |--retry is a list of rules by error code, separated by ";":
+      |  CODE=retry[:N]   CODE=fail[:QUEUE/HANDLER]   CODE=fix:QUEUE/HANDLER[:N]
+      |  for example "user_not_found=fix:default/create_customer;card_declined=fail;*=retry:5"
+      |--idempotency-key: the same key again returns the same job, nothing new is enqueued.
+      |--tz is a time zone like Asia/Tehran or Europe/Berlin for --at and --cron; --at
+      |defaults to this computer's zone, --cron to UTC.
       |--json prints the server's raw answer, for scripts.""".stripMargin
 
   /** Runs one command and returns the process exit code. */
@@ -86,6 +98,18 @@ object Cli:
       case "interrupt" :: id :: Nil => action(api, id, "interrupt", json)
       case "delete" :: id :: Nil =>
         resolve(api, id).flatMap(full => raw(api.delete(s"/jobs/$full"))(t => api.as[Ack](t).map(_.message)))
+      case "reschedule" :: id :: Nil =>
+        for
+          full <- resolve(api, id)
+          req  <- timing(o).map(t => RescheduleRequest(t.delaySeconds, None, t.runAtLocal, t.everySeconds, t.cron, t.timeZone))
+          _    <- ZIO.when(List(req.delaySeconds, req.runAtLocal, req.everySeconds, req.cron).forall(_.isEmpty))(
+                    ZIO.fail(CliError("give the new time: --delay, --at, --every or --cron", 2)))
+          out  <- raw(api.post(s"/jobs/$full/reschedule", req.toJson))(t => api.as[Job](t).map(View.rescheduled))
+        yield out
+      case "run-now" :: id :: Nil =>
+        resolve(api, id).flatMap(full =>
+          raw(api.post(s"/jobs/$full/run-now", ""))(t =>
+            api.as[Job](t).map(j => s"job ${j.id} runs now\nfollow it with: z-strawberries watch ${j.id.take(8)}")))
       case "enqueue" :: queue :: handler :: pairs =>
         for
           body <- enqueueRequest(queue, handler, pairs, o)
@@ -168,13 +192,45 @@ object Cli:
 
   private def enqueueRequest(queue: String, handler: String, pairs: List[String], o: Map[String, String]) =
     for
-      p     <- payload(pairs)
+      p <- payload(pairs)
+      t <- timing(o)
+      r <- ZIO.fromEither(o.get("retry").fold(Right(Nil))(retryRules)).mapError(CliError(_, 2))
+    yield EnqueueRequest(queue, handler, p, o.get("key"), t.delaySeconds, None, t.everySeconds, t.cron,
+      t.runAtLocal, t.timeZone, r, o.get("idempotency-key"))
+
+  // "user_not_found=fix:default/create_customer:3;card_declined=fail;*=retry:5"
+  private def retryRules(text: String): Either[String, List[RetryRule]] =
+    text.split(';').toList.map(_.trim).filter(_.nonEmpty).foldLeft[Either[String, List[RetryRule]]](Right(Nil)) {
+      (acc, part) =>
+        acc.flatMap { done =>
+          part.split("=", 2) match
+            case Array(code, spec) if code.trim.nonEmpty =>
+              val bits     = spec.trim.split(':').toList
+              val attempts = bits.drop(1).flatMap(_.toIntOption).headOption
+              val followUp = bits.drop(1).find(_.contains('/')).map(_.split("/", 2)).collect {
+                case Array(q, h) => FollowUp(q, h)
+              }
+              val action = bits.headOption.map(_.toLowerCase) match
+                case Some("retry") => Right(OnError.Retry)
+                case Some("fail")  => Right(OnError.Fail)
+                case Some("fix")   => Right(OnError.FixThenRetry)
+                case other         => Left(s"--retry: '${other.getOrElse("")}' should be retry, fail or fix")
+              action.map(a => done :+ RetryRule(code.trim, a, attempts, followUp = followUp))
+            case _ => Left(s"--retry: '$part' should look like CODE=retry:3")
+        }
+    }
+
+  // --delay / --at / --every / --cron with --tz. --at is a wall-clock time, sent with its
+  // zone (--tz, or this computer's zone); the server turns it into an instant.
+  private def timing(o: Map[String, String]): IO[CliError, RescheduleRequest] =
+    for
       delay <- number(o, "delay")
       every <- number(o, "every")
       at    <- ZIO.foreach(o.get("at"))(text =>
-                 ZIO.attempt(LocalDateTime.parse(text.replace(' ', 'T')).atZone(ZoneId.systemDefault()))
-                   .mapBoth(_ => CliError(s"--at '$text' should look like 2026-12-31 09:30", 2), _.toInstant.toEpochMilli))
-    yield EnqueueRequest(queue, handler, p, o.get("key"), delay, at, every, o.get("cron"))
+                 ZIO.attempt(LocalDateTime.parse(text.trim.replace(' ', 'T')))
+                   .mapBoth(_ => CliError(s"--at '$text' should look like 2026-12-31 09:30", 2), _.toString))
+      zone   = o.get("tz").orElse(at.map(_ => ZoneId.systemDefault().getId))
+    yield RescheduleRequest(delay, None, at, every, o.get("cron"), zone)
 
   private def number(o: Map[String, String], name: String): IO[CliError, Option[Long]] =
     ZIO.foreach(o.get(name))(v => ZIO.fromOption(v.toLongOption).orElseFail(CliError(s"--$name needs a number", 2)))

@@ -21,6 +21,8 @@ object ApiRoutes:
       Endpoints.deleteJob.implement(id => jobs.delete(id).as(Ack(s"job $id deleted"))),
       Endpoints.stopJob.implement(id => jobs.stop(id)),
       Endpoints.interruptJob.implement(id => jobs.interrupt(id)),
+      Endpoints.rescheduleJob.implement((id, req) => jobs.reschedule(id, req)),
+      Endpoints.runNow.implement(id => jobs.runNow(id)),
       Endpoints.listQueues.implement(_ => engine.queues.infos),
       Endpoints.listHandlers.implement(_ => ZIO.succeed(engine.handlerNames)),
       Endpoints.listTopics.implement(_ => engine.topics.infos),
