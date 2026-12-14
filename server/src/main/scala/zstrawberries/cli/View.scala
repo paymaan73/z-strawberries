@@ -1,0 +1,84 @@
+// How the command line tool shows queues, jobs, timelines and topics.
+package zstrawberries.cli
+
+import zio.json.*
+import zio.json.ast.Json
+import zstrawberries.cli.Table.*
+import zstrawberries.model.*
+
+object View:
+  def queues(list: List[QueueInfo]): String =
+    render(
+      List("QUEUE", "LIMIT", "WHEN FULL", "LANES", "RUNNING", "WAITING", "WAITING PER LANE", "JOBS"),
+      list.map { q =>
+        val c = q.config
+        List(c.name, c.capacity.fold("unbounded")(_.toString), c.strategy.toString, c.partitions.toString,
+          q.running.toString, q.waiting.toString, q.lanes.mkString(" "),
+          q.counts.toList.sortBy(_._1).map((s, n) => s"$s $n").mkString(", "))
+      }
+    )
+
+  def jobs(list: List[Job]): String =
+    render(
+      List("ID", "QUEUE", "HANDLER", "STATUS", "PROGRESS", "KEY", "UPDATED"),
+      list.map(j => List(short(j.id), j.queue, j.handler, j.status.toString, s"${j.progress}%",
+        j.key.getOrElse("-"), date(j.updatedAt)))
+    )
+
+  def job(d: JobDetails): String =
+    val j = d.job
+    val fields = List(
+      "id"       -> j.id,
+      "queue"    -> j.queue,
+      "handler"  -> j.handler,
+      "status"   -> j.status.toString,
+      "progress" -> s"${j.progress}%",
+      "attempts" -> j.attempts.toString,
+      "key"      -> j.key.getOrElse("-"),
+      "payload"  -> j.payload.toList.sortBy(_._1).map((k, v) => s"$k=$v").mkString(" "),
+      "parent"   -> j.parentId.getOrElse("-"),
+      "schedule" -> when(j),
+      "error"    -> j.error.getOrElse("-"),
+      "created"  -> date(j.createdAt),
+      "updated"  -> date(j.updatedAt)
+    ).filterNot((_, v) => v == "-" || v.isEmpty)
+    val head    = fields.map((k, v) => s"${k.padTo(9, ' ')} $v").mkString("\n")
+    val effects = render(List("#", "KIND", "NAME", "TIME", "OK", "UNDO"),
+      d.sideEffects.map(s => List(s.seq.toString, s.kind, s.name, s"${s.durationMs} ms",
+        if s.ok then "yes" else "no", s.undo.toString)))
+    val timeline = if d.timeline.isEmpty then "(none)" else d.timeline.map(event).mkString("\n")
+    val children = render(List("ID", "HANDLER", "STATUS"),
+      d.children.map(c => List(short(c.id), c.handler, c.status.toString)))
+    List(head, s"Side effects\n$effects", s"Timeline\n$timeline") ++
+      Option.when(d.children.nonEmpty)(s"Children\n$children") mkString "\n\n"
+
+  def event(e: TimelineEvent): String =
+    s"${time(e.at)}  ${short(e.jobId)}  ${e.kind.toString.padTo(18, ' ')} ${e.message}"
+
+  def enqueued(j: Job): String =
+    s"${j.id}  ${j.status}${if j.status == JobStatus.Scheduled then s" (${when(j)})" else ""}\n" +
+      s"follow it with: z-strawberries watch ${short(j.id)}"
+
+  def scheduled(list: List[Job]): String =
+    render(List("ID", "QUEUE", "HANDLER", "WHEN"),
+      list.sortBy(_.runAt.getOrElse(Long.MaxValue)).map(j => List(short(j.id), j.queue, j.handler, when(j))))
+
+  def topics(list: List[TopicInfo]): String =
+    render(List("TOPIC", "SUBSCRIBER", "QUEUE", "HANDLER"),
+      list.flatMap(t => t.subscribers.map(s => List(t.name, s.name, s.queue, s.handler))))
+
+  def cluster(text: String): String =
+    text.fromJson[Json.Obj].toOption.fold(text)(_.fields.map((k, v) => s"${k.padTo(13, ' ')} ${plain(v)}").mkString("\n"))
+
+  private def plain(v: Json): String = v match
+    case Json.Str(s) => s
+    case Json.Arr(a) => a.map(plain).mkString(", ")
+    case Json.Null   => "-"
+    case other       => other.toJson
+
+  private def when(j: Job): String =
+    List(
+      j.cron.map(c => s"cron '$c' (UTC)"),
+      j.everySeconds.map(s => s"every $s s"),
+      j.runAt.map(t => s"next ${date(t)}")
+    ).flatten.mkString(", ")

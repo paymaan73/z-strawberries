@@ -14,6 +14,8 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
 | `ZSTRAWBERRIES_API_KEYS` | (none: API open) | comma-separated API keys; when set, the API, `/events` and `/metrics` need `Authorization: Bearer <key>` |
 | `ZSTRAWBERRIES_API_KEYS_FILE` | (none) | file with one API key per line (`#` starts a comment), e.g. a mounted secret; combined with `ZSTRAWBERRIES_API_KEYS` |
+| `ZSTRAWBERRIES_CLUSTER` | (none: single node) | cluster members `id=host:raftPort:httpPort,...`; see [cluster.md](cluster.md) |
+| `ZSTRAWBERRIES_NODE_ID` | (none) | this node's id in `ZSTRAWBERRIES_CLUSTER` |
 | `ZSTRAWBERRIES_DASHBOARD_JS` | `dashboard/target/scala-3.3.7/dashboard-fastopt/main.js` | compiled dashboard served at `/dashboard.js` |
 
 ## Authentication
@@ -32,6 +34,12 @@ compared in constant time. With no keys the API is open and a warning is logged 
 - **Public routes.** `/`, `/dashboard.js`, `/dashboard.css`, the icons, `/docs` and
   `/openapi.json` hold no job data and stay public. The `/fake/...` routes belong to the
   demo handlers.
+
+## Command line
+
+`z-strawberries <command>` runs the command line tool instead of the server; see the README
+or `z-strawberries help`. It talks to the HTTP API, so it can also manage a remote server
+(`--url https://zs.internal`) and, in cluster mode, any node.
 
 ## Running
 
