@@ -17,8 +17,22 @@ object TimelineView:
       span(cls := "when", Format.clockMillis(event.at)),
       span(cls := "since", s"+${Format.duration(event.at - start)}"),
       span(cls := "kind", Format.words(event.kind.toString)),
-      span(cls := "what", event.message)
+      span(cls := "what", linked(event.message))
     )
+
+  // Job ids in a message ("child 2fe73f5b-...", "to fix ...: job e00737e1-...") open that job.
+  private val idPattern = "\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b".r
+
+  private def linked(text: String): List[Node] =
+    var at    = 0
+    val parts = List.newBuilder[Node]
+    idPattern.findAllMatchIn(text).foreach { m =>
+      if m.start > at then parts += span(text.substring(at, m.start))
+      parts += Router.link(Page.JobDetail(m.matched), title := s"Open job ${m.matched}", code(Format.shortId(m.matched)))
+      at = m.end
+    }
+    if at < text.length then parts += span(text.substring(at))
+    parts.result()
 
   // Events are colored by what they mean (the colors are in dashboard.css).
   private def group(kind: EventKind): String =

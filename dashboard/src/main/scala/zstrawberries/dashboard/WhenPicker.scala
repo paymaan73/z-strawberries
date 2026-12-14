@@ -17,7 +17,7 @@ final class WhenPicker(choices: List[When], start: When, zoneAtStart: String = T
   def view: HtmlElement =
     div(
       cls := "when-picker",
-      div(cls := "segmented", choices.map(choice)),
+      div(cls := "segmented", role := "group", aria.label := "When to run", choices.map(choice)),
       child <-- when.signal.map(field),
       when.signal.changes --> (_ => amount.set("")) // a new choice starts empty
     )
@@ -42,33 +42,42 @@ final class WhenPicker(choices: List[When], start: When, zoneAtStart: String = T
       case When.Every => "Repeat"
       case When.Cron  => "Cron"
     button(typ := "button", cls := "seg", cls("on") <-- when.signal.map(_ == w), text,
+      aria.pressed <-- when.signal.map(c => if c == w then "true" else "false"),
       onClick --> (_ => when.set(w)))
 
   private def field(w: When): HtmlElement =
     w match
       case When.Now   => div(small("as soon as a worker is free"))
-      case When.Later => div(Field.number(amount, "seconds, for example 60"), small("seconds from now"))
-      case When.Every => div(Field.number(amount, "seconds, for example 300"), small("runs again every N seconds"))
+      case When.Later =>
+        div(Field.number(amount, "seconds, for example 60").amend(aria.label := "Delay in seconds"),
+          small("seconds from now"))
+      case When.Every =>
+        div(Field.number(amount, "seconds, for example 300").amend(aria.label := "Repeat every N seconds"),
+          small(child.text <-- amount.signal.map(_.trim.toLongOption.filter(_ > 0)
+            .fold("runs again every N seconds")(n => s"runs again every ${Format.every(n)}"))))
       case When.At =>
         div(
           cls := "when-row",
-          input(typ := "datetime-local", controlled(value <-- amount.signal, onInput.mapToValue --> amount)),
+          input(typ := "datetime-local", aria.label := "Date and time",
+            controlled(value <-- amount.signal, onInput.mapToValue --> amount)),
           zonePicker,
           small(child.text <-- zone.signal.map(z => s"the wall clock in $z"))
         )
       case When.Cron =>
         div(
           cls := "when-row",
-          Field.textBox(amount, "0 9 * * 1-5"),
+          Field.textBox(amount, "0 9 * * 1-5").amend(aria.label := "Cron line"),
           zonePicker,
-          small(child.text <-- zone.signal.map(z =>
-            s"minute hour day month weekday, in $z (daylight saving is followed)"))
+          small(child.text <-- amount.signal.combineWith(zone.signal).map((line, z) =>
+            Format.cronWords(line).fold("")(w => s"$w; ") +
+              s"minute hour day month weekday, in $z (daylight saving is followed)"))
         )
 
   private def zonePicker: HtmlElement =
     select(
       cls := "zone",
       title := "Time zone",
+      aria.label := "Time zone",
       controlled(value <-- zone.signal, onChange.mapToValue --> zone),
       TimeZones.all.map(z => option(value := z, if z == TimeZones.local then s"$z (this browser)" else z))
     )

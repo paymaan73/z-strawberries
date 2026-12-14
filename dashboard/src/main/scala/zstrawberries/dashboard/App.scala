@@ -7,6 +7,11 @@ object App:
   def view: HtmlElement =
     div(
       Header.view,
+      // While the live connection is lost, say so on every page; it goes when it is back.
+      child.maybe <-- LiveEvents.connected.signal.map(state => Option.when(state.contains(false))(
+        div(cls := "offline-banner", role := "status",
+          strong("Offline. "), "The server can not be reached; trying again. The numbers on this page may be old.")
+      )),
       // After a 401 the sign-in form replaces the page, so the page stops calling the server.
       mainTag(cls := "page", child <-- Router.page.combineWith(Auth.needed.signal).map {
         case (_, true)     => Auth.view

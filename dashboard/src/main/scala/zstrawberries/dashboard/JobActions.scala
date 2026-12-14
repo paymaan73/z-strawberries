@@ -63,9 +63,8 @@ object JobActions:
       )
     else
       List(
-        button(cls := "button", disabled := working, onClick.mapTo(Action.Delete) --> clicks,
-          if d.job.status == JobStatus.Scheduled then "Cancel and delete" else "Delete"),
-        span(cls := "muted small hint", "Deleting removes the job and its history. Running jobs can not be deleted.")
+        button(cls := "button danger-outline", disabled := working, onClick.mapTo(Action.Delete) --> clicks,
+          if d.job.status == JobStatus.Scheduled then "Cancel and delete" else "Delete")
       )
 
   private def question(action: Action, jobId: String): String =
