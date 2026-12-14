@@ -1,0 +1,119 @@
+# A tiny Ruby client for the z-strawberries HTTP API. Plain Net::HTTP, no gems.
+#
+#   require_relative "z_strawberries"
+#   zs  = ZStrawberries::Client.new("http://localhost:8080")
+#   job = zs.enqueue(queue: "emails", handler: "send_email", payload: { to: "a@b.c" })
+#   zs.job(job["id"])["timeline"]
+require "json"
+require "net/http"
+require "uri"
+
+module ZStrawberries
+  # Any non-2xx answer. `status` is the HTTP status, `message` the server's reason.
+  class Error < StandardError
+    attr_reader :status
+
+    def initialize(status, message)
+      @status = status
+      super("HTTP #{status}: #{message}")
+    end
+  end
+
+  class NotFound < Error; end   # 404: no such job, queue or topic
+  class Conflict < Error; end   # 409: e.g. deleting a running job
+  class Rejected < Error; end   # 429: a full Dropping queue dropped the job
+
+  class Client
+    def initialize(base_url = ENV.fetch("ZSTRAWBERRIES_URL", "http://localhost:8080"))
+      @base = URI(base_url)
+    end
+
+    # Options: key:, delay_seconds:, run_at: (a Time), every_seconds:, cron:
+    def enqueue(queue:, handler:, payload: {}, **options)
+      post("/jobs", request(queue, handler, payload, options))
+    end
+
+    def job(id)
+      get("/jobs/#{id}")
+    end
+
+    def jobs(queue: nil, status: nil, limit: 100)
+      query = URI.encode_www_form({ queue: queue, status: status, limit: limit }.compact)
+      get("/jobs?#{query}")
+    end
+
+    def delete(id)
+      call(Net::HTTP::Delete.new("/jobs/#{id}"))
+    end
+
+    # Stop = interrupt and revert the side effects. Interrupt = keep them.
+    def stop(id)
+      post("/jobs/#{id}/stop")
+    end
+
+    def interrupt(id)
+      post("/jobs/#{id}/interrupt")
+    end
+
+    def publish(topic, payload)
+      post("/topics/#{topic}/publish", { payload: strings(payload) })
+    end
+
+    # a and b are hashes like { queue:, handler:, payload: }
+    def race(a, b)
+      post("/races", { a: request_from(a), b: request_from(b) })
+    end
+
+    def flow(parent, children)
+      post("/flows", { parent: request_from(parent), children: children.map { |c| request_from(c) } })
+    end
+
+    def queues
+      get("/queues")
+    end
+
+    private
+
+    def request_from(hash)
+      options = hash.reject { |k, _| [:queue, :handler, :payload].include?(k) }
+      request(hash[:queue], hash[:handler], hash[:payload] || {}, options)
+    end
+
+    def request(queue, handler, payload, options)
+      body = { queue: queue, handler: handler, payload: strings(payload) }
+      body[:key] = options[:key].to_s if options[:key]
+      body[:delaySeconds] = options[:delay_seconds] if options[:delay_seconds]
+      body[:runAt] = (options[:run_at].to_f * 1000).to_i if options[:run_at]
+      body[:everySeconds] = options[:every_seconds] if options[:every_seconds]
+      body[:cron] = options[:cron] if options[:cron]
+      body
+    end
+
+    # The payload is a map of strings to strings.
+    def strings(hash)
+      hash.map { |k, v| [k.to_s, v.to_s] }.to_h
+    end
+
+    def get(path)
+      call(Net::HTTP::Get.new(path))
+    end
+
+    def post(path, body = nil)
+      req = Net::HTTP::Post.new(path)
+      req.body = JSON.generate(body) if body
+      call(req)
+    end
+
+    def call(req)
+      req["Content-Type"] = "application/json"
+      req["Accept"] = "application/json"
+      res = Net::HTTP.start(@base.host, @base.port) { |http| http.request(req) }
+      data = res.body.to_s.empty? ? nil : JSON.parse(res.body)
+      return data if res.is_a?(Net::HTTPSuccess)
+
+      message = data.is_a?(Hash) ? data["message"] : res.body
+      error = { 404 => NotFound, 409 => Conflict, 429 => Rejected }.fetch(res.code.to_i, Error)
+      raise error.new(res.code.to_i, message)
+    end
+  end
+end
