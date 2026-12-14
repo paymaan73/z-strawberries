@@ -31,6 +31,13 @@ object ApiDocs:
     ("/handlers", "get")            -> Op("Queues", "listHandlers", "List job handler names"),
     ("/topics", "get")              -> Op("Topics", "listTopics", "List hub topics and subscribers"),
     ("/topics/{name}/publish", "post") -> Op("Topics", "publishEvent", "Publish an event to a topic"),
+    ("/topics", "post")             -> Op("Topics", "createTopic", "Create a topic"),
+    ("/topics/{name}", "get")       -> Op("Topics", "getTopic", "Get a topic with its recent jobs"),
+    ("/topics/{name}", "put")       -> Op("Topics", "updateTopic", "Change a topic's description"),
+    ("/topics/{name}", "delete")    -> Op("Topics", "deleteTopic", "Delete a topic"),
+    ("/topics/{name}/subscribers", "post") -> Op("Topics", "addSubscriber", "Add a subscriber"),
+    ("/topics/{name}/subscribers/{subscriber}", "put") -> Op("Topics", "updateSubscriber", "Change a subscriber"),
+    ("/topics/{name}/subscribers/{subscriber}", "delete") -> Op("Topics", "removeSubscriber", "Remove a subscriber"),
     ("/races", "post")              -> Op("Workflows", "startRace", "Race two jobs"),
     ("/flows", "post")              -> Op("Workflows", "startFlow", "Start a flow (parent and children)")
   )
@@ -38,6 +45,7 @@ object ApiDocs:
   private val parameterText = Map(
     "id"     -> "The job id (a UUID), as returned when the job was enqueued.",
     "name"   -> "The topic name.",
+    "subscriber" -> "The subscriber name, unique within its topic.",
     "queue"  -> "Only jobs of this queue.",
     "status" -> "Only jobs in this status: Scheduled, Waiting, Enqueued, Running, Succeeded, Failed, Stopped, Interrupted, Cancelled or Dropped.",
     "limit"  -> "The most jobs to return, newest first. Default 100."
@@ -68,7 +76,7 @@ object ApiDocs:
   private val tags = Json.Arr(
     tag("Jobs", "Enqueue, schedule, inspect, stop, interrupt and delete jobs."),
     tag("Queues", "Queues, their lanes and load, and the job handlers the server knows."),
-    tag("Topics", "The hub: one published event becomes a job for every subscriber."),
+    tag("Topics", "The hub: one published event becomes a job for every subscriber. Topics and subscribers can be created, changed and removed at any time; changes are stored and survive restarts."),
     tag("Workflows", "Races (first to succeed wins) and flows (a parent after its children)."),
     tag("Monitoring", "Live events and Prometheus metrics.")
   )
@@ -100,6 +108,8 @@ object ApiDocs:
 
   private val examples: Map[String, Json] = Map(
     "EnqueueRequest" -> """{"queue": "emails", "handler": "send_email", "payload": {"to": "sara@example.com", "app_id": "shop-7"}, "key": "shop-7"}""".fromJson[Json].toOption.get,
+    "TopicRequest" -> """{"name": "order_paid", "description": "An order was paid in the shop.", "subscribers": [{"name": "receipt", "queue": "emails", "handler": "send_email"}, {"name": "erp", "queue": "webhooks", "handler": "webhook", "extra": {"url": "https://erp.example.com/hooks/orders"}}]}""".fromJson[Json].toOption.get,
+    "SubscriberInfo" -> """{"name": "receipt", "queue": "emails", "handler": "send_email", "extra": {"template": "receipt"}}""".fromJson[Json].toOption.get,
     "PublishRequest" -> """{"payload": {"email": "sara@example.com", "app_id": "shop-7"}}""".fromJson[Json].toOption.get
   )
 

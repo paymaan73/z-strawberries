@@ -34,6 +34,12 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
   def unfinished: UIO[List[Job]] =
     state.get.map(_.jobs.values.filterNot(_.status.isFinished).toList.sortBy(_.createdAt))
 
+  def topics: UIO[Option[List[TopicInfo]]] = state.get.map(_.topics.map(_.values.toList.sortBy(_.name)))
+  def seedTopics(topics: List[TopicInfo]): Task[Unit] =
+    state.update(s => topics.foldLeft(s.seedTopics)(_.saveTopic(_)))
+  def saveTopic(topic: TopicInfo): Task[Unit] = state.update(_.saveTopic(topic))
+  def deleteTopic(name: String): Task[Unit]   = state.update(_.deleteTopic(name))
+
   /** The whole state at once (used by the log store to write a snapshot). */
   def snapshot: UIO[MemoryState] = state.get
 

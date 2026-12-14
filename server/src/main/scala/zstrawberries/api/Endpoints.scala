@@ -62,6 +62,52 @@ object Endpoints:
   val listTopics =
     Endpoint(Method.GET / "topics").out[List[TopicInfo]] ?? Doc.p("Hub topics and subscribers.")
 
+  val getTopic =
+    Endpoint(Method.GET / "topics" / string("name"))
+      .out[TopicDetails]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("One topic with its subscribers and the newest jobs its events created.")
+
+  val createTopic =
+    Endpoint(Method.POST / "topics")
+      .in[TopicRequest]
+      .out[TopicInfo]
+      .outErrors[ApiError](notFound, badRequest, conflict)
+      ?? Doc.p("Create a topic, with or without subscribers. Every queue and handler must exist; 409 if the name is taken.")
+
+  val updateTopic =
+    Endpoint(Method.PUT / "topics" / string("name"))
+      .in[TopicUpdate]
+      .out[TopicInfo]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("Change a topic's description.")
+
+  val deleteTopic =
+    Endpoint(Method.DELETE / "topics" / string("name"))
+      .out[Ack]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("Delete a topic and its subscribers. Jobs its events already created are kept.")
+
+  val addSubscriber =
+    Endpoint(Method.POST / "topics" / string("name") / "subscribers")
+      .in[SubscriberInfo]
+      .out[TopicInfo]
+      .outErrors[ApiError](notFound, badRequest, conflict)
+      ?? Doc.p("Add a subscriber: from now on every event of the topic also becomes a job in its queue.")
+
+  val updateSubscriber =
+    Endpoint(Method.PUT / "topics" / string("name") / "subscribers" / string("subscriber"))
+      .in[SubscriberInfo]
+      .out[TopicInfo]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("Change a subscriber's queue, handler or extra values. The name in the path wins over the body's.")
+
+  val removeSubscriber =
+    Endpoint(Method.DELETE / "topics" / string("name") / "subscribers" / string("subscriber"))
+      .out[TopicInfo]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("Remove a subscriber. Jobs it already created are kept.")
+
   val publish =
     Endpoint(Method.POST / "topics" / string("name") / "publish")
       .in[PublishRequest]
@@ -85,5 +131,6 @@ object Endpoints:
 
   val all = List(
     enqueue, listJobs, getJob, deleteJob, stopJob, interruptJob,
-    listQueues, listHandlers, listTopics, publish, race, flow
+    listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,
+    addSubscriber, updateSubscriber, removeSubscriber, publish, race, flow
   )

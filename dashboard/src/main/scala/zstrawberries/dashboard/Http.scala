@@ -19,6 +19,10 @@ object Http:
     FetchStream.raw.post(url, _.body(body), _.headers(jsonHeader))
       .flatMapSwitch(read[A]).recover(networkError)
 
+  def put[A: JsonDecoder](url: String, body: String): EventStream[Reply[A]] =
+    FetchStream.raw(_.PUT, url, _.body(body), _.headers(jsonHeader))
+      .flatMapSwitch(read[A]).recover(networkError)
+
   def delete[A: JsonDecoder](url: String): EventStream[Reply[A]] =
     FetchStream.raw(_.DELETE, url).flatMapSwitch(read[A]).recover(networkError)
 

@@ -9,6 +9,9 @@ enum LogEntry derives JsonCodec:
   case JobDeleted(id: String)
   case EventAdded(event: TimelineEvent)
   case EffectSaved(effect: SideEffect)
+  case TopicSaved(topic: TopicInfo)   // a topic created or changed (with its subscribers)
+  case TopicDeleted(name: String)
+  case TopicsSeeded(at: Long)         // topics are managed in the log from now on
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -17,10 +20,14 @@ object LogEntry:
     case JobDeleted(id)      => state.deleteJob(id)
     case EventAdded(event)   => state.addEvent(event)
     case EffectSaved(effect) => state.saveEffect(effect)
+    case TopicSaved(topic)   => state.saveTopic(topic)
+    case TopicDeleted(name)  => state.deleteTopic(name)
+    case TopicsSeeded(_)     => state.seedTopics
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
     val jobs    = state.jobs.values.toVector.sortBy(_.updatedAt).iterator.map(JobSaved(_))
     val events  = state.timelines.valuesIterator.flatten.map(EventAdded(_))
     val effects = state.effects.valuesIterator.flatten.map(EffectSaved(_))
-    jobs ++ events ++ effects
+    val topics  = state.topics.iterator.flatMap(all => Iterator(TopicsSeeded(0L)) ++ all.values.map(TopicSaved(_)))
+    topics ++ jobs ++ events ++ effects
