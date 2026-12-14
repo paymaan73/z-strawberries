@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Overview page rebuilt: server status (uptime, version, host, Java, system, data),
+  workers (total, busy, idle, per queue with load), resource usage with 10-minute charts
+  (CPU of the server and the machine, heap memory, threads and garbage collection, log
+  size and disk), and the newest jobs in place with a status filter. New `GET /system`
+  endpoint and `z-strawberries system` command.
 - The strawberry icon in the dashboard header shows the live connection: in color with a
   soft glow while live updates arrive, grey when the server can not be reached (it
   replaces the "Live" label). On stop the server gives open requests 2 s instead of 10,

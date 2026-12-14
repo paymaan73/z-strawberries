@@ -80,6 +80,35 @@ object View:
   def topicDetails(d: TopicDetails): String =
     s"${topic(d.topic)}\n\nRecent jobs\n${jobs(d.jobs)}"
 
+  def system(s: SystemInfo, queues: List[QueueInfo]): String =
+    def bytes(n: Long): String =
+      val units = List("B", "KB", "MB", "GB", "TB")
+      var value = n.toDouble
+      var unit  = 0
+      while value >= 1024 && unit < units.size - 1 do
+        value /= 1024
+        unit += 1
+      if unit == 0 then s"$n B" else f"$value%.1f ${units(unit)}"
+    def pct(x: Double) = f"${x * 100}%.1f%%"
+    val up      = (s.now - s.startedAt) / 1000
+    val uptime  = f"${up / 86400}d ${up % 86400 / 3600}%02dh ${up % 3600 / 60}%02dm"
+    val workers = queues.map(_.config.partitions).sum
+    val busy    = queues.map(q => q.running.min(q.config.partitions)).sum
+    val facts = List(
+      "Server"  -> s"${s.mode}, version ${s.version}, up $uptime",
+      "Host"    -> s"${s.host}, process ${s.pid}",
+      "Java"    -> s.java,
+      "System"  -> s"${s.os}, ${s.cpus} cores",
+      "Workers" -> s"$workers total, $busy busy, ${workers - busy} idle, ${queues.map(_.waiting).sum} jobs waiting",
+      "CPU"     -> (s"${pct(s.current.cpu)} this server, ${pct(s.current.systemCpu)} machine" +
+                     (if s.loadAverage >= 0 then f", load ${s.loadAverage}%.2f" else "")),
+      "Memory"  -> s"heap ${bytes(s.heapUsed)} of ${bytes(s.heapMax)} (committed ${bytes(s.heapCommitted)}), other ${bytes(s.nonHeapUsed)}",
+      "Threads" -> s"${s.threads} live, peak ${s.peakThreads}; GC ${s.gcCount} runs, ${s.gcMillis} ms",
+      "Storage" -> s"log ${bytes(s.dataBytes)} in ${s.dataDir}; disk ${bytes(s.diskFree)} free of ${bytes(s.diskTotal)}"
+    )
+    val width = facts.map(_._1.length).max
+    facts.map((k, v) => s"${k.padTo(width, ' ')}  $v").mkString("\n")
+
   def cluster(text: String): String =
     text.fromJson[Json.Obj].toOption.fold(text)(_.fields.map((k, v) => s"${k.padTo(13, ' ')} ${plain(v)}").mkString("\n"))
 
