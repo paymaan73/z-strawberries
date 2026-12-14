@@ -35,7 +35,7 @@ object Engine:
       jobs         = Jobs(store, queues, scheduler, running, recorder, handlers)
       flows        = Flows(jobs, queues, store, recorder, running, completions)
       races        = Races(jobs, queues, runner, running, store, recorder)
-      topics      <- Topics.make(setup.topics, jobs)
+      topics      <- Topics.make(setup.topics, store, jobs, queues, handlers.names.toSet)
       _           <- queues.startWorkers
       _           <- Recovery.run(store, queues, scheduler, flows, recorder)
     yield Engine(jobs, queues, topics, races, flows, recorder, running, store, handlers.names)

@@ -36,4 +36,5 @@ object Header:
   private def menuOf(page: Page): Page =
     page match
       case Page.JobDetail(_) | Page.Jobs(_, _) => Page.Jobs()
+      case Page.TopicDetail(_)                 => Page.Topics
       case other                               => other

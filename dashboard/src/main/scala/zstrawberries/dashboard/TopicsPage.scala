@@ -1,30 +1,51 @@
-// Topics (the hub): every topic with its subscribers, and a form to publish an event.
-// One event goes to every subscriber, and each one enqueues its own job (fan-out).
+// Topics (the hub): every topic with its subscribers, and a form to create a new one.
+// One published event goes to every subscriber, and each one enqueues its own job.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
-import zstrawberries.model.TopicInfo
+import zstrawberries.model.{TopicInfo, TopicRequest}
 
 object TopicsPage:
   def view: HtmlElement =
-    val topics = Refresh.load(EventStream.unit())(ServerApi.topics)
+    val reloads = EventBus[Unit]()
+    val topics  = Refresh.load(EventStream.merge(EventStream.unit(), reloads.events))(ServerApi.topics)
     div(
       h1("Topics"),
-      p(cls := "lead", "Publish one event: every subscriber turns it into its own job."),
-      child <-- Loaded.view(topics)(all => div(all.map(topicCard)))
+      p(cls := "lead", "Publish one event, and every subscriber of its topic turns it into its own job. Click a topic to change it."),
+      createForm,
+      child <-- Loaded.view(topics) { all =>
+        if all.isEmpty then p(cls := "empty", "No topics yet. Create the first one above.")
+        else div(cls := "cards", all.map(card))
+      }
     )
 
-  private def topicCard(topic: TopicInfo): HtmlElement =
-    div(
-      cls := "card wide",
-      div(
-        cls := "card-head",
-        h2(topic.name),
-        span(cls := "pill", s"${topic.subscribers.size} subscribers")
-      ),
-      table(
-        thead(tr(th("Subscriber"), th("Queue"), th("Handler"))),
-        tbody(topic.subscribers.map(s => tr(td(s.name), td(s.queue), td(s.handler))))
-      ),
-      PublishForm.view(topic.name)
+  private def card(topic: TopicInfo): HtmlElement =
+    Router.link(
+      Page.TopicDetail(topic.name),
+      cls := "card topic-card",
+      div(cls := "card-head", h2(topic.name), span(cls := "pill", Format.plural(topic.subscribers.size, "subscriber"))),
+      p(cls := "muted small", if topic.description.isEmpty then "No description." else topic.description),
+      if topic.subscribers.isEmpty then p(cls := "muted small", "Nobody subscribes: published events create no jobs.")
+      else
+        div(cls := "subs", topic.subscribers.map(s =>
+          span(cls := "sub", strong(s.name), span(cls := "muted", s" to ${s.queue} / ${s.handler}"))))
+    )
+
+  // A new topic needs only a name; subscribers are added on its page.
+  private def createForm: HtmlElement =
+    val name        = Var("")
+    val description = Var("")
+    val sends       = EventBus[Unit]()
+    form(
+      cls := "card inline-form",
+      onSubmit.preventDefault.mapToUnit --> sends,
+      Field("New topic", "letters, digits, _ . -", Field.textBox(name, "order_paid")),
+      Field("Description", "what the event means", Field.textBox(description, "An order was paid")),
+      button(typ := "submit", cls := "button primary", "Create topic"),
+      sends.events.flatMapSwitch(_ => ServerApi.createTopic(TopicRequest(name.now().trim, description.now().trim))) --> {
+        case Left(error) => Toast.error(error)
+        case Right(t) =>
+          Toast.ok(s"Topic ${t.name} created. Add its subscribers.")
+          Router.go(Page.TopicDetail(t.name))
+      }
     )
