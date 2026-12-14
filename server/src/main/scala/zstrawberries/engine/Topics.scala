@@ -17,7 +17,7 @@ final class Topics private (
     store: JobStore,
     jobs: Jobs,
     queues: QueueManager,
-    handlerNames: Set[String],
+    handlerNames: () => Set[String],
     live: Ref.Synchronized[Map[String, Topics.Live]],
     scope: Scope
 ):
@@ -130,7 +130,7 @@ final class Topics private (
     for
       _ <- validName("subscriber", s.name)
       _ <- ZIO.when(queues.config(s.queue).isEmpty)(ZIO.fail(ApiError.NotFound(s"no queue named '${s.queue}'")))
-      _ <- ZIO.unless(handlerNames(s.handler))(ZIO.fail(ApiError.NotFound(s"no handler named '${s.handler}'")))
+      _ <- ZIO.unless(handlerNames()(s.handler))(ZIO.fail(ApiError.NotFound(s"no handler named '${s.handler}'")))
     yield ()
 
   private def unique(subs: List[SubscriberInfo]): IO[ApiError, Unit] =
@@ -174,7 +174,7 @@ object Topics:
 
   /** Starts the topics: the stored ones, or (first start) those of the setup, which are
     * then stored. */
-  def make(setup: List[TopicInfo], store: JobStore, jobs: Jobs, queues: QueueManager, handlerNames: Set[String])
+  def make(setup: List[TopicInfo], store: JobStore, jobs: Jobs, queues: QueueManager, handlerNames: () => Set[String])
       : URIO[Scope, Topics] =
     for
       scope  <- ZIO.scope

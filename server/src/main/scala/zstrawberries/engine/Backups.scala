@@ -29,8 +29,9 @@ final class Backups(
     recorder: Recorder,
     topics: Topics,
     configs: List[QueueConfig],
-    handlerNames: Set[String],
-    restoring: Semaphore
+    handlerNames: () => Set[String],
+    restoring: Semaphore,
+    scripts: ScriptWorkers
 ):
   def backup(queue: Option[String], version: String): IO[ApiError, Backup] =
     for
@@ -40,7 +41,8 @@ final class Backups(
       events  <- ZIO.foreach(jobs)(j => store.timeline(j.id)).map(_.flatten)
       effects <- ZIO.foreach(jobs)(j => store.sideEffects(j.id)).map(_.flatten)
       hub     <- ZIO.when(queue.isEmpty)(topics.infos)
-    yield Backup(1, version, now, queue, configs.filter(c => queue.forall(_ == c.name)), jobs, events, effects, hub)
+      code    <- ZIO.when(queue.isEmpty)(store.scripts)
+    yield Backup(1, version, now, queue, configs.filter(c => queue.forall(_ == c.name)), jobs, events, effects, hub, code)
 
   /** Restores `backup`, or only the part of it in `only` (a queue). */
   def restore(backup: Backup, only: Option[String]): IO[ApiError, RestoreResult] =
@@ -53,8 +55,10 @@ final class Backups(
         _       <- known(scope)
         _       <- ZIO.when(only.isDefined && backup.queue.exists(q => !only.contains(q)))(
                      ZIO.fail(BadRequest(s"this backup is of queue ${backup.queue.get}, not ${only.get}")))
-        _       <- check(jobs)
+        workers  = backup.scripts.filter(_ => scope.isEmpty)
+        _       <- check(jobs, workers.toList.flatten.map(_.name).toSet)
         removed <- clear(scope)
+        _       <- ZIO.foreachDiscard(workers)(scripts.replaceAll)
         _       <- ZIO.foreachParDiscard(jobs)(j => store.save(j).orDie).withParallelism(64)
         events   = backup.timeline.filter(e => ids(e.jobId)).sortBy(_.at)
         effects  = backup.sideEffects.filter(e => ids(e.jobId)).sortBy(e => (e.jobId, e.seq))
@@ -76,9 +80,10 @@ final class Backups(
     ZIO.foreachDiscard(queue)(q =>
       ZIO.when(queues.config(q).isEmpty)(ZIO.fail(NotFound(s"no queue named '$q'"))))
 
-  private def check(jobs: List[Job]): IO[ApiError, Unit] =
+  private def check(jobs: List[Job], restoredScripts: Set[String]): IO[ApiError, Unit] =
+    val known     = handlerNames() ++ restoredScripts
     val noQueue   = jobs.map(_.queue).distinct.filter(q => queues.config(q).isEmpty)
-    val noHandler = jobs.filterNot(_.status.isFinished).map(_.handler).distinct.filterNot(handlerNames)
+    val noHandler = jobs.filterNot(_.status.isFinished).map(_.handler).distinct.filterNot(known)
     ZIO.when(noQueue.nonEmpty)(ZIO.fail(BadRequest(
       s"the backup has jobs in queues this server does not have: ${noQueue.mkString(", ")}"))) *>
       ZIO.when(noHandler.nonEmpty)(ZIO.fail(BadRequest(

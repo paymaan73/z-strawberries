@@ -20,8 +20,8 @@ final class ZioHttpCalls(client: Client) extends HttpCalls:
     yield text
 
 /** Everything handlers get besides the job itself. `baseUrl` points at this server. */
-final case class Tools(http: HttpCalls, appDb: AppDb, baseUrl: String)
+final case class Tools(http: HttpCalls, appDb: AppDb, baseUrl: String, scripts: ScriptConfig = ScriptConfig.off)
 
 object Tools:
-  def layer(baseUrl: String): ZLayer[Client & AppDb, Nothing, Tools] =
-    ZLayer.fromFunction((client: Client, db: AppDb) => Tools(ZioHttpCalls(client), db, baseUrl))
+  def layer(baseUrl: String, scripts: ScriptConfig = ScriptConfig.off): ZLayer[Client & AppDb, Nothing, Tools] =
+    ZLayer.fromFunction((client: Client, db: AppDb) => Tools(ZioHttpCalls(client), db, baseUrl, scripts))

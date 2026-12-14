@@ -50,6 +50,13 @@ object ApiDocs:
     ("/projects/{project}", "get")  -> Op("Projects", "getProject", "Get a project"),
     ("/projects/{project}", "put")  -> Op("Projects", "updateProject", "Change a project's title or queues"),
     ("/projects/{project}", "delete") -> Op("Projects", "deleteProject", "Remove a project and its jobs"),
+    ("/jobs/bulk", "post")          -> Op("Jobs", "enqueueMany", "Enqueue many jobs from a list of payloads"),
+    ("/scripts", "get")             -> Op("Scripts", "listScripts", "List script workers and languages"),
+    ("/scripts", "post")            -> Op("Scripts", "createScript", "Create a script worker"),
+    ("/scripts/{script}", "get")    -> Op("Scripts", "getScript", "Get a script worker with its code"),
+    ("/scripts/{script}", "put")    -> Op("Scripts", "updateScript", "Change a script worker"),
+    ("/scripts/{script}", "delete") -> Op("Scripts", "deleteScript", "Remove a script worker"),
+    ("/scripts/{script}/test", "post") -> Op("Scripts", "testScript", "Run a script once with a payload"),
     ("/races", "post")              -> Op("Workflows", "startRace", "Race two jobs"),
     ("/flows", "post")              -> Op("Workflows", "startFlow", "Start a flow (parent and children)")
   )
@@ -62,7 +69,8 @@ object ApiDocs:
     "status" -> "Only jobs in this status: Scheduled, Waiting, Enqueued, Running, Succeeded, Failed, Stopped, Interrupted, Cancelled or Dropped.",
     "limit"  -> "The most jobs to return, newest first. Default 100.",
     "project" -> "The project name.",
-    "confirm" -> "The project's name again."
+    "confirm" -> "The project's name again.",
+    "script"  -> "The script worker's name (it is also the handler name jobs use)."
   )
 
   private val intro =
@@ -105,6 +113,7 @@ object ApiDocs:
     tag("Workflows", "Races (first to succeed wins) and flows (a parent after its children)."),
     tag("Monitoring", "Server resource usage, live events and Prometheus metrics."),
     tag("Projects", "The organization and its projects. Every project has its own queues, memory, jobs, topics and log; in a cluster its own leader."),
+    tag("Scripts", "Script workers: job handlers written in JavaScript, Python or Ruby from the dashboard, the command line or the API. A script reads the payload as JSON on stdin and writes progress, checkpoints and an error code as lines on stdout. Off unless the server runs with ZSTRAWBERRIES_SCRIPTS=on."),
     tag("Backup", "Save the whole state (or one queue) as a file and bring it back exactly.")
   )
 

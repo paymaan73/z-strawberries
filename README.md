@@ -43,6 +43,8 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | Area | What you get |
 |---|---|
 | **Organization and projects** | A server belongs to one organization, fixed when the image is built or the server starts (`ZSTRAWBERRIES_ORG`). The organization has projects, created, changed and removed at run time from the dashboard, the API or the command line. Every project is isolated: its own queues, workers, memory, jobs, topics, backups and log. Pick the project with `/projects/<name>/...`, the `X-Project` header, `--project`, or the dashboard's project picker. |
+| **Script workers** | Write a job handler in JavaScript, Python or Ruby in the dashboard, the command line or the API, test it with a payload, and save it: jobs, topics and retry rules use it at once, like handlers in the server's code. The script reads the payload on stdin and reports progress, checkpoints and error codes on stdout; stop and timeouts kill it. Stored in the project's log, replicated in a cluster, part of a backup. Off unless the server runs with `ZSTRAWBERRIES_SCRIPTS=on`. |
+| **Import from a file** | Turn a CSV or JSON file into one job per row (send a welcome email to 2,000 people): an overview first (rows, columns, how full each column is, duplicates, values that do not look like email addresses), then pick the queue, the handler, a partition key column, a start time and a period to spread the jobs over. With a key prefix, importing the same file again adds nothing. |
 | **Queues** | Bounded or unbounded queues. When a bounded queue is full: `BackPressure` (the caller waits), `Dropping` (reject the new job with 429) or `Sliding` (drop the oldest waiting job). |
 | **Partitions** | Each queue has N lanes. Jobs with the same key (for example `app_id`) run in order, one at a time; different keys run in parallel. A queue can take the key from a payload field automatically. |
 | **Stop and revert** | `POST /jobs/{id}/stop` interrupts the job and undoes its recorded side effects in reverse order. Every undo and its result appear in the timeline. |
@@ -57,7 +59,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Resume where it failed** | `ctx.step(name)` saves each finished step with the job. A retry, or a run after a crash or restart, skips the saved steps and goes on from the one that failed, so a card is never charged twice. `ctx.checkpoint` saves any value (rows imported so far). |
 | **Idempotency** | `idempotencyKey` on enqueue: the same key returns the same job, also under concurrent requests. `ctx.idempotencyKey(step)` gives a stable key per job and step for outside APIs (an `Idempotency-Key` header). Fix and follow-up jobs are idempotent too. |
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
-| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `reschedule`, `run-now`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). Enqueue with `--idempotency-key` and `--retry` rules. The same commands run in the dashboard's Console. |
+| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `import` (a CSV or JSON file), `scripts`, `script create/test`, `stop`, `interrupt`, `delete`, `reschedule`, `run-now`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). Enqueue with `--idempotency-key` and `--retry` rules. The same commands run in the dashboard's Console. |
 | **Console** | A terminal in the dashboard: type the command line tool's commands (`jobs --status Failed`, `enqueue ...`, `reschedule ...`, `watch`) and get the same output. Only the tool's commands run, never a shell; history, Tab completion, and job ids you can click. Also `POST /console` for scripts. |
 | **Dashboard** | An E Ink look: paper and ink, high contrast, flat, no motion; color only where it means something (green succeeded, red failed, blue running, teal scheduled, ochre waiting). A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON (with retry rules and an idempotency key). Each job shows its retry rules, the rule that matched its last error and its saved progress. A Console page runs the command line tool in the browser. |
 | **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. An API reference at `/docs` with no outside scripts: every call with its parameters, body fields and responses, samples in curl, JavaScript and Python, and a form to try it on the server. |
@@ -97,6 +99,14 @@ the worker in the middle of a step. z-strawberries is built around that moment:
   <tr>
     <td colspan="2"><img src="docs/screenshots/projects.png" alt="Organization and projects"><br>
       <sub><b>Organization and projects:</b> the organization set at build or start, every project with its jobs and queues, open a project (the picker in the header switches the whole dashboard), change its queues, remove it, or create a new one with its queues.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/workers.png" alt="Script workers"><br>
+      <sub><b>Script workers:</b> write a job handler in JavaScript, Python or Ruby, start from a template, test it with a payload and see its output, then save it: jobs use it by name at once.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/import.png" alt="Import jobs from a file"><br>
+      <sub><b>Import from a file:</b> drop a CSV or JSON file, read what is in it (columns, empty cells, repeated rows, bad email addresses), then enqueue one job per row now, at a time, or spread over a period.</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/screenshots/backup.png" alt="Backup"><br>
@@ -238,6 +248,66 @@ creates them with their queues, changes their queues and removes them.
 | `POST /projects` | create a project with its queues |
 | `PUT /projects/{name}` | new title and/or replace its queues (a queue with unfinished jobs stays) |
 | `DELETE /projects/{name}?confirm={name}` | remove a project with its jobs, topics and log |
+
+### Script workers and importing jobs
+
+A job handler does not have to be in the server's code. Write it as a script in the
+dashboard (**Workers**), the command line or the API, in JavaScript (`node`), Python
+(`python3`) or Ruby (`ruby`):
+
+```python
+# send_welcome.py: one welcome email per job
+import json, os, sys
+p = json.load(sys.stdin)                    # the job's payload
+if not p.get("email"):
+    print("error_code: no_email")           # retry rules can match this code
+    sys.exit(1)
+print(f"sending to {p['email']} with key {os.environ.get('EMAIL_API_KEY', '-')[:4]}...")
+print("progress: 100")
+```
+
+The script gets the payload as JSON on stdin (and in `$ZS_PAYLOAD`), with `$ZS_JOB_ID`,
+`$ZS_QUEUE`, `$ZS_ATTEMPT` and `$ZS_CHECKPOINTS`, and the server's own environment (for API
+keys). It talks back with lines on stdout: `progress: N`, `checkpoint: key=value` (a retry
+gets them back) and `error_code: CODE`; every other line goes to the job's timeline. Exit
+code 0 is success. Stopping the job, or its timeout, kills the process.
+
+```bash
+z-strawberries script create send-welcome --file send_welcome.py --description "Welcome email"
+z-strawberries script test send-welcome name=Sara email=sara@example.com
+z-strawberries enqueue emails send-welcome name=Sara email=sara@example.com
+```
+
+Then send it to everyone in a file, one job per row. Without `--yes` the command shows an
+overview of the file and what it would do:
+
+```bash
+z-strawberries import people.csv --queue emails --handler send-welcome --spread 3600 --once welcome-dec
+# CSV file: 2000 row(s), 3 column(s), 1 duplicate(s)
+# COLUMN  FILLED     DISTINCT  SAMPLES
+# name    2000/2000  1987      Sara, Ali, Mina
+# email   1998/2000  1997      sara@example.com, ali@example.com, ...
+# warning: 2 row(s) have no email
+# 2000 job(s) into emails, handler send-welcome, starting now, spread over 3600 s (about 33.3 a minute), once (keys welcome-dec-N).
+z-strawberries import people.csv --queue emails --handler send-welcome --spread 3600 --once welcome-dec --yes
+```
+
+The dashboard's **Import** page does the same with a dropped file: the overview, the first
+rows, then the queue, handler, key column, start time and spread. `--at "2026-12-31 09:00"`
+or `--delay SEC` start later; `--key-field` takes each job's partition key from a column;
+`--once PREFIX` makes a repeated import add nothing.
+
+Scripts run code that API callers send, so the server runs them only with
+`ZSTRAWBERRIES_SCRIPTS=on`; turn on API keys too. The programs are `node`, `python3` and `ruby`
+on the server's `PATH` (or `ZSTRAWBERRIES_NODE`, `_PYTHON`, `_RUBY`). See
+[docs/operations.md](docs/operations.md).
+
+| Call | What it does |
+|---|---|
+| `GET /scripts` | script workers, whether scripts are on, the languages found |
+| `POST /scripts`, `GET/PUT/DELETE /scripts/{name}` | create, read, change, remove a script worker |
+| `POST /scripts/{name}/test` | run it once with a payload (or unsaved code) and get its output |
+| `POST /jobs/bulk` | one job per payload: now, at a time, or spread over a period |
 
 ### Backup and restore
 
