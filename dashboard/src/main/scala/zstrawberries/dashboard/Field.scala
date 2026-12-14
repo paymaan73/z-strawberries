@@ -16,6 +16,19 @@ object Field:
       controlled(value <-- text, onInput.mapToValue --> text)
     )
 
+  /** A search box: the text follows every key press. */
+  def search(text: Var[String], example: String): HtmlElement =
+    input(
+      typ := "search",
+      placeholder := example,
+      controlled(value <-- text, onInput.mapToValue --> text)
+    )
+
+  /** A number box. */
+  def number(text: Var[String], example: String): HtmlElement =
+    input(typ := "number", minAttr := "1", placeholder := example,
+      controlled(value <-- text, onInput.mapToValue --> text))
+
   /** A multi-line text box (for JSON). */
   def textBlock(text: Var[String], lines: Int): HtmlElement =
     textArea(rows := lines, controlled(value <-- text, onInput.mapToValue --> text))
@@ -25,5 +38,7 @@ object Field:
     select(
       onChange.mapToValue --> chosen,
       option(value := "", empty),
-      children <-- options.map(_.map(name => option(value := name, name)))
+      // The chosen entry stays selected when the list is redrawn (it arrives later).
+      children <-- options.map(_.map(name => option(value := name, name))),
+      value <-- chosen.signal.combineWith(options).map(_._1)
     )
