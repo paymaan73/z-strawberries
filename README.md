@@ -251,7 +251,7 @@ def sync_user():
 ### Go
 
 ```go
-import zs "github.com/paymaan73/z-srawberries/clients/go"
+import zs "github.com/paymaan73/z-strawberries/clients/go"
 
 client := zs.New("http://localhost:8080") // or "" for $ZSTRAWBERRIES_URL
 client.APIKey = os.Getenv("ZSTRAWBERRIES_API_KEY") // the default; shown for clarity
