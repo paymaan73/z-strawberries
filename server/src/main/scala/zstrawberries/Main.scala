@@ -1,4 +1,5 @@
 // Starts z-strawberries: log store, engine, demo handlers, HTTP API, dashboard and metrics.
+// With ZSTRAWBERRIES_CLUSTER set it starts one node of a Raft cluster instead (see cluster/).
 package zstrawberries
 
 import zio.*
@@ -6,6 +7,7 @@ import zio.http.*
 import zio.metrics.connectors.MetricsConfig
 import zio.metrics.connectors.prometheus
 import zstrawberries.api.*
+import zstrawberries.cluster.*
 import zstrawberries.engine.*
 import zstrawberries.examples.*
 import zstrawberries.store.LogStore
@@ -15,29 +17,61 @@ object Main extends ZIOAppDefault:
 
   override val bootstrap = Logging.layer(config.logLevel)
 
-  val app =
+  // The routes every node serves itself: docs, dashboard files and the demo's fake services.
+  private def localRoutes(fake: FakeWorld) =
+    ApiRoutes.docs ++ StaticRoutes.routes(config.dashboardJs) ++ fake.routes
+
+  private val warnIfOpen =
+    if config.apiKeys.nonEmpty then ZIO.logInfo(s"API keys: ${config.apiKeys.size}")
+    else ZIO.logWarning("No API keys set: anyone who can reach this port can use " +
+      "the API. Set ZSTRAWBERRIES_API_KEYS or ZSTRAWBERRIES_API_KEYS_FILE.")
+
+  /** One server that owns all jobs, stored in the append-only log under the data dir. */
+  val single =
     for
       engine <- ZIO.service[Engine]
-      db     <- ZIO.service[AppDb]
-      fake   <- FakeWorld.make(db)
+      fake   <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
       locked  = ApiAuth.protect(config.apiKeys)(ApiRoutes.routes(engine) ++ LiveRoutes.routes(engine))
-      routes  = locked ++ ApiRoutes.docs ++ StaticRoutes.routes(config.dashboardJs) ++ fake.routes
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
-      _      <- if config.apiKeys.nonEmpty then ZIO.logInfo(s"API keys: ${config.apiKeys.size}")
-                else ZIO.logWarning("No API keys set: anyone who can reach this port can use " +
-                  "the API. Set ZSTRAWBERRIES_API_KEYS or ZSTRAWBERRIES_API_KEYS_FILE.")
-      _      <- Server.serve(routes)
+      _      <- warnIfOpen
+      _      <- Server.serve(locked ++ localRoutes(fake))
     yield ()
 
-  def run =
-    app.provide(
+  /** One node of a cluster: Raft replicates every change; only the leader runs jobs. */
+  def clustered(nodeId: String, members: String) =
+    for
+      cluster <- ZIO.fromEither(ClusterConfig.parse(nodeId, members)).mapError(IllegalArgumentException(_))
+      node    <- RaftNode.make(cluster, config.dataDir, config.keepFinished)
+      tools   <- ZIO.service[Tools]
+      fake    <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
+      setup    = DemoSetup.setup(config.baseUrl)
+      leader  <- LeaderEngine.make(node, setup, tools, config.batchSize, config.store.batchWait)
+      locked   = ApiAuth.protect(config.apiKeys)(ClusterRoutes.routes(node, leader) ++ LiveRoutes.metrics)
+      peers    = cluster.peers.map(_.id).mkString(", ")
+      _       <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}")
+      _       <- warnIfOpen
+      _       <- Server.serve(locked ++ localRoutes(fake))
+    yield ()
+
+  private val common =
+    ZLayer.make[Server & Client & AppDb & Tools & prometheus.PrometheusPublisher](
       Server.defaultWithPort(config.port),
       Client.default,
       AppDb.layer,
       Tools.layer(config.baseUrl),
-      LogStore.layer(config.store),
-      Engine.layer(DemoSetup.setup(config.baseUrl)),
       prometheus.publisherLayer,
       prometheus.prometheusLayer,
       ZLayer.succeed(MetricsConfig(1.second))
     )
+
+  def run =
+    (config.nodeId, config.cluster) match
+      case (Some(id), Some(members)) => ZIO.scoped(clustered(id, members)).provide(common)
+      case (None, None) =>
+        single.provide(
+          common,
+          LogStore.layer(config.store),
+          Engine.layer(DemoSetup.setup(config.baseUrl))
+        )
+      case _ => ZIO.fail(IllegalArgumentException(
+        "set both ZSTRAWBERRIES_NODE_ID and ZSTRAWBERRIES_CLUSTER, or neither"))

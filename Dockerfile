@@ -11,5 +11,5 @@ ENV ZSTRAWBERRIES_DATA_DIR=/data \
     ZSTRAWBERRIES_PORT=8080
 # The append-only log (segments + snapshots) lives here: mount it to keep jobs.
 VOLUME /data
-EXPOSE 8080
+EXPOSE 8080 9090
 CMD ["/app/bin/z-strawberries", "-J-Xmx512m"]
