@@ -95,7 +95,7 @@ the worker in the middle of a step. z-strawberries is built around that moment:
   </tr>
   <tr>
     <td colspan="2"><img src="docs/images/backup.png" alt="Backup"><br>
-      <sub><b>Backup and restore:</b> download everything or one queue; pick a backup file, see what is in it, restore all of it or one queue.</sub></td>
+      <sub><b>Backup and restore:</b> pick everything or one queue as tiles and download; drop a backup file to see its jobs by status and history, compare each queue with the server now, read what the restore will do, then restore all of it or one queue.</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/images/console.png" alt="Console"><br>
@@ -213,9 +213,19 @@ curl -o backup.json localhost:8080/backup               # the same over HTTP
 curl -X POST localhost:8080/restore -H 'Content-Type: application/json' --data-binary @backup.json
 ```
 
-Or use the **Backup** page of the dashboard: download everything or one queue, then pick a
-file to see what is in it (jobs by status, events, side effects, topics) and restore all of
-it or one of its queues.
+Or use the **Backup** page of the dashboard:
+
+- **Create a backup.** Every queue is a tile with its job count, a bar of its jobs by
+  status and its state now (running, unfinished, failed). Pick one, or Everything; the
+  summary shows what the file will contain and its name. Backups downloaded in this browser
+  are listed (only their summary is kept, never the file).
+- **Restore from a backup.** Drop a file (or click to choose one). The page shows the file
+  (size, when it was made, server version, whole server or one queue), its jobs, unfinished
+  jobs, events, side effects and topics, and a bar of its jobs by status. A table compares
+  every queue in the backup with the server now; pick the whole backup or one queue. A
+  notice says what the restore will do with the numbers of now (jobs removed, running jobs
+  interrupted, jobs brought back, run again and scheduled, topics replaced or kept). Tick
+  that you understand, restore, and see the result.
 
 A restore makes the server (or the queue) exactly as it was in the backup:
 
