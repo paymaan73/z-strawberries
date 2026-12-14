@@ -24,6 +24,10 @@ object LiveRoutes:
       }
     )
 
+  /** GET /system: answered by the node itself, also in a cluster. */
+  def system(monitor: SystemMonitor): Routes[Any, Response] =
+    Routes(Endpoints.system.implement(_ => monitor.info))
+
   val metrics: Routes[PrometheusPublisher, Response] =
     Routes(
       Method.GET / "metrics" -> handler {
