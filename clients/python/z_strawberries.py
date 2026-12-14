@@ -41,12 +41,20 @@ class Client:
         self.timeout = timeout
 
     def enqueue(self, queue, handler, payload=None, key=None, delay_seconds=None,
-                run_at=None, every_seconds=None, cron=None, run_at_local=None, time_zone=None):
+                run_at=None, every_seconds=None, cron=None, run_at_local=None, time_zone=None,
+                idempotency_key=None, retry=None):
         """Enqueue or schedule a job. `run_at` is a datetime or epoch seconds;
         `run_at_local` a wall-clock time like "2026-12-31 09:30" in `time_zone`
-        (like "Asia/Tehran", also used for `cron`; default UTC)."""
-        return self._post("/jobs", _request(queue, handler, payload, key, delay_seconds,
-                                            run_at, every_seconds, cron, run_at_local, time_zone))
+        (like "Asia/Tehran", also used for `cron`; default UTC). The same
+        `idempotency_key` again returns the same job. `retry` is a list of rules by
+        error code, like [{"error": "card_declined", "action": "Fail"}]."""
+        body = _request(queue, handler, payload, key, delay_seconds,
+                        run_at, every_seconds, cron, run_at_local, time_zone)
+        if idempotency_key is not None:
+            body["idempotencyKey"] = str(idempotency_key)
+        if retry:
+            body["retry"] = list(retry)
+        return self._post("/jobs", body)
 
     def reschedule(self, job_id, delay_seconds=None, run_at=None, run_at_local=None,
                    every_seconds=None, cron=None, time_zone=None):

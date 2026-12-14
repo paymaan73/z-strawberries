@@ -12,7 +12,9 @@ final class Jobs(
     scheduler: JobScheduler,
     running: RunningJobs,
     recorder: Recorder,
-    handlers: Handlers
+    handlers: Handlers,
+    completions: Completions,
+    once: Semaphore // enqueues with an idempotency key, one at a time
 ):
   /** Checks the request and builds the job (not stored yet). */
   def build(req: EnqueueRequest): IO[ApiError, Job] =
@@ -23,6 +25,8 @@ final class Jobs(
       _   <- ZIO.when(handlers.get(req.handler).isEmpty)(
                ZIO.fail(BadRequest(s"no handler named '${req.handler}'"))
              )
+      _   <- ZIO.fromEither(RetryPolicy.check(req.retry, req.queue, queues.config(_).isDefined,
+               handlers.get(_).isDefined)).mapError(BadRequest(_))
       job <- JobFactory.fromRequest(withKey(req)).mapError(BadRequest(_))
     yield job
 
@@ -32,8 +36,38 @@ final class Jobs(
     if req.key.isDefined then req
     else req.copy(key = field.flatMap(req.payload.get))
 
+  /** Enqueues (or schedules) a job. With an idempotency key that a job already has, that
+    * job is returned and nothing new is enqueued. */
   def enqueue(req: EnqueueRequest): IO[ApiError, Job] =
-    build(req).flatMap { job =>
+    req.idempotencyKey.map(_.trim).filter(_.nonEmpty) match
+      case None => build(req).flatMap(submit)
+      case Some(key) =>
+        once.withPermit(store.byIdempotencyKey(key).flatMap {
+          case Some(existing) => ZIO.succeed(existing)
+          case None           => build(req).flatMap(submit)
+        })
+
+  /** Enqueues a job and returns a promise of its end (used to wait for a fix job). */
+  def enqueueAndWatch(req: EnqueueRequest): IO[ApiError, (Job, Promise[String, Unit])] =
+    def watched(job: Job) =
+      for
+        promise <- completions.watch(job.id)
+        latest  <- store.get(job.id).map(_.getOrElse(job))
+        // It may have ended before we watched it: then answer now.
+        _       <- ZIO.when(latest.status.isFinished)(
+                     if latest.status == JobStatus.Succeeded then promise.succeed(())
+                     else promise.fail(s"${latest.id} ${latest.status}${latest.error.fold("")(e => s": $e")}"))
+      yield (latest, promise)
+    req.idempotencyKey.map(_.trim).filter(_.nonEmpty) match
+      case Some(key) =>
+        once.withPermit(store.byIdempotencyKey(key).flatMap {
+          case Some(existing) => watched(existing)
+          case None => build(req).flatMap(job => completions.watch(job.id) *> submit(job).flatMap(watched))
+        })
+      case None => build(req).flatMap(job => completions.watch(job.id) *> submit(job).flatMap(watched))
+
+  private def submit(job: Job): IO[ApiError, Job] =
+    {
       if job.status == JobStatus.Scheduled then
         store.save(job).orDie *> scheduler.schedule(job).as(job)
       else

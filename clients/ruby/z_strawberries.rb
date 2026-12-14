@@ -34,7 +34,10 @@ module ZStrawberries
 
     # Options: key:, delay_seconds:, run_at: (a Time), every_seconds:, cron:,
     # run_at_local: ("2026-12-31 09:30", a wall-clock time), time_zone: ("Asia/Tehran",
-    # for run_at_local and cron; default UTC)
+    # for run_at_local and cron; default UTC), idempotency_key: (the same key returns the
+    # same job), retry: (rules by error code, like
+    # [{ error: "user_not_found", action: "FixThenRetry", maxAttempts: 3,
+    #    followUp: { queue: "default", handler: "create_customer" } }])
     def enqueue(queue:, handler:, payload: {}, **options)
       post("/jobs", request(queue, handler, payload, options))
     end
@@ -99,6 +102,8 @@ module ZStrawberries
     def request(queue, handler, payload, options)
       body = { queue: queue, handler: handler, payload: strings(payload) }
       body[:key] = options[:key].to_s if options[:key]
+      body[:idempotencyKey] = options[:idempotency_key].to_s if options[:idempotency_key]
+      body[:retry] = options[:retry] if options[:retry]
       body.merge(timing(options))
     end
 
