@@ -22,3 +22,13 @@ object TimeZones:
       day = "2-digit", hour = "2-digit", minute = "2-digit", hourCycle = "h23")
     try new js.Date(millis.toDouble).asInstanceOf[js.Dynamic].toLocaleString("sv-SE", options).asInstanceOf[String]
     catch case _: Throwable => Format.dateTime(millis)
+
+  /** This browser's zone at that moment, short: "CET", "EST" or "GMT+3:30". */
+  def short(millis: Long): String =
+    try
+      val options = js.Dynamic.literal(timeZoneName = "short")
+      val parts = js.Dynamic.newInstance(js.Dynamic.global.Intl.DateTimeFormat)("en-US", options)
+        .formatToParts(new js.Date(millis.toDouble)).asInstanceOf[js.Array[js.Dynamic]]
+      parts.find(_.selectDynamic("type").asInstanceOf[String] == "timeZoneName")
+        .map(_.selectDynamic("value").asInstanceOf[String]).getOrElse(local)
+    catch case _: Throwable => local

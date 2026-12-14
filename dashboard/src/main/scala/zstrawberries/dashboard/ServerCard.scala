@@ -11,7 +11,7 @@ object ServerCard:
       div(cls := "panel-head", h2("Server"), span(cls := "pill", info.mode)),
       dl(
         cls := "facts",
-        fact("Uptime", s"${Format.span(info.now - info.startedAt)} (since ${Format.dateTime(info.startedAt)})"),
+        fact("Uptime", s"${Format.span(info.now - info.startedAt)} (since ${Format.stamp(info.startedAt)})"),
         fact("Version", info.version),
         fact("Host", s"${info.host}, process ${info.pid}"),
         fact("Java", info.java),

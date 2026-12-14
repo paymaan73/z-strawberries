@@ -18,7 +18,16 @@ object TopicPage:
     val ctx     = Ctx(name, reloads.writer, queues, handlers)
     div(
       p(cls := "crumbs", Router.link(Page.Topics, "Topics"), " / ", code(name)),
-      child <-- Loaded.view(details)(d => body(d, ctx)),
+      child <-- details.map {
+        case None              => Loaded.placeholder(160)
+        case Some(Right(d))    => body(d, ctx)
+        case Some(Left(error)) =>
+          Loaded.problem(error,
+            title = if error.startsWith("No topic") then "Topic not found" else "This topic can not be shown",
+            note = "It may have been deleted, or the address may be mistyped.",
+            back = Some(Page.Topics -> "Back to topics"),
+            retry = () => ctx.reload.onNext(()))
+      },
       child <-- recent.map(_.fold(emptyNode)(d => jobs(d.jobs)))
     )
 
@@ -39,7 +48,7 @@ object TopicPage:
       div(
         cls := "title-row",
         h1(t.name, " ", span(cls := "pill", Format.plural(t.subscribers.size, "subscriber"))),
-        button(cls := "button", "Delete topic", onClick --> (_ => deleteTopic(t.name)))
+        button(cls := "button danger-outline", "Delete topic", onClick --> (_ => deleteTopic(t.name)))
       ),
       DescriptionEditor.view(t, ctx.reload),
       sectionTag(
@@ -49,15 +58,12 @@ object TopicPage:
         if t.subscribers.isEmpty then p(cls := "empty", "No subscribers: published events create no jobs. Add one below.")
         else
           table(
-            thead(tr(th("Name"), th("Queue"), th("Handler"), th("Extra values"), th(""))),
+            thead(tr(th("Name"), th("Queue"), th("Handler"), th("Extra values"), th(span(cls := "sr-only", "Actions")))),
             tbody(t.subscribers.map(s => SubscriberRow.view(s, ctx)))
           ),
         SubscriberForm.view(ctx)
       ),
-      sectionTag(
-        h2("Publish an event"),
-        PublishForm.view(t.name)
-      ),
+      sectionTag(PublishForm.view(t.name))
     )
 
   private def deleteTopic(name: String): Unit =
@@ -102,7 +108,7 @@ object TopicPage:
                     case Right(_)    => Toast.ok("Description saved."); reload.onNext(())
                 }(unsafeWindowOwner)
               },
-              Field.textBox(text, "what the event means"),
+              Field.textBox(text, "what the event means").amend(aria.label := "Description"),
               button(typ := "submit", cls := "button primary", "Save"),
               button(typ := "button", cls := "button", "Cancel", onClick --> (_ => editing.set(false)))
             )
@@ -122,25 +128,27 @@ object TopicPage:
               td(s.handler),
               td(cls := "wrap", if s.extra.isEmpty then span(cls := "muted", "-")
                 else span(cls := "payload", s.extra.toList.sortBy(_._1).map((k, v) => span(cls := "kv", code(k), " ", v)))),
-              td(
+              td(div(
                 cls := "row-actions",
-                button(cls := "button tiny", typ := "button", "Edit", onClick --> (_ => editing.set(true))),
-                button(cls := "button tiny", typ := "button", "Remove", onClick --> { _ =>
+                button(cls := "button tiny", typ := "button", "Edit", aria.label := s"Edit subscriber ${s.name}",
+                  onClick --> (_ => editing.set(true))),
+                button(cls := "button tiny danger-outline", typ := "button", "Remove",
+                  aria.label := s"Remove subscriber ${s.name}", onClick --> { _ =>
                   if dom.window.confirm(s"Remove subscriber ${s.name}? Jobs it created are kept.") then
                     ServerApi.unsubscribe(ctx.topic, s.name).foreach(report(ctx, s"Subscriber ${s.name} removed."))(unsafeWindowOwner)
                 })
-              )
+              ))
             )
           case true =>
             val queue   = Var(s.queue)
             val handler = Var(s.handler)
-            val extra   = KeyValues.Editor(s.extra.toList.sortBy(_._1))
+            val extra   = KeyValues.Editor(s.extra.toList.sortBy(_._1), "Extra value")
             List(
               td(strong(s.name)),
-              td(Field.choice(queue, ctx.queues, "queue")),
-              td(Field.choice(handler, ctx.handlers, "handler")),
+              td(Field.choice(queue, ctx.queues, "queue").amend(aria.label := "Queue")),
+              td(Field.choice(handler, ctx.handlers, "handler").amend(aria.label := "Handler")),
               td(extra.view),
-              td(
+              td(div(
                 cls := "row-actions",
                 button(cls := "button tiny primary", typ := "button", "Save", onClick --> { _ =>
                   val changed = SubscriberInfo(s.name, queue.now(), handler.now(), extra.values)
@@ -150,7 +158,7 @@ object TopicPage:
                   }(unsafeWindowOwner)
                 }),
                 button(cls := "button tiny", typ := "button", "Cancel", onClick --> (_ => editing.set(false)))
-              )
+              ))
             )
         }
       )
@@ -160,11 +168,14 @@ object TopicPage:
       val name    = Var("")
       val queue   = Var("")
       val handler = Var("")
-      val extra   = KeyValues.Editor(Nil)
+      val extra   = KeyValues.Editor(Nil, "Extra value")
       val sends   = EventBus[Unit]()
+      val error   = Var(Option.empty[String]) // the server's answer, until the next edit
       form(
         cls := "card form add-sub",
         onSubmit.preventDefault.mapToUnit --> sends,
+        onInput --> (_ => error.set(None)),
+        onChange --> (_ => error.set(None)),
         h2("Add a subscriber"),
         div(
           cls := "three",
@@ -172,10 +183,17 @@ object TopicPage:
           Field("Queue", "where its jobs wait", Field.choice(queue, ctx.queues, "choose a queue")),
           Field("Handler", "the code that runs its jobs", Field.choice(handler, ctx.handlers, "choose a handler"))
         ),
-        div(cls := "field", span(cls := "field-caption", "Extra values (optional)"), extra.view,
+        Field.group("Extra values (optional)", extra.view,
           small("added to every event's payload, for example a webhook url")),
-        button(typ := "submit", cls := "button primary", "Add subscriber"),
+        div(
+          cls := "form-end",
+          button(typ := "submit", cls := "button primary", "Add subscriber"),
+          child.maybe <-- error.signal.map(_.map(text => span(cls := "message error", role := "alert", text)))
+        ),
         sends.events.flatMapSwitch { _ =>
           ServerApi.subscribe(ctx.topic, SubscriberInfo(name.now().trim, queue.now(), handler.now(), extra.values))
-        } --> report(ctx, "Subscriber added.")
+        } --> {
+          case Left(problem) => error.set(Some(problem))
+          case ok            => report(ctx, "Subscriber added.")(ok)
+        }
       )

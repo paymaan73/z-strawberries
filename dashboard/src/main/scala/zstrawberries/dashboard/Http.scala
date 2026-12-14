@@ -20,7 +20,7 @@ object Http:
     FetchStream.raw.get(url).flatMapSwitch { response =>
       EventStream.fromJsPromise(response.text()).map { body =>
         if response.status == 401 then Auth.needed.set(true)
-        if response.ok then Right(body) else Left(s"${response.status}: ${messageOf(body)}")
+        if response.ok then Right(body) else Left(problem(response.status, body))
       }
     }.recover(networkError)
 
@@ -41,13 +41,22 @@ object Http:
     EventStream.fromJsPromise(response.text()).map { text =>
       if response.status == 401 then Auth.needed.set(true)
       if response.ok then text.fromJson[A]
-      else Left(s"${response.status}: ${messageOf(text)}")
+      else Left(problem(response.status, text))
     }
 
   // The API's errors look like {"message":"job 42 is running; stop or interrupt it first"}.
   private def messageOf(text: String): String =
     text.fromJson[Map[String, String]].toOption.flatMap(_.get("message")).getOrElse(text)
 
+  /** The message shown when the server can not be reached at all. */
+  val offline = "Can not reach the server. Check that it is running, then try again."
+
+  // The server's own words, starting with a capital; a server error says that it is one.
+  private def problem(status: Int, text: String): String =
+    val message = messageOf(text).trim
+    val said    = if message.isEmpty then s"The server answered with code $status." else message.capitalize
+    if status >= 500 then s"The server had a problem: $said" else said
+
   // The server is down or unreachable: show it instead of failing the stream.
   private val networkError: PartialFunction[Throwable, Option[Reply[Nothing]]] =
-    case error => Some(Left(s"the server did not answer (${error.getMessage})"))
+    case _ => Some(Left(offline))

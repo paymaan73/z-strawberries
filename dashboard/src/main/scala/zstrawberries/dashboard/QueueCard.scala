@@ -40,7 +40,7 @@ object QueueCard:
     List(
       Option.when(config.capacity.isDefined)(whenFull(config.strategy)),
       Some(if config.maxAttempts == 1 then "no retries" else s"up to ${config.maxAttempts} attempts"),
-      Some(s"timeout ${config.timeoutSeconds} s"),
+      Some(s"timeout ${Format.seconds(config.timeoutSeconds.toLong)}"),
       config.keyField.map(field => s"ordered by $field")
     ).flatten.mkString(", ")
 

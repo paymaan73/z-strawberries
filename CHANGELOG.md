@@ -45,6 +45,11 @@ All notable changes to this project are documented here. The format follows
 - Demo: a `billing` queue with `bill_customer` and `create_customer` showing every rule.
 
 ### Changed
+- Dashboard usability: works on phones (header, tables as cards, timeline), every control
+  has a label and a focus ring, errors appear under the field they are about and stay until
+  closed, danger actions look the same everywhere, times say their zone, readable not-found
+  and offline pages, the Backup drop zone works with the keyboard, the console's Tab only
+  completes commands, and loading placeholders keep the layout still.
 - The API reference at `/docs` is our own page instead of Swagger UI: every call with its
   parameters, body fields and responses, samples in curl, JavaScript and Python, a form to
   try it with an API key and a project, and the objects. It loads nothing from outside.

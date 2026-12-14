@@ -36,15 +36,23 @@ object TopicsPage:
     val name        = Var("")
     val description = Var("")
     val sends       = EventBus[Unit]()
+    val error       = Var(Option.empty[String]) // the server's answer, until the next edit
     form(
       cls := "card inline-form",
       onSubmit.preventDefault.mapToUnit --> sends,
-      Field("New topic", "letters, digits, _ . -", Field.textBox(name, "order_paid")),
-      Field("Description", "what the event means", Field.textBox(description, "An order was paid")),
+      onInput --> (_ => error.set(None)),
+      Field("New topic", "letters, digits, _ . -",
+        Field.textBox(name, "for example invoice_sent").amend(
+          aria.invalid <-- error.signal.map(e => if e.isDefined then "true" else "false"),
+          aria.describedBy <-- error.signal.map(e => if e.isDefined then "new-topic-error" else "")))
+        .amend(child.maybe <-- error.signal.map(_.map(text =>
+          span(cls := "message error field-error", idAttr := "new-topic-error", role := "alert", text)))),
+      Field("Description", "what the event means", Field.textBox(description, "for example an invoice was sent")),
       button(typ := "submit", cls := "button primary", "Create topic"),
       sends.events.flatMapSwitch(_ => ServerApi.createTopic(TopicRequest(name.now().trim, description.now().trim))) --> {
-        case Left(error) => Toast.error(error)
+        case Left(problem) => error.set(Some(problem))
         case Right(t) =>
+          error.set(None)
           Toast.ok(s"Topic ${t.name} created. Add its subscribers.")
           Router.go(Page.TopicDetail(t.name))
       }

@@ -52,7 +52,6 @@ object Format:
     val spaced = name.replaceAll("([a-z])([A-Z])", "$1 $2")
     spaced.headOption.fold("")(first => first.toString + spaced.drop(1).toLowerCase)
 
-  /** "1 attempt", "3 attempts" */
   /** 1536 -> "1.5 KB"; binary units, one decimal. */
   def bytes(n: Long): String =
     val units = List("B", "KB", "MB", "GB", "TB")
@@ -71,20 +70,54 @@ object Format:
   /** The first 8 characters of a job id are enough to tell jobs apart on screen. */
   def shortId(id: String): String = id.take(8)
 
-  /** How often a job runs. The server reads cron expressions in UTC. */
-  /** The next run on this browser's clock, and on the job's zone's clock when that differs. */
+  /** 2026-12-14 14:05:09 GMT+1: a date and time on this browser's clock, with its zone. */
+  def stamp(millis: Long): String = s"${dateTime(millis)} ${TimeZones.short(millis)}"
+
+  /** The next run on the job's zone's clock, and on this browser's clock when that differs. */
   def nextRun(job: Job): String =
     job.runAt.fold("-") { at =>
-      val here = dateTime(at)
       job.timeZone.filter(z => z != TimeZones.local) match
-        case Some(z) => s"$here (${TimeZones.wallClock(at, z)} $z)"
-        case None    => here
+        case Some(z) => s"${TimeZones.wallClock(at, z)} $z (${dateTime(at)} your time)"
+        case None    => s"${dateTime(at)} your time"
     }
 
+  /** How often a job runs: "every hour", "cron 0 9 * * 1-5 (weekdays at 09:00, UTC)". */
   def repeats(job: Job): String =
     (job.everySeconds, job.cron) match
-      case (Some(seconds), _) => s"every $seconds s"
-      case (_, Some(cron))    => s"cron $cron (${job.timeZone.getOrElse("UTC")})"
+      case (Some(seconds), _) => s"every ${every(seconds)}"
+      case (_, Some(cron))    =>
+        val zone = job.timeZone.getOrElse("UTC")
+        s"cron $cron (${cronWords(cron).fold(zone)(w => s"$w, $zone")})"
       case _                  => "once"
+
+  /** 3600 -> "hour", 300 -> "5 min", 90 -> "90 s", 172800 -> "2 days". */
+  def every(seconds: Long): String =
+    if seconds > 0 && seconds % 86400 == 0 then (if seconds == 86400 then "day" else s"${seconds / 86400} days")
+    else if seconds > 0 && seconds % 3600 == 0 then (if seconds == 3600 then "hour" else s"${seconds / 3600} hours")
+    else if seconds >= 60 && seconds % 60 == 0 then (if seconds == 60 then "minute" else s"${seconds / 60} min")
+    else if seconds < 120 then s"$seconds s"
+    else span(seconds * 1000)
+
+  /** 600 -> "10 min", 45 -> "45 s". */
+  def seconds(n: Long): String = if n < 60 then s"$n s" else span(n * 1000)
+
+  /** The common cron lines in words; None for the others. */
+  def cronWords(cron: String): Option[String] =
+    def num(t: String) = t.toIntOption
+    cron.trim.split("\\s+").toList match
+      case List(m, h, "*", "*", day) if num(m).isDefined && num(h).isDefined =>
+        val at = s"${two(h.toDouble)}:${two(m.toDouble)}"
+        day match
+          case "*"         => Some(s"every day at $at")
+          case "1-5"       => Some(s"weekdays at $at")
+          case "0,6" | "6,0" => Some(s"weekends at $at")
+          case d if num(d).exists(n => n >= 0 && n <= 7) => Some(s"${dayNames(d.toInt % 7)}s at $at")
+          case _           => None
+      case List(m, "*", "*", "*", "*") if num(m).isDefined => Some(s"every hour at minute ${m.toInt}")
+      case List(s"*/$n", "*", "*", "*", "*") if num(n).isDefined => Some(s"every ${n.toInt} min")
+      case List("*", "*", "*", "*", "*") => Some("every minute")
+      case _ => None
+
+  private val dayNames = Vector("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
 
   private def two(n: Double): String = "%02d".format(n.toInt)
