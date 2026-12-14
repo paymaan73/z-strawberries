@@ -1,12 +1,38 @@
-// Shows data that comes from the server: "Loading...", the error, or the real view.
+// Shows data that comes from the server: a grey placeholder while it loads, the error with
+// a way forward, or the real view.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
+import org.scalajs.dom
 
 object Loaded:
-  def view[A](data: Signal[Option[Reply[A]]])(render: A => HtmlElement): Signal[HtmlElement] =
+  def view[A](data: Signal[Option[Reply[A]]], height: Int = 120)(render: A => HtmlElement): Signal[HtmlElement] =
     data.map {
-      case None               => p(cls := "muted", "Loading...")
-      case Some(Left(error))  => p(cls := "message error", error)
+      case None               => placeholder(height)
+      case Some(Left(error))  => problem(error)
       case Some(Right(value)) => render(value)
     }
+
+  /** A grey block in the size of what is coming, so the page does not jump when it arrives. */
+  def placeholder(height: Int): HtmlElement =
+    div(cls := "skeleton", aria.busy := true, minHeight := s"${height}px", span(cls := "skeleton-text", "Loading..."))
+
+  /** An error: what went wrong, in words, and buttons to go on. */
+  def problem(error: String, title: String = "", note: String = "", back: Option[(Page, String)] = None,
+      retry: () => Unit = () => dom.window.location.reload()): HtmlElement =
+    val heading =
+      if error == Http.offline then "Can not reach the server"
+      else if title.nonEmpty then title
+      else "Something went wrong"
+    div(
+      cls := "error-state",
+      role := "alert",
+      strong(cls := "error-title", heading),
+      p(error),
+      Option.when(note.nonEmpty && error != Http.offline)(p(cls := "muted", note)),
+      div(
+        cls := "actions",
+        button(typ := "button", cls := "button", "Try again", onClick --> (_ => retry())),
+        back.map((page, text) => Router.link(page, cls := "button", text))
+      )
+    )
