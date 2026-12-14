@@ -1,0 +1,56 @@
+// A JobStore that keeps everything in memory AND appends every change to a log on disk.
+package zstrawberries.store
+
+import zio.*
+import zstrawberries.model.*
+import zstrawberries.store.LogEntry.*
+
+final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock: Semaphore)
+    extends JobStore:
+
+  // Change memory and put the log entry in line as one step, so the log has the
+  // same order as memory. Returns the promise that completes after the fsync.
+  private def change(inMemory: UIO[Unit], entry: LogEntry): UIO[Promise[Throwable, Unit]] =
+    lock.withPermit(inMemory *> writer.offer(entry))
+
+  def save(job: Job): Task[Unit] = change(memory.update(job), JobSaved(job)).flatMap(_.await)
+  def update(job: Job): UIO[Unit] = change(memory.update(job), JobSaved(job)).unit
+  def delete(id: String): Task[Unit] =
+    change(memory.delete(id).orDie, JobDeleted(id)).flatMap(_.await)
+
+  def addEvent(event: TimelineEvent): UIO[Unit] =
+    change(memory.addEvent(event), EventAdded(event)).unit
+
+  def saveSideEffect(effect: SideEffect): UIO[Unit] =
+    change(memory.saveSideEffect(effect), EffectSaved(effect)).unit
+
+  // Every read is served from memory.
+  def get(id: String): UIO[Option[Job]] = memory.get(id)
+  def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]] =
+    memory.list(queue, status, limit)
+  def children(parentId: String): UIO[List[Job]]       = memory.children(parentId)
+  def timeline(id: String): UIO[List[TimelineEvent]]   = memory.timeline(id)
+  def sideEffects(id: String): UIO[List[SideEffect]]   = memory.sideEffects(id)
+  def unfinished: UIO[List[Job]]                       = memory.unfinished
+
+object LogStore:
+  /** Replays the files in the data dir, then starts the batch writer. */
+  def make(config: LogStoreConfig): ZIO[Scope, Throwable, LogStore] =
+    val files = SegmentFiles(config.dir)
+    for
+      replay  <- Replay.run(files, config.keepFinished)
+      _       <- ZIO.logInfo(
+                   s"log replayed: ${replay.goodLines} lines, ${replay.badLines} bad, " +
+                     s"${replay.state.jobs.size} jobs in memory"
+                 )
+      memory  <- Ref.make(replay.state).map(InMemoryStore(_))
+      first   <- files.open(replay.lastFile + 1)
+      current <- Ref.make(first)
+      _       <- ZIO.addFinalizer(current.get.map(_.close()))
+      appender = SegmentAppender(files, config, memory, current)
+      writer  <- BatchWriter.make(config.batchSize, config.batchWait)(appender.appendBatch)
+      lock    <- Semaphore.make(1)
+    yield LogStore(memory, writer, lock)
+
+  def layer(config: LogStoreConfig): ZLayer[Any, Throwable, JobStore] =
+    ZLayer.scoped(make(config))
