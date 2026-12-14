@@ -81,6 +81,45 @@ object Cli:
         )
     }
 
+  /** One console line, run on this server: the same commands and output as the command
+    * line tool. Only these commands run (no shell); --url is ignored, the calls go to
+    * `self` with the server's key, behind the same API key check as every other call. */
+  def console(line: String, self: String, serverKey: Option[String]): URIO[Client, ConsoleResponse] =
+    words(line) match
+      case Left(problem) => ZIO.succeed(ConsoleResponse(problem, 2))
+      case Right(all) =>
+        val args                   = all.dropWhile(_ == "z-strawberries")
+        val (options, flags, cmd)  = parse(args)
+        if cmd.headOption.contains("watch") then
+          ZIO.succeed(ConsoleResponse("watch streams events; the dashboard console runs it itself", 2))
+        else
+          ZIO.serviceWithZIO[Client] { client =>
+            command(CliApi(self, serverKey, client), cmd, options - "url", flags.contains("json"))
+              .fold(e => ConsoleResponse(e.message, e.code), out => ConsoleResponse(out, 0))
+          }
+
+  /** Splits a line into words like a shell: "a b" and 'a b' are one word, \ escapes. */
+  def words(line: String): Either[String, List[String]] =
+    val out     = List.newBuilder[String]
+    val word    = StringBuilder()
+    var inWord  = false
+    var quote   = Option.empty[Char]
+    var escaped = false
+    line.foreach { c =>
+      if escaped then { word += c; escaped = false; inWord = true }
+      else if c == '\\' && !quote.contains('\'') then escaped = true
+      else if quote.contains(c) then quote = None
+      else if quote.isDefined then word += c
+      else if c == '"' || c == '\'' then { quote = Some(c); inWord = true }
+      else if c.isWhitespace then
+        if inWord then { out += word.result(); word.clear(); inWord = false }
+      else { word += c; inWord = true }
+    }
+    if quote.isDefined then Left(s"missing closing ${quote.get}")
+    else
+      if inWord || escaped then out += word.result()
+      Right(out.result())
+
   private def command(api: CliApi, words: List[String], o: Map[String, String], json: Boolean) =
     def raw(text: IO[CliError, String])(pretty: String => IO[CliError, String]) =
       if json then text else text.flatMap(pretty)

@@ -26,3 +26,4 @@ object App:
       case Page.TopicDetail(n) => TopicPage.view(n)
       case Page.Scheduled     => ScheduledPage.view
       case Page.Enqueue       => EnqueuePage.view
+      case Page.Console       => ConsolePage.view
