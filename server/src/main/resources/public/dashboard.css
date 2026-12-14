@@ -188,13 +188,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--pale);
 /* Friendlier pages: live state, notices, toasts, search, payload editor */
 .top .new-job { padding: 6px 14px; color: white; }
 .top .new-job:hover { text-decoration: none; }
-.live { font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
-  padding: 2px 10px; border-radius: 999px; }
-.live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.live.on { color: #23804A; background: #E0F4E8; }
-.live.on::before { animation: pulse 2s infinite; }
-.live.off { color: #A86A00; background: #FFF0D2; }
-@keyframes pulse { 50% { opacity: 0.3; } }
 
 .section-title { margin: 8px 0 12px; }
 a.tile, a.card { color: inherit; text-decoration: none; transition: box-shadow 0.15s, transform 0.15s; }
@@ -267,3 +260,13 @@ a.tile:hover, a.card:hover { box-shadow: 0 4px 14px rgba(212, 47, 71, 0.12); tra
 td select { min-width: 140px; }
 @media (max-width: 860px) { .three { grid-template-columns: 1fr; } .inline-form.plain input { min-width: 0; } }
 .add-sub h2, section .add-sub h2 { margin-top: 0; }
+
+/* The strawberry is the live indicator: in color with a soft glow while live updates
+   arrive, black and white when the server can not be reached. */
+.brand img { transition: filter 0.4s, opacity 0.4s; }
+.brand img.live { animation: glow 2.4s ease-in-out infinite; }
+.brand img.offline { filter: grayscale(1); opacity: 0.55; }
+@keyframes glow {
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(232, 70, 91, 0)); }
+  50% { filter: drop-shadow(0 0 6px rgba(232, 70, 91, 0.75)); }
+}

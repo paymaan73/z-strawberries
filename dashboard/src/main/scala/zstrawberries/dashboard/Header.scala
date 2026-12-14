@@ -1,5 +1,5 @@
-// The bar at the top: the strawberry icon, the name, the links to the pages, whether
-// live updates work, and the "New job" button.
+// The bar at the top: the strawberry icon (in color while live updates work, grey when the
+// server is out of reach), the name, the links to the pages, and the "New job" button.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
@@ -15,19 +15,26 @@ object Header:
   def view: HtmlElement =
     headerTag(
       cls := "top",
-      a(cls := "brand", href := "#/", img(src := "/icon.svg", alt := ""), "z-strawberries"),
+      a(
+        cls := "brand", href := "#/",
+        img(
+          src := "/icon.svg", alt := "",
+          cls <-- LiveEvents.connected.signal.map(state => if state.contains(true) then "live" else "offline"),
+          title <-- LiveEvents.connected.signal.map {
+            case Some(true) => "Live: this page updates by itself"
+            case _          => "Not connected to the server; trying again"
+          }
+        ),
+        "z-strawberries",
+        // The header keeps one live connection of its own, so the icon shows the
+        // connection on every page.
+        LiveEvents.watched --> Observer.empty
+      ),
       navTag(menu.map((page, text) => menuLink(page, text))),
-      child <-- LiveEvents.connected.signal.map(live),
       a(cls := "docs", href := "/docs", target := "_blank", "API docs"),
       Router.link(Page.Enqueue, cls := "button primary new-job", "New job"),
       Option.when(Auth.signedIn)(button(cls := "button signout", onClick --> (_ => Auth.signOut()), "Sign out"))
     )
-
-  private def live(state: Option[Boolean]): Node =
-    state match
-      case Some(true)  => span(cls := "live on", title := "This page updates by itself", "Live")
-      case Some(false) => span(cls := "live off", title := "Lost the server; trying again", "Reconnecting")
-      case None        => emptyNode
 
   // The link of the page we are on is highlighted. A job's page belongs to "Jobs".
   private def menuLink(page: Page, text: String): HtmlElement =
