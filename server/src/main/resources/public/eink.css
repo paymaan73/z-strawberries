@@ -1,8 +1,9 @@
 /* The look of the dashboard: a color E Ink monitor. Paper and ink, high contrast, flat (no
    shadows, gradients or motion, which E Ink shows badly), sharp lines, and a few muted inks
    that carry meaning: green for succeeded, red for failed, blue for running, teal for
-   scheduled, ochre for waiting. dashboard.css has the layout; this file the look. */
-html {
+   scheduled, ochre for waiting. dashboard.css has the layout; this file the look.
+   html:root outranks the :root of dashboard.css, so these colors win. */
+html:root {
   --paper: #F2F0EA;
   --sheet: #FAF9F5;
   --ink: #141414;
@@ -161,3 +162,9 @@ html .bk-drop-icon, html .bk-icon { background: var(--tint); color: var(--ink); 
 
 /* The console stays a terminal, in E Ink's dark mode: light ink on near black. */
 html .console { background: #1A1A19; color: #ECEAE3; border: 1px solid var(--ink); border-radius: 4px; }
+
+/* Segmented filters: the chosen one is solid ink. */
+html .segmented { border: 1px solid var(--ink); border-radius: 4px; }
+html .seg { background: var(--sheet); color: var(--ink); border-right: 1px solid var(--ink); }
+html .seg.on { background: var(--ink); color: var(--sheet); }
+html .chart .area { fill: none; }
