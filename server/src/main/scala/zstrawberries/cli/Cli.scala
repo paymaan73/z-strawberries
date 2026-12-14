@@ -30,10 +30,21 @@ object Cli:
       |
       |Server
       |  queues                                      queues, lanes and job counts
-      |  topics                                      hub topics and their subscribers
-      |  publish TOPIC [k=v ...]                     publish an event to a topic
       |  handlers                                    job handler names
       |  cluster                                     this node's role in a cluster
+      |
+      |Topics (the hub: one event, one job per subscriber)
+      |  topics                                      all topics and their subscribers
+      |  topic NAME                                  one topic and the newest jobs it created
+      |  topic create NAME [--description TEXT]      create a topic
+      |  topic describe NAME TEXT                    change its description
+      |  topic delete NAME                           delete it and its subscribers
+      |  subscribe TOPIC NAME QUEUE HANDLER [k=v ...]
+      |                                              add a subscriber (k=v: extra payload values)
+      |  resubscribe TOPIC NAME QUEUE HANDLER [k=v ...]
+      |                                              change a subscriber
+      |  unsubscribe TOPIC NAME                      remove a subscriber
+      |  publish TOPIC [k=v ...]                     publish an event to a topic
       |
       |ID may be the first characters of a job id, as shown by `jobs`.
       |The server is $ZSTRAWBERRIES_URL (default http://localhost:8080). The API key is
@@ -83,6 +94,27 @@ object Cli:
         raw(api.get("/jobs?status=Scheduled&limit=100000"))(t => api.as[List[Job]](t).map(View.scheduled))
       case "topics" :: Nil =>
         raw(api.get("/topics"))(t => api.as[List[TopicInfo]](t).map(View.topics))
+      case "topic" :: "create" :: name :: Nil =>
+        val req = TopicRequest(name, o.getOrElse("description", ""))
+        raw(api.post("/topics", req.toJson))(t => api.as[TopicInfo](t).map(i => s"topic ${i.name} created; add subscribers with: z-strawberries subscribe ${i.name} NAME QUEUE HANDLER"))
+      case "topic" :: "describe" :: name :: text =>
+        raw(api.put(topicPath(name), TopicUpdate(text.mkString(" ")).toJson))(t => api.as[TopicInfo](t).map(View.topic))
+      case "topic" :: "delete" :: name :: Nil =>
+        raw(api.delete(topicPath(name)))(t => api.as[Ack](t).map(_.message))
+      case "topic" :: name :: Nil =>
+        raw(api.get(topicPath(name)))(t => api.as[TopicDetails](t).map(View.topicDetails))
+      case "subscribe" :: topic :: name :: queue :: handler :: pairs =>
+        payload(pairs).flatMap { extra =>
+          raw(api.post(s"${topicPath(topic)}/subscribers", SubscriberInfo(name, queue, handler, extra).toJson))(t =>
+            api.as[TopicInfo](t).map(View.topic))
+        }
+      case "resubscribe" :: topic :: name :: queue :: handler :: pairs =>
+        payload(pairs).flatMap { extra =>
+          raw(api.put(s"${topicPath(topic)}/subscribers/${enc(name)}", SubscriberInfo(name, queue, handler, extra).toJson))(t =>
+            api.as[TopicInfo](t).map(View.topic))
+        }
+      case "unsubscribe" :: topic :: name :: Nil =>
+        raw(api.delete(s"${topicPath(topic)}/subscribers/${enc(name)}"))(t => api.as[TopicInfo](t).map(View.topic))
       case "publish" :: topic :: pairs =>
         payload(pairs).flatMap { p =>
           raw(api.post(s"/topics/$topic/publish", PublishRequest(p).toJson))(t =>
@@ -106,6 +138,9 @@ object Cli:
         yield ""
       case other =>
         ZIO.fail(CliError(s"unknown command: ${other.mkString(" ")}\n\n$usage", code = 2))
+
+  private def enc(text: String): String = java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+  private def topicPath(name: String): String = s"/topics/${enc(name)}"
 
   // Stop or interrupt, then show the job with its side effects (what was undone or kept).
   private def action(api: CliApi, id: String, verb: String, json: Boolean) =

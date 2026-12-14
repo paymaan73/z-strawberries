@@ -25,3 +25,14 @@ trait JobStore:
 
   /** Jobs that still have work to do: used for crash recovery on start. */
   def unfinished: UIO[List[Job]]
+
+  /** The hub topics, or None if they were never stored (a new data dir). */
+  def topics: UIO[Option[List[TopicInfo]]]
+
+  /** Stores the first set of topics: from now on topics come from the store. */
+  def seedTopics(topics: List[TopicInfo]): Task[Unit]
+
+  /** Saves a new or changed topic and waits until it is stored. */
+  def saveTopic(topic: TopicInfo): Task[Unit]
+
+  def deleteTopic(name: String): Task[Unit]

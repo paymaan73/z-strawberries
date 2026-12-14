@@ -25,7 +25,20 @@ answer `401`.
 | GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status | |
 | GET | `/handlers` | Names of all registered handlers | |
 | GET | `/topics` | Hub topics and their subscribers | |
+| POST | `/topics` | Create a topic (`TopicRequest`: name, description, subscribers) | 400, 404, 409 |
+| GET | `/topics/{name}` | One topic and the newest jobs its events created | 404 |
+| PUT | `/topics/{name}` | Change its description (`TopicUpdate`) | 404 |
+| DELETE | `/topics/{name}` | Delete a topic and its subscribers; its jobs are kept | 404 |
+| POST | `/topics/{name}/subscribers` | Add a subscriber (`SubscriberInfo`: name, queue, handler, extra) | 400, 404, 409 |
+| PUT | `/topics/{name}/subscribers/{subscriber}` | Change a subscriber's queue, handler or extra values | 400, 404 |
+| DELETE | `/topics/{name}/subscribers/{subscriber}` | Remove a subscriber | 404 |
 | POST | `/topics/{name}/publish` | Publish an event to every subscriber of a topic | 404 |
+
+Topics are managed at run time. Every change is written to the log (or replicated, in a
+cluster), so it survives a restart. On the first start with an empty data dir the server
+stores the topics of its setup; from then on the log is the truth, so a deleted setup topic
+stays deleted. A subscriber's job gets the event's payload plus its `extra` values and
+`topic` and `subscriber`.
 | POST | `/races` | Start two jobs as a race | 404, 400 |
 | POST | `/flows` | Create a parent job with child jobs | 404, 400 |
 | GET | `/events` | Live timeline events (Server-Sent Events); `?job=ID` for one job | |
