@@ -15,6 +15,15 @@ object Http:
   def get[A: JsonDecoder](url: String): EventStream[Reply[A]] =
     FetchStream.raw.get(url).flatMapSwitch(read[A]).recover(networkError)
 
+  /** The answer as text, not decoded (a backup is saved as it came). */
+  def text(url: String): EventStream[Reply[String]] =
+    FetchStream.raw.get(url).flatMapSwitch { response =>
+      EventStream.fromJsPromise(response.text()).map { body =>
+        if response.status == 401 then Auth.needed.set(true)
+        if response.ok then Right(body) else Left(s"${response.status}: ${messageOf(body)}")
+      }
+    }.recover(networkError)
+
   def post[A: JsonDecoder](url: String, body: String): EventStream[Reply[A]] =
     FetchStream.raw.post(url, _.body(body), _.headers(jsonHeader))
       .flatMapSwitch(read[A]).recover(networkError)

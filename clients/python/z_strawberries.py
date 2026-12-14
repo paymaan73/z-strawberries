@@ -98,6 +98,14 @@ class Client:
     def queues(self):
         return self._call("GET", "/queues")
 
+    def backup(self, queue=None):
+        """The whole state (or one queue's) as a dict; keep it with json.dump."""
+        return self._call("GET", "/backup" + ("?" + urllib.parse.urlencode({"queue": queue}) if queue else ""))
+
+    def restore(self, backup, queue=None):
+        """Makes the server (or one queue) exactly as in `backup` (a dict from backup())."""
+        return self._post("/restore" + ("?" + urllib.parse.urlencode({"queue": queue}) if queue else ""), backup)
+
     def _post(self, path, body=None):
         return self._call("POST", path, body)
 

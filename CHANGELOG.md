@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Backup and restore: `GET /backup` (the whole server or `?queue=`) and `POST /restore`
+  bring back the exact state: every job in any status with its timeline, side effects and
+  saved steps, and the hub topics. Unfinished jobs go on by themselves; running ones after
+  their last saved step. A Backup page in the dashboard, `backup` and `restore --yes` on
+  the command line, and `ZSTRAWBERRIES_MAX_BODY_MB` for large backups.
+- Node.js client (`clients/node`): one file, no dependencies, with an example; the Ruby,
+  Python and Go clients can back up and restore too.
 - Console page in the dashboard: run the command line tool's commands in the browser, with
   history, Tab completion, clickable job ids and live `watch`. `POST /console` runs one
   command on the server (only the tool's commands, never a shell).
@@ -26,6 +33,8 @@ All notable changes to this project are documented here. The format follows
 - Demo: a `billing` queue with `bill_customer` and `create_customer` showing every rule.
 
 ### Changed
+- The `import_users` demo handler saves each row as a step and writes with an upsert, so a
+  job that runs again (after a crash or a restore) does not insert a row twice.
 - Retries are driven by retry rules; without a rule a queue retries every error with its
   `maxAttempts` and `backoffMillis`, as before.
 - Time zones for schedules: `timeZone` (IANA name) for cron lines and the new
