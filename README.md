@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/overview.png" width="900" alt="z-strawberries dashboard">
+  <img src="docs/screenshots/overview.png" width="900" alt="z-strawberries dashboard">
 </p>
 
 ---
@@ -71,47 +71,47 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/job-running.png" alt="A running job"><br>
+    <td width="50%"><img src="docs/screenshots/job-running.png" alt="A running job"><br>
       <sub><b>A running job:</b> live progress, every SQL insert with its undo pending, Stop or Interrupt.</sub></td>
-    <td width="50%"><img src="docs/images/job-stopped-reverted.png" alt="A stopped job"><br>
+    <td width="50%"><img src="docs/screenshots/job-stopped-reverted.png" alt="A stopped job"><br>
       <sub><b>After Stop:</b> what happened in one sentence, every side effect undone, newest first.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/jobs.png" alt="Jobs"><br>
+    <td><img src="docs/screenshots/jobs.png" alt="Jobs"><br>
       <sub><b>Jobs:</b> search, filter by queue and status, errors in the list, updated live.</sub></td>
-    <td><img src="docs/images/jobs-failed.png" alt="Failed jobs"><br>
+    <td><img src="docs/screenshots/jobs-failed.png" alt="Failed jobs"><br>
       <sub><b>Failed jobs:</b> one click from the overview; the filter is in the address, so it can be shared.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/flow.png" alt="Flow"><br>
+    <td><img src="docs/screenshots/flow.png" alt="Flow"><br>
       <sub><b>Flows:</b> a parent job, its children, and why it failed.</sub></td>
-    <td><img src="docs/images/scheduled.png" alt="Scheduled"><br>
+    <td><img src="docs/screenshots/scheduled.png" alt="Scheduled"><br>
       <sub><b>Scheduled:</b> delayed, recurring and cron jobs in any time zone; reschedule or run now.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/enqueue.png" alt="New job"><br>
+    <td><img src="docs/screenshots/enqueue.png" alt="New job"><br>
       <sub><b>New job:</b> pick queue and handler, fill the payload as fields, run now, later, repeated or on cron.</sub></td>
-    <td><img src="docs/images/topics.png" alt="Topics"><br>
+    <td><img src="docs/screenshots/topics.png" alt="Topics"><br>
       <sub><b>Hub topics:</b> add, change and remove subscribers, publish an event, see the jobs it created.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/images/projects.png" alt="Organization and projects"><br>
+    <td colspan="2"><img src="docs/screenshots/projects.png" alt="Organization and projects"><br>
       <sub><b>Organization and projects:</b> the organization set at build or start, every project with its jobs and queues, open a project (the picker in the header switches the whole dashboard), change its queues, remove it, or create a new one with its queues.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/images/backup.png" alt="Backup"><br>
+    <td colspan="2"><img src="docs/screenshots/backup.png" alt="Backup"><br>
       <sub><b>Backup and restore:</b> pick everything or one queue as tiles and download; drop a backup file to see its jobs by status and history, compare each queue with the server now, read what the restore will do, then restore all of it or one queue.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/images/console.png" alt="Console"><br>
+    <td colspan="2"><img src="docs/screenshots/console.png" alt="Console"><br>
       <sub><b>Console:</b> the command line tool in the browser; click a job id to open it, watch live events, Ctrl+C to stop.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/images/job-retry.png" alt="Retry rules and saved progress"><br>
+    <td colspan="2"><img src="docs/screenshots/job-retry.png" alt="Retry rules and saved progress"><br>
       <sub><b>Retry rules and saved progress:</b> user_not_found ran create_customer and tried again; network_error was retried and resumed at the receipt step, so the card was charged once.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/images/api-docs.png" alt="API reference"><br>
+    <td colspan="2"><img src="docs/screenshots/api-docs.png" alt="API reference"><br>
       <sub><b>API reference at /docs:</b> OpenAPI 3.1 with groups, examples, error codes and the API key scheme; try any call from the page.</sub></td>
   </tr>
 </table>
