@@ -54,8 +54,8 @@ the worker in the middle of a step. z-strawberries is built around that moment:
 | **Flows** | A parent job with child jobs. The parent runs after all children succeed. If one child fails, the parent fails and the running siblings are stopped and reverted. |
 | **Retries and timeouts** | Per-queue max attempts with exponential backoff, and a per-queue timeout. |
 | **Monitoring** | A timeline for every job from enqueue to finish, logs annotated with `job_id`, Prometheus metrics at `/metrics`, live events over Server-Sent Events at `/events`. |
-| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `queues`, `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
-| **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON. |
+| **Command line** | `z-strawberries jobs`, `job`, `watch` (live timeline), `enqueue`, `stop`, `interrupt`, `delete`, `queues`, `system` (resources and workers), `topics`, `topic`, `subscribe`, `unsubscribe`, `publish`, `scheduled`: everything the dashboard does, from a terminal or a script (`--json`). |
+| **Dashboard** | A live web UI (Laminar, Scala.js) for queues, lanes, jobs, timelines, side effects, flows, topics and schedules. An overview of the server: uptime, workers busy and idle, and resource usage (CPU, memory, threads, disk) with charts of the last 10 minutes. Search and shareable filters, every status explained in a sentence, confirmed Stop, Interrupt and Delete, a form to enqueue or schedule jobs without writing JSON. |
 | **HTTP API** | JSON API described by OpenAPI 3.1 (`/openapi.json`): tags, operation ids for client generators, examples, documented errors and the API key scheme. Interactive reference at `/docs`. |
 | **API keys** | Set `ZSTRAWBERRIES_API_KEYS` and every API, `/events` and `/metrics` request needs `Authorization: Bearer <key>`. The dashboard asks for the key once. Several keys can be active at a time, for rotation. |
 | **Any language** | JSON over HTTP. Dependency-free clients for Ruby (Rails), Python and Go, and a `webhook` handler that keeps your job logic in your own app. |
@@ -142,6 +142,7 @@ z-strawberries enqueue reports slow_report --cron "0 9 * * 1"
 z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
 z-strawberries queues                       # lanes, running, waiting, counts
+z-strawberries system                       # uptime, workers, CPU, memory, threads, disk
 z-strawberries topics                       # hub topics and their subscribers
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
