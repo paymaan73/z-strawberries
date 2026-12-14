@@ -65,7 +65,20 @@ object View:
 
   def topics(list: List[TopicInfo]): String =
     render(List("TOPIC", "SUBSCRIBER", "QUEUE", "HANDLER"),
-      list.flatMap(t => t.subscribers.map(s => List(t.name, s.name, s.queue, s.handler))))
+      list.flatMap { t =>
+        if t.subscribers.isEmpty then List(List(t.name, "-", "-", "-"))
+        else t.subscribers.map(s => List(t.name, s.name, s.queue, s.handler))
+      })
+
+  def topic(t: TopicInfo): String =
+    val head = s"${t.name}${if t.description.isEmpty then "" else s"  ${t.description}"}"
+    val subs = render(List("SUBSCRIBER", "QUEUE", "HANDLER", "EXTRA"),
+      t.subscribers.map(s => List(s.name, s.queue, s.handler,
+        if s.extra.isEmpty then "-" else s.extra.toList.sortBy(_._1).map((k, v) => s"$k=$v").mkString(" "))))
+    s"$head\n\n$subs"
+
+  def topicDetails(d: TopicDetails): String =
+    s"${topic(d.topic)}\n\nRecent jobs\n${jobs(d.jobs)}"
 
   def cluster(text: String): String =
     text.fromJson[Json.Obj].toOption.fold(text)(_.fields.map((k, v) => s"${k.padTo(13, ' ')} ${plain(v)}").mkString("\n"))

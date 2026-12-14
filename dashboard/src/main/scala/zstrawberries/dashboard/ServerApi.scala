@@ -38,6 +38,26 @@ object ServerApi:
   def enqueue(request: EnqueueRequest): EventStream[Reply[Job]] =
     Http.post("/jobs", request.toJson)
 
+  private def topicUrl(name: String) = s"/topics/${encodeURIComponent(name)}"
+
+  def topic(name: String): EventStream[Reply[TopicDetails]] = Http.get(topicUrl(name))
+
+  def createTopic(req: TopicRequest): EventStream[Reply[TopicInfo]] = Http.post("/topics", req.toJson)
+
+  def describeTopic(name: String, description: String): EventStream[Reply[TopicInfo]] =
+    Http.put(topicUrl(name), TopicUpdate(description).toJson)
+
+  def deleteTopic(name: String): EventStream[Reply[Ack]] = Http.delete(topicUrl(name))
+
+  def subscribe(topic: String, s: SubscriberInfo): EventStream[Reply[TopicInfo]] =
+    Http.post(s"${topicUrl(topic)}/subscribers", s.toJson)
+
+  def resubscribe(topic: String, s: SubscriberInfo): EventStream[Reply[TopicInfo]] =
+    Http.put(s"${topicUrl(topic)}/subscribers/${encodeURIComponent(s.name)}", s.toJson)
+
+  def unsubscribe(topic: String, name: String): EventStream[Reply[TopicInfo]] =
+    Http.delete(s"${topicUrl(topic)}/subscribers/${encodeURIComponent(name)}")
+
   def publish(topic: String, payload: Map[String, String])
       : EventStream[Reply[PublishResponse]] =
     Http.post(s"/topics/${encodeURIComponent(topic)}/publish", PublishRequest(payload).toJson)

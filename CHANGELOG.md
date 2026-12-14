@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Topics managed at run time: create, describe and delete topics, and add, change and
+  remove subscribers (with extra payload values) from the dashboard (Topics page and a
+  page per topic with its recent jobs), the API (`POST /topics`, `GET|PUT|DELETE
+  /topics/{name}`, `POST /topics/{name}/subscribers`, `PUT|DELETE
+  /topics/{name}/subscribers/{subscriber}`) and the command line (`topic`, `subscribe`,
+  `resubscribe`, `unsubscribe`). Changes are stored in the log and survive restarts.
 - Dashboard: search on the Jobs page; queue and status filters kept in the address; every
   number on the Overview links to its jobs; a notice when jobs failed; each job's status
   explained in a sentence; only the actions that apply are shown, each confirmed; results

@@ -9,8 +9,19 @@ final case class MemoryState(
     timelines: Map[String, Vector[TimelineEvent]],
     effects: Map[String, Vector[SideEffect]],
     finished: Queue[String], // ids of finished jobs, oldest first (for retention)
-    keepFinished: Int        // retention: how many finished jobs we remember
+    keepFinished: Int,       // retention: how many finished jobs we remember
+    // Hub topics by name. None until the first topic change: the server then starts with
+    // the topics of its Setup and writes them to the log, which is the truth from then on.
+    topics: Option[Map[String, TopicInfo]] = None
 ):
+  def seedTopics: MemoryState = if topics.isDefined then this else copy(topics = Some(Map.empty))
+
+  def saveTopic(topic: TopicInfo): MemoryState =
+    copy(topics = Some(topics.getOrElse(Map.empty).updated(topic.name, topic)))
+
+  def deleteTopic(name: String): MemoryState =
+    copy(topics = Some(topics.getOrElse(Map.empty) - name))
+
   def saveJob(job: Job): MemoryState =
     val wasFinished = jobs.get(job.id).exists(_.status.isFinished)
     val next        = copy(jobs = jobs.updated(job.id, job))

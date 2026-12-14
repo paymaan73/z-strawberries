@@ -23,5 +23,6 @@ object App:
       case Page.Jobs(q, s)    => JobsPage.view(q, s)
       case Page.JobDetail(id) => JobPage.view(id)
       case Page.Topics        => TopicsPage.view
+      case Page.TopicDetail(n) => TopicPage.view(n)
       case Page.Scheduled     => ScheduledPage.view
       case Page.Enqueue       => EnqueuePage.view

@@ -10,6 +10,7 @@ enum Page:
   case Jobs(queue: String = "", status: String = "")
   case JobDetail(id: String)
   case Topics
+  case TopicDetail(name: String)
   case Scheduled
   case Enqueue
 
@@ -26,6 +27,7 @@ object Page:
       case List("jobs")      => Jobs(params.getOrElse("queue", ""), params.getOrElse("status", ""))
       case List("jobs", id)  => JobDetail(id)
       case List("topics")    => Topics
+      case List("topics", n) => TopicDetail(decodeURIComponent(n))
       case List("scheduled") => Scheduled
       case List("new")       => Enqueue
       case List("enqueue")   => Enqueue
@@ -40,5 +42,6 @@ object Page:
         "#/jobs" + (if query.isEmpty then "" else query.mkString("?", "&", ""))
       case JobDetail(id)    => s"#/jobs/$id"
       case Topics           => "#/topics"
+      case TopicDetail(n)   => s"#/topics/${encodeURIComponent(n)}"
       case Scheduled        => "#/scheduled"
       case Enqueue          => "#/new"
