@@ -42,8 +42,10 @@ object ScheduledPage:
     if jobs.isEmpty then p(cls := "muted", "None.")
     else
       table(
+        cls := "sched-table",
         thead(
-          tr(th("Job"), th("Queue"), th("Handler"), th("Repeats"), th("Next run"), th(""))
+          tr(th("Job"), th("Queue"), th(cls := "opt", "Handler"), th("Repeats"), th("Next run"),
+            th(span(cls := "sr-only", "Actions")))
         ),
         tbody(jobs.flatMap(job => rows(job, ctx)))
       )
@@ -55,23 +57,27 @@ object ScheduledPage:
       tr(
         cls := "clickable",
         onClick --> (_ => Router.go(Page.JobDetail(job.id))),
-        td(code(Format.shortId(job.id))),
+        td(Router.link(Page.JobDetail(job.id), code(Format.shortId(job.id)))),
         td(job.queue),
-        td(job.handler),
-        td(Format.repeats(job)),
+        td(cls := "opt", job.handler),
+        td(cls := "wrap", Format.repeats(job)),
         td(
+          cls := "wrap",
           Format.nextRun(job),
           " ",
           // Only this text changes, every second.
           span(cls := "muted", text <-- Clock.now.map(now => Format.until(next, now)))
         ),
         td(
-          cls := "row-actions",
           onClick.stopPropagation --> (_ => ()),
-          button(cls := "button tiny", typ := "button", "Reschedule",
-            onClick --> (_ => ctx.editing.update(e => if e.contains(job.id) then None else Some(job.id)))),
-          button(cls := "button tiny", typ := "button", "Run now",
-            onClick --> (_ => RescheduleForm.runNow(job, _ => ctx.changed())))
+          div(
+            cls := "row-actions",
+            button(cls := "button tiny primary", typ := "button", "Reschedule",
+              aria.expanded <-- open,
+              onClick --> (_ => ctx.editing.update(e => if e.contains(job.id) then None else Some(job.id)))),
+            button(cls := "button tiny", typ := "button", "Run now",
+              onClick --> (_ => RescheduleForm.runNow(job, _ => ctx.changed())))
+          )
         )
       ),
       tr(

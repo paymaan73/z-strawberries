@@ -16,16 +16,16 @@ object OverviewPage:
         div(h1("Overview"), p(cls := "lead", "Jobs, workers and the server at a glance.")),
         child <-- system.map(_.flatMap(_.toOption).fold(emptyNode)(health))
       ),
-      child <-- Loaded.view(queues)(all => div(attention(all), totals(all))),
+      child <-- Loaded.view(queues, 76)(all => div(attention(all), totals(all))),
       div(
         cls := "overview-grid",
-        child <-- Loaded.view(system)(ServerCard.view),
-        child <-- Loaded.view(queues)(WorkersCard.view)
+        child <-- Loaded.view(system, 300)(ServerCard.view),
+        child <-- Loaded.view(queues, 300)(WorkersCard.view)
       ),
       h2(cls := "section-title", "Resource usage"),
-      child <-- Loaded.view(system)(ResourceCards.view),
+      child <-- Loaded.view(system, 200)(ResourceCards.view),
       RecentJobs.view,
-      child <-- Loaded.view(queues)(cards)
+      child <-- Loaded.view(queues, 220)(cards)
     )
 
   // The status chip at the top right: up since when, and which version.

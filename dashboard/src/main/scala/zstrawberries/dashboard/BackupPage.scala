@@ -40,8 +40,7 @@ object BackupPage:
               span(s"${Format.plural(qs.map(jobsOf).sum, "job")} in ${Format.plural(qs.size, "queue")}, ${Format.plural(ts, "topic")}"))))
       ),
       Create.view(queues, topics),
-      Restore.view(queues, reloads.writer),
-      steps
+      Restore.view(queues, reloads.writer)
     )
 
   private def jobsOf(q: QueueInfo): Int = q.counts.values.sum
@@ -141,7 +140,7 @@ object BackupPage:
           .flatMapSwitch(_ => ServerApi.backupText(Option(scope.now()).filter(_.nonEmpty))) --> { reply =>
             working.set(false)
             reply.flatMap(text => text.fromJson[Backup].map(text -> _)) match
-              case Left(error) => Toast.error(error)
+              case Left(error) => Toast.error(s"The backup could not be made: $error")
               case Right((text, b)) =>
                 download(fileName(b), text)
                 val note = Saved(b.createdAt, b.queue.getOrElse(everything), b.jobs.size, b.topics.fold(0)(_.size), text.length.toLong)
@@ -251,7 +250,10 @@ object BackupPage:
         chooser,
         child <-- picked.signal.map {
           case None =>
-            div(
+            // A real button, so the keyboard (Enter or Space) and screen readers can open
+            // the file chooser too.
+            button(
+              typ := "button",
               cls := "bk-drop",
               cls("dragging") <-- drag.signal,
               onClick --> (_ => chooser.ref.click()),
@@ -262,21 +264,25 @@ object BackupPage:
                 val files = e.dataTransfer.files
                 if files.length > 0 then read(files(0))
               },
-              div(cls := "bk-drop-icon", icon(uploadIcon)),
+              span(cls := "bk-drop-icon", icon(uploadIcon)),
               strong("Drop a backup file here, or click to choose one"),
               span(cls := "muted small", "a .json file from Create a backup, z-strawberries backup or GET /backup")
             )
           case Some(p) => loaded(p, scope, agreed, working, queues, () => chooser.ref.click())
         },
-        child.maybe <-- problem.signal.map(_.map(text => div(cls := "bk-callout error", icon(warnIcon), span(text)))),
+        child.maybe <-- problem.signal.map(_.map(text => div(cls := "bk-callout error", role := "alert", icon(warnIcon), span(text)))),
         child.maybe <-- done.signal.map(_.map(result)),
         clicks.events
           .tapEach(_ => working.set(true))
           .flatMapSwitch(_ => ServerApi.restore(picked.now().get.text, Option(scope.now()).filter(_.nonEmpty))) --> { reply =>
             working.set(false)
             reply match
-              case Left(error) => Toast.error(error)
+              case Left(error) =>
+                // Said here as well, so it stays next to the restore after the notice is gone.
+                problem.set(Some(s"The restore did not happen: $error"))
+                Toast.error(error)
               case Right(r) =>
+                problem.set(None)
                 done.set(Some(r)); picked.set(None); agreed.set(false); reload.onNext(())
                 Toast.ok(r.message)
           },
@@ -284,12 +290,15 @@ object BackupPage:
           p.map(_ =>
             div(cls := "bk-actions",
               label(cls := "bk-agree",
-                input(typ := "checkbox", checked <-- agreed.signal, onClick.mapToChecked --> agreed),
+                input(typ := "checkbox", checked <-- agreed.signal,
+                  onClick.mapToChecked --> { on => agreed.set(on); problem.set(None) }),
                 span(s"I understand that the jobs in ${if s == everything then "every queue" else s"queue $s"} are replaced by the backup")),
               button(cls := "button danger", disabled := !ok || busy, icon(uploadIcon),
                 if busy then "Restoring..." else s"Restore ${scopeName(s)}",
                 onClick.mapToUnit --> clicks)))
-        }
+        },
+        h3(cls := "bk-steps-title", "What a restore does"),
+        steps
       )
 
     private def loaded(p: Picked, scope: Var[String], agreed: Var[Boolean], working: Var[Boolean],
@@ -307,7 +316,7 @@ object BackupPage:
             span(cls := "muted small",
               s"${Format.bytes(p.size)}  -  made ${Format.dateTime(b.createdAt)}  -  version ${b.version}  -  ",
               b.queue.fold("the whole server")(q => s"queue $q"))),
-          button(typ := "button", cls := "button", "Choose another", onClick --> (_ => choose()))),
+          button(typ := "button", cls := "button bk-another", "Choose another", onClick --> (_ => choose()))),
         div(cls := "bk-stats five",
           stat(b.jobs.size.toString, "jobs"),
           stat(open.toString, "unfinished"),
@@ -318,19 +327,21 @@ object BackupPage:
         h3("What to restore"),
         table(
           cls := "bk-choose",
-          thead(tr(th(""), th("Queue"), th("In the backup"), th("On the server now"), th("Change"))),
+          thead(tr(th(span(cls := "sr-only", "Choose")), th("Queue"), th("In the backup"), th("On the server now"), th("Change"))),
           tbody(
             children <-- queues.map { now =>
               val byName = now.map(q => q.config.name -> q).toMap
               val rows   = Option.when(b.queue.isEmpty)(everything).toList ++ inQueue.keys.toList.sorted
               rows.map { value =>
+                val name     = if value == everything then "everything" else s"queue $value"
                 val inBackup = if value == everything then b.jobs.size else inQueue(value).size
                 val nowJobs  = if value == everything then now.map(jobsOf).sum else byName.get(value).fold(0)(jobsOf)
                 val running  = if value == everything then now.map(_.running).sum else byName.get(value).fold(0)(_.running)
                 tr(
                   cls("selected") <-- scope.signal.map(_ == value),
                   onClick --> (_ => { scope.set(value); agreed.set(false) }),
-                  td(input(typ := "radio", nameAttr := "bk-scope", checked <-- scope.signal.map(_ == value))),
+                  td(input(typ := "radio", nameAttr := "bk-scope", aria.label := s"Restore $name",
+                    checked <-- scope.signal.map(_ == value))),
                   td(if value == everything then strong("Everything", span(cls := "muted small",
                     if b.topics.isDefined then " all queues and topics" else "")) else code(value)),
                   td(inBackup.toString),

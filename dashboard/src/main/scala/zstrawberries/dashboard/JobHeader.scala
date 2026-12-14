@@ -7,27 +7,32 @@ import org.scalajs.dom
 import zstrawberries.model.*
 
 object JobHeader:
-  def view(d: JobDetails): HtmlElement =
+  /** The title, the status in a sentence, and the error. */
+  def heading(d: JobDetails): HtmlElement =
     val job = d.job
     div(
       cls := "job-header",
       h1(job.handler, " ", Badge.status(job.status)),
       p(cls := "lead", explain(d)),
-      job.error.map(text => p(cls := "message error block", strong("Error: "), text)),
-      dl(
-        cls := "facts",
-        fact("id", span(code(job.id), " ", copyButton(job.id))),
-        fact("queue", Router.link(Page.Jobs(queue = job.queue), job.queue)),
-        fact("handler", job.handler),
-        fact("partition key", job.key.getOrElse("none")),
-        fact("attempts", job.attempts.toString),
-        job.errorCode.map(c => fact("error code", code(c))),
-        job.idempotencyKey.map(k => fact("idempotency key", code(k))),
-        fact("created", Format.dateTime(job.createdAt)),
-        fact("updated", Format.dateTime(job.updatedAt)),
-        fact("repeats", Format.repeats(job)),
-        fact("payload", payload(job.payload))
-      )
+      job.error.map(text => p(cls := "message error block", strong("Error: "), text))
+    )
+
+  /** What the job is, as a card of names and values. */
+  def facts(d: JobDetails): HtmlElement =
+    val job = d.job
+    dl(
+      cls := "card job-facts",
+      fact("id", span(code(job.id), " ", copyButton(job.id))),
+      fact("queue", Router.link(Page.Jobs(queue = job.queue), job.queue)),
+      fact("handler", job.handler),
+      fact("partition key", job.key.fold[Node](span(cls := "muted", "-"))(code(_))),
+      fact("attempts", job.attempts.toString),
+      job.errorCode.map(c => fact("error code", code(c))),
+      job.idempotencyKey.map(k => fact("idempotency key", code(k))),
+      fact("created", Format.stamp(job.createdAt)),
+      fact("updated", Format.stamp(job.updatedAt)),
+      fact("repeats", Format.repeats(job)),
+      fact("payload", payload(job.payload))
     )
 
   /** The status in a sentence, so nobody has to know what "Interrupted" implies. */

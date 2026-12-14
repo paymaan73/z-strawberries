@@ -38,9 +38,15 @@ object ResourceCards:
       ),
       card(
         "Storage", Format.bytes(info.dataBytes), "job log on disk",
-        WorkersCard.meter(info.diskTotal - info.diskFree, info.diskTotal),
-        div(cls := "disk", s"Disk ${Format.percent(1 - info.diskFree.toDouble / info.diskTotal.max(1))} used"),
-        s"${Format.bytes(info.diskFree)} free of ${Format.bytes(info.diskTotal)}"
+        // The bar is the machine's disk, not the job log: its caption says so.
+        div(
+          cls := "meter-labelled",
+          span(cls := "small muted",
+            s"Machine disk: ${Format.percent(1 - info.diskFree.toDouble / info.diskTotal.max(1))} used"),
+          WorkersCard.meter(info.diskTotal - info.diskFree, info.diskTotal)
+        ),
+        div(cls := "disk", s"${Format.bytes(info.diskFree)} free of ${Format.bytes(info.diskTotal)} on this machine"),
+        "The job log is this server's data; the disk is shared with everything else on the machine."
       )
     )
 

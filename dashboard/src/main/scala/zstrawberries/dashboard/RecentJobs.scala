@@ -16,14 +16,15 @@ object RecentJobs:
       div(
         cls := "panel-head",
         h2("Recent jobs"),
-        div(cls := "segmented small-seg", filters.map { (text, status) =>
+        div(cls := "segmented small-seg", role := "group", aria.label := "Show jobs", filters.map { (text, status) =>
           button(typ := "button", cls := "seg", cls("on") <-- chosen.signal.map(_ == status), text,
+            aria.pressed <-- chosen.signal.map(c => if c == status then "true" else "false"),
             onClick --> (_ => chosen.set(status)))
         }),
         child <-- chosen.signal.map(status =>
           Router.link(Page.Jobs(status = status.getOrElse("")), cls := "see-all", "View all jobs"))
       ),
-      child <-- Loaded.view(jobs) { list =>
+      child <-- Loaded.view(jobs, 300) { list =>
         if list.isEmpty then p(cls := "empty", "No jobs here right now.")
         else JobsTable.view(list)
       }
