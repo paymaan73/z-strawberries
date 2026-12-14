@@ -8,25 +8,29 @@ import zio.json.*
 import zstrawberries.model.TimelineEvent
 
 object LiveEvents:
-  /** Whether the open live connections work: None when this page has none (the header
-    * then shows nothing), Some(false) while the browser tries to reconnect. */
+  /** Whether the header's live connection works: None before it opened, Some(false)
+    * while the browser tries to reconnect. */
   val connected: Var[Option[Boolean]] = Var(None)
 
   /** Every event of every job. */
-  def all: EventStream[TimelineEvent] = from("/events")
+  def all: EventStream[TimelineEvent] = from("/events", report = false)
 
   /** Only the events of one job. */
-  def ofJob(id: String): EventStream[TimelineEvent] = from(s"/events?job=$id")
+  def ofJob(id: String): EventStream[TimelineEvent] = from(s"/events?job=$id", report = false)
+
+  /** Every event, and its connection's state goes to `connected` (used by the header). */
+  def watched: EventStream[TimelineEvent] = from("/events", report = true)
 
   // The connection is open only while somebody listens to the stream: Laminar starts the
   // stream when the element that uses it is shown, and stops it when the element goes away.
-  private def from(url: String): EventStream[TimelineEvent] =
+  private def from(url: String, report: Boolean): EventStream[TimelineEvent] =
     var source: Option[dom.EventSource] = None
 
     def open(emit: TimelineEvent => Unit): Unit =
       val events = new dom.EventSource(url)
-      events.onopen = _ => connected.set(Some(true))
-      events.onerror = _ => connected.set(Some(false)) // the browser retries by itself
+      if report then
+        events.onopen = _ => connected.set(Some(true))
+        events.onerror = _ => connected.set(Some(false)) // the browser retries by itself
       events.onmessage = message =>
         message.data.toString.fromJson[TimelineEvent].foreach(emit)
       source = Some(events)
@@ -34,7 +38,7 @@ object LiveEvents:
     def close(): Unit =
       source.foreach(_.close())
       source = None
-      connected.set(None)
+      if report then connected.set(None)
 
     EventStream.fromCustomSource[TimelineEvent](
       start = (emit, _, _, _) => open(emit),
