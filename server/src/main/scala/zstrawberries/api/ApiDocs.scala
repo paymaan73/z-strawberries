@@ -69,7 +69,7 @@ object ApiDocs:
     """z-strawberries runs background jobs: it keeps them in queues, runs them with workers, records every side effect a job makes (HTTP calls, SQL queries) and can revert them when a job is stopped.
       |
       |## Authentication
-      |When the server has API keys (`ZSTRAWBERRIES_API_KEYS`), every call needs `Authorization: Bearer <key>`. Without keys the API is open. Use **Authorize** above to try calls from this page.
+      |When the server has API keys (`ZSTRAWBERRIES_API_KEYS`), every call needs `Authorization: Bearer <key>`. Without keys the API is open. To try calls from this page, put a key in the **API key** box at the top.
       |
       |## Organization and projects
       |A server belongs to one organization, fixed when it is built or started (`ZSTRAWBERRIES_ORG`). The organization has projects, created and changed at any time. Every project has its own queues, workers, memory, jobs, topics and log, and in a cluster its own Raft group with its own leader, so projects are spread over the nodes. The job handlers are the server's code and are shared. Every call below (jobs, queues, topics, backup, events, console) goes to one project:
@@ -254,53 +254,3 @@ object ApiDocs:
   extension (o: Json.Obj)
     private def map(f: (String, Json) => (String, Json)): Chunk[(String, Json)] = o.fields.map(f.tupled)
 
-  /** The reference page: Swagger UI in the dashboard's colors, reading /openapi.json. */
-  val page: String =
-    val ui = "https://unpkg.com/swagger-ui-dist@5.17.14"
-    s"""<!DOCTYPE html>
-       |<html lang="en">
-       |<head>
-       |  <meta charset="utf-8">
-       |  <meta name="viewport" content="width=device-width, initial-scale=1">
-       |  <title>z-strawberries API reference</title>
-       |  <link rel="icon" href="/favicon.ico">
-       |  <link rel="stylesheet" href="$ui/swagger-ui.css">
-       |  <style>
-       |    body { margin: 0; background: #FFF8F6; }
-       |    .zs-top { display: flex; align-items: center; gap: 12px; padding: 12px 32px; background: #fff;
-       |      border-bottom: 1px solid #F1E2DE; font: 600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-       |    .zs-top img { width: 32px; height: 32px; }
-       |    .zs-top a { color: #2B2B2B; text-decoration: none; }
-       |    .zs-top .links { margin-left: auto; display: flex; gap: 20px; font-weight: 400; font-size: 14px; }
-       |    .zs-top .links a { color: #D42F47; }
-       |    .swagger-ui .topbar { display: none; }
-       |    .swagger-ui .info .title { color: #2B2B2B; }
-       |    .swagger-ui .btn.authorize { color: #D42F47; border-color: #D42F47; }
-       |    .swagger-ui .btn.authorize svg { fill: #D42F47; }
-       |    .swagger-ui .opblock-tag { border-bottom-color: #F1E2DE; }
-       |  </style>
-       |</head>
-       |<body>
-       |  <div class="zs-top">
-       |    <a href="/"><img src="/icon.svg" alt=""></a><a href="/">z-strawberries</a>
-       |    <span style="font-weight:400;color:#7A6F6C">API reference</span>
-       |    <span class="links"><a href="/">Dashboard</a><a href="/openapi.json">openapi.json</a></span>
-       |  </div>
-       |  <div id="swagger-ui"></div>
-       |  <script src="$ui/swagger-ui-bundle.js"></script>
-       |  <script>
-       |    window.ui = SwaggerUIBundle({
-       |      url: "/openapi.json",
-       |      dom_id: "#swagger-ui",
-       |      deepLinking: true,
-       |      persistAuthorization: true,
-       |      displayOperationId: false,
-       |      displayRequestDuration: true,
-       |      docExpansion: "list",
-       |      defaultModelsExpandDepth: 0,
-       |      filter: true,
-       |      tryItOutEnabled: true
-       |    });
-       |  </script>
-       |</body>
-       |</html>""".stripMargin
