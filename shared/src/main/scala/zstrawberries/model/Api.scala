@@ -103,7 +103,8 @@ final case class Backup(
     jobs: List[Job],
     timeline: List[TimelineEvent],
     sideEffects: List[SideEffect],
-    topics: Option[List[TopicInfo]] // only in a whole-server backup
+    topics: Option[List[TopicInfo]], // only in a whole-server backup
+    scripts: Option[List[ScriptWorker]] = None // only in a whole-server backup
 ) derives JsonCodec, Schema
 
 /** What a restore did. */
@@ -191,3 +192,74 @@ final case class NewProject(name: String, title: Option[String] = None, queues: 
 /** A change to a project: a new title, and/or its whole new list of queues. */
 final case class ProjectChange(title: Option[String] = None, queues: Option[List[QueueConfig]] = None)
     derives JsonCodec, Schema
+
+/** The language a script worker is written in. */
+enum ScriptLanguage derives JsonCodec, Schema:
+  case JavaScript, Python, Ruby
+
+/** A job handler written as a script in the dashboard, the command line or the API. Jobs
+  * name it as their handler like any handler in the server's code. */
+final case class ScriptWorker(
+    name: String,
+    language: ScriptLanguage,
+    code: String,
+    description: String = "",
+    timeoutSeconds: Long = 300, // one run is killed after this long
+    createdAt: Long = 0,
+    updatedAt: Long = 0
+) derives JsonCodec, Schema
+
+final case class NewScriptWorker(
+    name: String,
+    language: ScriptLanguage,
+    code: String,
+    description: String = "",
+    timeoutSeconds: Long = 300
+) derives JsonCodec, Schema
+
+/** Only the given fields change. */
+final case class ScriptWorkerChange(
+    language: Option[ScriptLanguage] = None,
+    code: Option[String] = None,
+    description: Option[String] = None,
+    timeoutSeconds: Option[Long] = None
+) derives JsonCodec, Schema
+
+/** A language's program on the server, and whether it was found. */
+final case class ScriptRuntime(language: ScriptLanguage, command: String, version: Option[String])
+    derives JsonCodec, Schema
+
+/** The script workers of a project, and whether this server runs scripts at all. */
+final case class ScriptsInfo(enabled: Boolean, runtimes: List[ScriptRuntime], workers: List[ScriptWorker])
+    derives JsonCodec, Schema
+
+/** Runs a script once with this payload, outside any job (nothing is stored). */
+final case class ScriptTest(payload: Map[String, String] = Map.empty, code: Option[String] = None,
+    language: Option[ScriptLanguage] = None) derives JsonCodec, Schema
+
+final case class ScriptTestResult(
+    ok: Boolean,
+    exitCode: Option[Int], // None when it was killed (timeout) or did not start
+    millis: Long,
+    output: List[String],  // stdout and stderr lines, in order
+    progress: Option[Int],
+    errorCode: Option[String],
+    error: Option[String]
+) derives JsonCodec, Schema
+
+/** Many jobs at once, one per payload (for example the rows of a CSV file). */
+final case class BulkEnqueue(
+    queue: String,
+    handler: String,
+    payloads: List[Map[String, String]],
+    keyField: Option[String] = None,       // the payload field used as each job's partition key
+    runAt: Option[Long] = None,            // the first job runs at this time (epoch millis)...
+    delaySeconds: Option[Long] = None,     // ...or this many seconds from now; else now
+    spreadSeconds: Option[Long] = None,    // spread the jobs evenly over this many seconds
+    idempotencyPrefix: Option[String] = None, // job i gets the key "<prefix>-<i>": a repeat enqueues nothing new
+    retry: List[RetryRule] = Nil
+) derives JsonCodec, Schema
+
+/** `enqueued` new jobs; `existing` rows whose idempotency key already had a job. */
+final case class BulkResult(enqueued: Int, existing: Int, firstId: Option[String], lastId: Option[String],
+    firstRunAt: Option[Long], lastRunAt: Option[Long]) derives JsonCodec, Schema

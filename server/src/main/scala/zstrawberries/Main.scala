@@ -94,7 +94,7 @@ object Main extends ZIOAppDefault:
         .disableRequestStreaming(config.maxBodyMb * 1024 * 1024)), // whole bodies, up to the limit
       Client.default,
       AppDb.layer,
-      Tools.layer(config.baseUrl),
+      Tools.layer(config.baseUrl, config.scripts),
       prometheus.publisherLayer,
       prometheus.prometheusLayer,
       ZLayer.succeed(MetricsConfig(1.second))

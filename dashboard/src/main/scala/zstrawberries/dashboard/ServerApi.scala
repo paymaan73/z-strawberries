@@ -88,3 +88,24 @@ object ServerApi:
   def publish(topic: String, payload: Map[String, String])
       : EventStream[Reply[PublishResponse]] =
     Http.post(s"/topics/${encodeURIComponent(topic)}/publish", PublishRequest(payload).toJson)
+
+  // Script workers: handlers written as scripts, stored with the project.
+  private def scriptUrl(name: String) = s"/scripts/${encodeURIComponent(name)}"
+
+  def scripts: EventStream[Reply[ScriptsInfo]] = Http.get("/scripts")
+
+  def script(name: String): EventStream[Reply[ScriptWorker]] = Http.get(scriptUrl(name))
+
+  def createScript(req: NewScriptWorker): EventStream[Reply[ScriptWorker]] = Http.post("/scripts", req.toJson)
+
+  def changeScript(name: String, change: ScriptWorkerChange): EventStream[Reply[ScriptWorker]] =
+    Http.put(scriptUrl(name), change.toJson)
+
+  def deleteScript(name: String): EventStream[Reply[Ack]] = Http.delete(scriptUrl(name))
+
+  /** Runs the code once outside any job. An unsaved worker sends its code and language. */
+  def testScript(name: String, test: ScriptTest): EventStream[Reply[ScriptTestResult]] =
+    Http.post(s"${scriptUrl(name)}/test", test.toJson)
+
+  /** One job per payload (the rows of a CSV or JSON file). */
+  def bulkEnqueue(req: BulkEnqueue): EventStream[Reply[BulkResult]] = Http.post("/jobs/bulk", req.toJson)

@@ -54,6 +54,24 @@ object Cli:
       |                                              add a queue to the project of --project
       |  queue remove NAME                           remove a queue without unfinished jobs
       |
+      |Script workers (job handlers written in JavaScript, Python or Ruby)
+      |  scripts                                     script workers and the languages found
+      |  script NAME                                 one script worker with its code
+      |  script create NAME --file FILE [--lang javascript|python|ruby]
+      |          [--description TEXT] [--timeout SEC]
+      |                                              create one; jobs can use NAME as handler
+      |  script update NAME [--file FILE] [--lang L] [--description TEXT] [--timeout SEC]
+      |                                              change its code or settings
+      |  script delete NAME --yes                    remove it (not while jobs use it)
+      |  script test NAME [k=v ...] [--file FILE [--lang L]]
+      |                                              run it once with a payload, see its output
+      |
+      |Import (one job per row of a CSV or JSON file)
+      |  import FILE --queue Q --handler H [--key-field F] [--at "YYYY-MM-DD HH:MM" | --delay SEC]
+      |          [--spread SEC] [--once PREFIX] [--yes]
+      |                                              shows an overview of the file; with --yes
+      |                                              enqueues one job per row
+      |
       |Backup
       |  backup [--queue Q] [--out FILE]             save everything (or one queue) to a file
       |  restore FILE [--queue Q] --yes              make the server (or one queue) exactly as
@@ -86,6 +104,11 @@ object Cli:
       |backup commands work on; without it they work on the built-in project "default".
       |--queues is a comma separated list of NAME[:LANES[:ATTEMPTS[:TIMEOUT_SEC]]], for
       |example "emails:4:3,billing:2,reports:1:1:900" (defaults: 1 lane, 3 attempts, 300 s).
+      |--lang is taken from the file name (.js, .py, .rb) when not given. A script reads the
+      |payload as JSON on stdin and prints "progress: N", "checkpoint: k=v" or
+      |"error_code: CODE" lines; exit code 0 means success.
+      |--spread SEC spreads the imported jobs evenly over that many seconds; --once PREFIX
+      |gives row i the idempotency key PREFIX-i, so importing the file again adds nothing.
       |--json prints the server's raw answer, for scripts.""".stripMargin
 
   /** Runs one command and returns the process exit code. */
@@ -119,6 +142,10 @@ object Cli:
           ZIO.succeed(ConsoleResponse("watch streams events; the dashboard console runs it itself", 2))
         else if cmd.headOption.exists(Set("backup", "restore")) then
           ZIO.succeed(ConsoleResponse("backup and restore work with files: use the Backup page of the dashboard", 2))
+        else if cmd.headOption.contains("import") then
+          ZIO.succeed(ConsoleResponse("import works with files: use the Import page of the dashboard", 2))
+        else if options.contains("file") then
+          ZIO.succeed(ConsoleResponse("--file reads a file on this computer: use the Workers page of the dashboard", 2))
         else
           ZIO.serviceWithZIO[Client] { client =>
             val in = options.getOrElse("project", project)
@@ -250,6 +277,64 @@ object Cli:
           raw(api.post(s"/topics/$topic/publish", PublishRequest(p).toJson))(t =>
             api.as[PublishResponse](t).map(r => s"published to ${r.topic}: ${r.subscribers.mkString(", ")}"))
         }
+      case "scripts" :: Nil =>
+        raw(api.get("/scripts"))(t => api.as[ScriptsInfo](t).map(View.scripts))
+      case "script" :: "create" :: name :: Nil =>
+        for
+          file <- ZIO.fromOption(o.get("file")).orElseFail(CliError("give the code with --file FILE", 2))
+          code <- readFile(file)
+          lang <- language(o.get("lang"), Some(file))
+          time <- number(o, "timeout")
+          req   = NewScriptWorker(name, lang, code, o.getOrElse("description", ""), time.getOrElse(300L))
+          out  <- raw(api.post("/scripts", req.toJson))(t => api.as[ScriptWorker](t).map(w =>
+                    s"script worker ${w.name} created (${w.language})\n" +
+                      s"try it:  z-strawberries script test ${w.name} key=value\n" +
+                      s"use it:  z-strawberries enqueue QUEUE ${w.name} key=value"))
+        yield out
+      case "script" :: "update" :: name :: Nil =>
+        for
+          code <- ZIO.foreach(o.get("file"))(readFile)
+          lang <- ZIO.foreach(o.get("lang"))(l => language(Some(l), None))
+          time <- number(o, "timeout")
+          req   = ScriptWorkerChange(lang, code, o.get("description"), time)
+          _    <- ZIO.when(req == ScriptWorkerChange())(ZIO.fail(CliError("give --file, --lang, --description or --timeout", 2)))
+          out  <- raw(api.put(s"/scripts/${enc(name)}", req.toJson))(t => api.as[ScriptWorker](t).map(w =>
+                    s"script worker ${w.name} changed; jobs that start from now on run the new code"))
+        yield out
+      case "script" :: "delete" :: name :: Nil =>
+        if !flags.contains("yes") then ZIO.fail(CliError(s"this removes script worker $name; add --yes to go on", 2))
+        else raw(api.delete(s"/scripts/${enc(name)}"))(t => api.as[Ack](t).map(_.message))
+      case "script" :: "test" :: name :: pairs =>
+        for
+          p    <- payload(pairs)
+          code <- ZIO.foreach(o.get("file"))(readFile)
+          lang <- ZIO.foreach(code)(_ => language(o.get("lang"), o.get("file")))
+          out  <- raw(api.post(s"/scripts/${enc(name)}/test", ScriptTest(p, code, lang).toJson))(t =>
+                    api.as[ScriptTestResult](t).map(View.scriptTest))
+        yield out
+      case "script" :: name :: Nil =>
+        raw(api.get(s"/scripts/${enc(name)}"))(t => api.as[ScriptWorker](t).map(View.script))
+      case "import" :: file :: Nil =>
+        for
+          queue   <- ZIO.fromOption(o.get("queue")).orElseFail(CliError("give the queue with --queue Q", 2))
+          handler <- ZIO.fromOption(o.get("handler")).orElseFail(CliError("give the handler with --handler H", 2))
+          text    <- readFile(file)
+          rows    <- ZIO.fromEither(PayloadFile.parse(file, text)).mapError(e => CliError(s"$file: $e", 2))
+          view     = View.overview(PayloadFile.overview(PayloadFile.format(file, text), rows))
+          delay   <- number(o, "delay")
+          spread  <- number(o, "spread")
+          at      <- ZIO.foreach(o.get("at"))(text =>
+                       ZIO.attempt(LocalDateTime.parse(text.trim.replace(' ', 'T'))
+                         .atZone(o.get("tz").map(ZoneId.of).getOrElse(ZoneId.systemDefault())).toInstant.toEpochMilli)
+                         .orElseFail(CliError(s"--at '$text' should look like 2026-12-31 09:30", 2)))
+          _       <- ZIO.foreachDiscard(o.get("key-field"))(f =>
+                       ZIO.when(!rows.exists(_.contains(f)))(ZIO.fail(CliError(s"$file has no column '$f'", 2))))
+          req      = BulkEnqueue(queue, handler, rows, o.get("key-field"), at, delay, spread, o.get("once"))
+          plan     = View.importPlan(req)
+          out     <- if !flags.contains("yes") then ZIO.succeed(s"$view\n\n$plan\nAdd --yes to enqueue them.")
+                     else raw(api.post("/jobs/bulk", req.toJson))(t =>
+                       api.as[BulkResult](t).map(r => s"$view\n\n${View.bulkResult(r, queue)}"))
+        yield out
       case "backup" :: Nil =>
         val query = o.get("queue").fold("")(q => s"?queue=${enc(q)}")
         for
@@ -360,6 +445,24 @@ object Cli:
 
   private def number(o: Map[String, String], name: String): IO[CliError, Option[Long]] =
     ZIO.foreach(o.get(name))(v => ZIO.fromOption(v.toLongOption).orElseFail(CliError(s"--$name needs a number", 2)))
+
+  private def readFile(file: String): IO[CliError, String] =
+    ZIO.attemptBlocking(java.nio.file.Files.readString(java.nio.file.Path.of(file)))
+      .mapError(e => CliError(s"could not read $file: ${e.getMessage}", 2))
+
+  /** --lang, or else the file's extension. */
+  private def language(flag: Option[String], file: Option[String]): IO[CliError, ScriptLanguage] =
+    val word = flag.map(_.toLowerCase).orElse(file.map(_.toLowerCase).collect {
+      case f if f.endsWith(".js") || f.endsWith(".mjs") => "javascript"
+      case f if f.endsWith(".py")                       => "python"
+      case f if f.endsWith(".rb")                       => "ruby"
+    })
+    word match
+      case Some("javascript" | "js" | "node") => ZIO.succeed(ScriptLanguage.JavaScript)
+      case Some("python" | "py")              => ZIO.succeed(ScriptLanguage.Python)
+      case Some("ruby" | "rb")                => ZIO.succeed(ScriptLanguage.Ruby)
+      case Some(other)                        => ZIO.fail(CliError(s"--lang '$other': use javascript, python or ruby", 2))
+      case None                               => ZIO.fail(CliError("give the language with --lang javascript|python|ruby", 2))
 
   private def payload(pairs: List[String]): IO[CliError, Map[String, String]] =
     ZIO.foreach(pairs) { pair =>

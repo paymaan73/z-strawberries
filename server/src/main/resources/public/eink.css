@@ -194,3 +194,19 @@ html .error-state .error-title { color: var(--e-red); }
 html .rule-row { border-color: var(--rule); border-radius: 4px; background: var(--sheet); }
 html .undo-notneeded { --status-color: #4A4A48; --status-bg: #DEDCD5; }
 html .undo-undone { --status-color: var(--e-violet); --status-bg: var(--e-violet-bg); }
+
+/* Workers and import. */
+html .runtime { background: var(--sheet); border: 1px solid var(--ink); border-radius: 3px; }
+html .runtime.missing { border: 1px dashed var(--rule); color: var(--ink-2); }
+html .lang-badge { border-radius: 3px; background: var(--tint); color: var(--ink); }
+html .lang-javascript { background: var(--e-ochre-bg); color: var(--e-ochre); }
+html .lang-python { background: var(--e-blue-bg); color: var(--e-blue); }
+html .lang-ruby { background: var(--e-red-bg); color: var(--e-red); }
+html .worker-open { color: var(--ink); }
+html .worker-open:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+html .code-box { background: var(--sheet); border: 1px solid var(--ink); color: var(--ink); }
+html .use-it { background: var(--e-green-bg); border: 1px solid var(--e-green); border-radius: 4px; color: var(--ink); }
+html .notice { border: 1px solid var(--rule); border-radius: 4px; }
+html .notice.bad { border-color: var(--e-red); }
+html .import-summary { border-left: 3px solid var(--ink); padding-left: 10px; }
+html .bk-stat { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; }

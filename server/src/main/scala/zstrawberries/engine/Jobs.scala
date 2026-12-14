@@ -47,6 +47,39 @@ final class Jobs(
           case None           => build(req).flatMap(submit)
         })
 
+  /** Enqueues one job per payload, for example the rows of a CSV file. Everything is
+    * checked before the first job is enqueued, so a bad request enqueues nothing. The jobs
+    * can start now, at a time, or be spread evenly over a period. */
+  def enqueueMany(req: BulkEnqueue): IO[ApiError, BulkResult] =
+    val n = req.payloads.size
+    for
+      _     <- ZIO.when(n == 0)(ZIO.fail(BadRequest("there are no payloads")))
+      _     <- ZIO.when(n > Jobs.maxBulk)(ZIO.fail(BadRequest(s"at most ${Jobs.maxBulk} jobs at a time")))
+      _     <- ZIO.when(req.runAt.isDefined && req.delaySeconds.isDefined)(
+                 ZIO.fail(BadRequest("give runAt or delaySeconds, not both")))
+      _     <- ZIO.when(req.spreadSeconds.exists(_ < 0) || req.delaySeconds.exists(_ < 0))(
+                 ZIO.fail(BadRequest("delaySeconds and spreadSeconds can not be negative")))
+      _     <- ZIO.foreachDiscard(req.keyField)(f =>
+                 ZIO.when(!req.payloads.exists(_.contains(f)))(ZIO.fail(BadRequest(s"no payload has the field '$f'"))))
+      now   <- Time.now
+      first  = req.runAt.getOrElse(now + req.delaySeconds.getOrElse(0L) * 1000)
+      spread = req.spreadSeconds.getOrElse(0L) * 1000
+      times  = (0 until n).map(i => if n <= 1 || spread == 0 then first else first + spread * i / (n - 1))
+      reqs   = req.payloads.zip(times).zipWithIndex.map { case ((payload, at), i) =>
+                 EnqueueRequest(
+                   queue = req.queue,
+                   handler = req.handler,
+                   payload = payload,
+                   key = req.keyField.flatMap(payload.get).filter(_.nonEmpty),
+                   runAt = Option.when(at > now)(at),
+                   retry = req.retry,
+                   idempotencyKey = req.idempotencyPrefix.map(_.trim).filter(_.nonEmpty).map(p => s"$p-${i + 1}"))
+               }
+      _     <- build(reqs.head) // the queue, handler and retry rules are the same for all
+      jobs  <- ZIO.foreachPar(reqs)(enqueue).withParallelism(64)
+      old    = jobs.count(_.createdAt < now)
+    yield BulkResult(n - old, old, jobs.headOption.map(_.id), jobs.lastOption.map(_.id), times.headOption, times.lastOption)
+
   /** Enqueues a job and returns a promise of its end (used to wait for a fix job). */
   def enqueueAndWatch(req: EnqueueRequest): IO[ApiError, (Job, Promise[String, Unit])] =
     def watched(job: Job) =
@@ -148,3 +181,6 @@ final class Jobs(
 
   private def find(id: String): IO[ApiError, Job] =
     store.get(id).someOrFail(NotFound(s"no job with id $id"))
+
+object Jobs:
+  val maxBulk = 100000

@@ -34,3 +34,5 @@ object App:
       case Page.Console       => ConsolePage.view
       case Page.Backups       => BackupPage.view
       case Page.Projects      => ProjectsPage.view
+      case Page.Workers       => WorkersPage.view
+      case Page.Import(h, q)  => ImportPage.view(h, q)
