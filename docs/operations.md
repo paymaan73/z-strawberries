@@ -6,8 +6,11 @@ All settings are environment variables.
 
 | Variable | Default | Description |
 |---|---|---|
+| `ZSTRAWBERRIES_ORG` | `default` | the organization this server belongs to (lowercase letters, digits and `-`); fixed at build or start, never changed from the API |
+| `ZSTRAWBERRIES_ORG_TITLE` | the org name | the organization's name shown in the dashboard |
+| `ZSTRAWBERRIES_PROJECT` | `default` | command line tool and clients: the project to use (same as `--project`) |
 | `ZSTRAWBERRIES_PORT` | `8080` | HTTP port |
-| `ZSTRAWBERRIES_DATA_DIR` | `./data` (`/data` in Docker) | directory for log segments and snapshots |
+| `ZSTRAWBERRIES_DATA_DIR` | `./data` (`/data` in Docker) | directory for log segments and snapshots; every project keeps its log in `projects/<name>` inside it, and the list of projects in `projects.json` |
 | `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | how many finished jobs are kept (unfinished jobs are always kept) |
 | `ZSTRAWBERRIES_MAX_BODY_MB` | `256` | the largest request body; a backup to restore must fit |
 | `ZSTRAWBERRIES_BATCH_SIZE` | `2000` | group commit: maximum changes written per fsync |
