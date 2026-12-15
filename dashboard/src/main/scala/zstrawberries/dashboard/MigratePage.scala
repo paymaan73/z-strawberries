@@ -65,7 +65,7 @@ object MigratePage:
 
     div(
       cls := "import-page migrate-page",
-      p(cls := "crumbs", Router.link(Page.Enqueue, "New job"), " / copy jobs in"),
+      p(cls := "crumbs", Router.link(Page.Enqueue, "New job"), " / Copy jobs"),
       h1("Copy jobs in from another job system"),
       p(cls := "lead", "Reads the jobs that Sidekiq, Bull, Resque or any other job system keeps in Redis and ",
         "enqueues copies here, with their queues and handlers mapped to this project's."),
@@ -198,7 +198,7 @@ object MigratePage:
             div(cls := "migrate-name", text(name, "Name", "lowercase letters, digits, - and _; copied jobs remember it", "my-system")),
             h3("Sources"),
             div(cls := "table-scroll",
-              table(cls := "migrate-table migrate-sources-table",
+              table(cls := "migrate-table migrate-sources-table stack-table",
                 thead(tr(th("Redis key"), th("Kind"), th("State"), th("Job is at key (by id)"), th("Job inside item at"),
                   th(span(cls := "sr-only", "Remove")))),
                 tbody(children <-- sources.signal.split(_._1) { (row, _, s) =>
@@ -207,14 +207,14 @@ object MigratePage:
                       controlled(value <-- s.map(x => get(x._2)), onInput.mapToValue --> (v => change(row)(set(_, v)))))
                   def opt(v: String) = Option(v.trim).filter(_.nonEmpty)
                   tr(
-                    td(box("Redis key", "queue:{queue}", _.key, (x, v) => x.copy(key = v.trim))),
-                    td(select(aria.label := "Kind", kinds.map(k => option(value := k, k)),
+                    td(dataAttr("label") := "Redis key", box("Redis key", "queue:{queue}", _.key, (x, v) => x.copy(key = v.trim))),
+                    td(dataAttr("label") := "Kind", select(aria.label := "Kind", kinds.map(k => option(value := k, k)),
                       value <-- s.map(_._2.kind), onChange.mapToValue --> (v => change(row)(_.copy(kind = v))))),
-                    td(select(aria.label := "State", SourceState.values.toList.map(st => option(value := st.toString, st.toString)),
+                    td(dataAttr("label") := "State", select(aria.label := "State", SourceState.values.toList.map(st => option(value := st.toString, st.toString)),
                       value <-- s.map(_._2.state.toString),
                       onChange.mapToValue --> (v => change(row)(_.copy(state = SourceState.valueOf(v)))))),
-                    td(box("Job is at key (by id)", "optional, e.g. bull:{queue}:{id}", _.byId.getOrElse(""), (x, v) => x.copy(byId = opt(v)))),
-                    td(box("Job inside item at", "optional, e.g. payload", _.inner.getOrElse(""), (x, v) => x.copy(inner = opt(v)))),
+                    td(dataAttr("label") := "Job is at key (by id)", box("Job is at key (by id)", "optional, e.g. bull:{queue}:{id}", _.byId.getOrElse(""), (x, v) => x.copy(byId = opt(v)))),
+                    td(dataAttr("label") := "Job inside item at", box("Job inside item at", "optional, e.g. payload", _.inner.getOrElse(""), (x, v) => x.copy(inner = opt(v)))),
                     td(button(typ := "button", cls := "button tiny", "Remove", aria.label := "Remove this source",
                       disabled <-- sources.signal.map(_.size <= 1),
                       onClick --> (_ => sources.update(_.filterNot(_._1 == row))))))
