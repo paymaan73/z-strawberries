@@ -41,9 +41,10 @@ object ServerApi:
   def topics: EventStream[Reply[List[TopicInfo]]] = Http.get("/topics")
 
   /** Newest jobs first. None means "no filter". */
-  def jobs(queue: Option[String], status: Option[String], limit: Int)
+  def jobs(queue: Option[String], status: Option[String], limit: Int, batch: Option[String] = None)
       : EventStream[Reply[List[Job]]] =
-    val filters = queue.map("queue" -> _).toList ++ status.map("status" -> _).toList
+    val filters = queue.map("queue" -> _).toList ++ status.map("status" -> _).toList ++
+      batch.map("batch" -> _).toList
     val query   = (filters :+ ("limit" -> limit.toString))
       .map((name, value) => s"$name=${encodeURIComponent(value)}")
       .mkString("&")
@@ -61,6 +62,23 @@ object ServerApi:
   def runNow(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/run-now", "")
 
   def delete(id: String): EventStream[Reply[Ack]] = Http.delete(s"/jobs/$id")
+
+  /** Runs an ended job (Failed, Stopped, Interrupted, Cancelled, Dropped) again. */
+  def retryJob(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/retry", "")
+
+  /** Runs the ended jobs that match the filters again; with dryRun only counts them. */
+  def retryJobs(req: RetryJobs): EventStream[Reply[RetryResult]] = Http.post("/jobs/retry", req.toJson)
+
+  // Batches: the jobs of one bulk enqueue (a file import), followed as a whole.
+  private def batchUrl(id: String) = s"/batches/${encodeURIComponent(id)}"
+
+  /** Newest first. */
+  def batches: EventStream[Reply[List[BatchInfo]]] = Http.get("/batches")
+
+  def batch(id: String): EventStream[Reply[BatchInfo]] = Http.get(batchUrl(id))
+
+  /** Runs the jobs of the batch that ended without success again. */
+  def retryBatch(id: String): EventStream[Reply[RetryResult]] = Http.post(s"${batchUrl(id)}/retry", "")
 
   def enqueue(request: EnqueueRequest): EventStream[Reply[Job]] =
     Http.post("/jobs", request.toJson)

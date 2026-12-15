@@ -6,8 +6,9 @@ import scala.scalajs.js.URIUtils.{decodeURIComponent, encodeURIComponent}
 enum Page:
   case Overview
   /** The jobs list. "" means "no filter"; the filters are in the address, so a filtered
-    * list can be bookmarked or shared: #/jobs?status=Failed&queue=emails */
-  case Jobs(queue: String = "", status: String = "")
+    * list can be bookmarked or shared: #/jobs?status=Failed&queue=emails. `batch` is a batch
+    * id: only the jobs of that batch (#/jobs?batch=batch-1a2b3c4d). */
+  case Jobs(queue: String = "", status: String = "", batch: String = "")
   case JobDetail(id: String)
   case Topics
   case TopicDetail(name: String)
@@ -25,6 +26,10 @@ enum Page:
   case Import(handler: String = "", queue: String = "")
   /** Copy jobs in from Sidekiq, Bull, Resque or any job system that keeps them in Redis. */
   case Migrate
+  /** The batches: the jobs of one file import (or other bulk enqueue), followed as a whole. */
+  case Batches
+  /** One batch: #/batches/batch-1a2b3c4d. */
+  case Batch(id: String)
 
 object Page:
   /** "#/jobs/abc" becomes JobDetail("abc"). An unknown address shows the overview. */
@@ -36,7 +41,8 @@ object Page:
         case _           => None
     }.toMap
     path.split("/").toList match
-      case List("jobs")      => Jobs(params.getOrElse("queue", ""), params.getOrElse("status", ""))
+      case List("jobs")      =>
+        Jobs(params.getOrElse("queue", ""), params.getOrElse("status", ""), params.getOrElse("batch", ""))
       case List("jobs", id)  => JobDetail(id)
       case List("topics")    => Topics
       case List("topics", n) => TopicDetail(decodeURIComponent(n))
@@ -50,14 +56,16 @@ object Page:
       case List("workers", "new") => Worker("")
       case List("workers", n) => Worker(decodeURIComponent(n))
       case List("migrate")   => Migrate
+      case List("batches")   => Batches
+      case List("batches", id) => Batch(decodeURIComponent(id))
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
       case _                 => Overview
 
   def toHash(page: Page): String =
     page match
       case Overview         => "#/"
-      case Jobs(q, s)       =>
-        val query = List("queue" -> q, "status" -> s).filter(_._2.nonEmpty)
+      case Jobs(q, s, b)    =>
+        val query = List("queue" -> q, "status" -> s, "batch" -> b).filter(_._2.nonEmpty)
           .map((k, v) => s"$k=${encodeURIComponent(v)}")
         "#/jobs" + (if query.isEmpty then "" else query.mkString("?", "&", ""))
       case JobDetail(id)    => s"#/jobs/$id"
@@ -72,6 +80,8 @@ object Page:
       case Worker("")       => "#/workers/new"
       case Worker(n)        => s"#/workers/${encodeURIComponent(n)}"
       case Migrate          => "#/migrate"
+      case Batches          => "#/batches"
+      case Batch(id)        => s"#/batches/${encodeURIComponent(id)}"
       case Import(h, q)     =>
         val query = List("handler" -> h, "queue" -> q).filter(_._2.nonEmpty)
           .map((k, v) => s"$k=${encodeURIComponent(v)}")

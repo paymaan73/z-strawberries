@@ -19,11 +19,20 @@ object ApiRoutes:
     val jobs = engine.jobs
     Routes(
       Endpoints.enqueue.implement(req => jobs.enqueue(req)),
-      Endpoints.listJobs.implement { (queue, status, limit) =>
+      Endpoints.listJobs.implement { (queue, status, limit, batch) =>
         ZIO.fromEither(parseStatus(status)).flatMap { s =>
-          jobs.list(queue, s, limit.getOrElse(100))
+          batch match
+            case None    => jobs.list(queue, s, limit.getOrElse(100))
+            case Some(b) =>
+              jobs.list(queue, s, Int.MaxValue).map(_.filter(_.batch.exists(_.id == b)).take(limit.getOrElse(100)))
         }.orElseSucceed(Nil)
       },
+      Endpoints.retryJob.implement(id => jobs.retry(id)),
+      Endpoints.retryJobs.implement(req => jobs.retryMany(req)),
+      Endpoints.listBatches.implement(_ => engine.batches.list),
+      Endpoints.getBatch.implement(id => engine.batches.get(id)),
+      Endpoints.retryBatch.implement(id =>
+        engine.batches.get(id) *> jobs.retryMany(RetryJobs(batch = Some(id), statuses = engine.jobsRetryable))),
       Endpoints.getJob.implement(id => jobs.details(id)),
       Endpoints.deleteJob.implement(id => jobs.delete(id).as(Ack(s"job $id deleted"))),
       Endpoints.stopJob.implement(id => jobs.stop(id)),

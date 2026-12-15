@@ -679,7 +679,7 @@ fieldset.field > legend { padding: 0; margin-bottom: 4px; }
   white-space: nowrap; border: 1px solid currentColor; }
 h1 .lang-badge { font-size: 13px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 .worker-form { margin-bottom: 16px; }
-.worker-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 16px; }
+.worker-fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 16px; }
 .worker-fields input, .worker-fields select, .worker-form .field input { min-width: 0; width: 100%; }
 .code-field { margin-bottom: 10px; }
 .code-box { width: 100%; min-width: 0; min-height: 360px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -826,3 +826,16 @@ td.nowrap, td .kind-tag { white-space: nowrap; overflow-wrap: normal; }
   .pj-qtable .stack-table td:first-child { width: auto; }
   .title-row { row-gap: 8px; margin-bottom: 8px; }
 }
+
+/* Batches, running jobs again, and the queue limits */
+.batches-table td .progress-cell { white-space: nowrap; }
+.batch-page .counts a { text-decoration: none; color: inherit; }
+.batch-page .counts a:hover strong, .batch-page .counts a:hover { text-decoration: underline; }
+.batch-page section { margin: 18px 0; }
+.batch-filter > span:last-child { display: flex; align-items: center; gap: 6px; min-height: 36px; }
+.run-again { margin: 0 0 14px; }
+.queue-memory { margin-top: 8px; }
+.queue-memory p { margin: 0 0 4px; }
+.rate-cell { display: flex; align-items: center; gap: 4px; }
+.rate-cell input { width: 70px; min-width: 0; }
+.pj-qtable td:first-child { width: 20%; }
