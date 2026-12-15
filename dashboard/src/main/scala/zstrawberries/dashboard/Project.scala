@@ -21,3 +21,12 @@ object Project:
     dom.document.cookie = s"$cookieName=${encodeURIComponent(ref)}; path=/; max-age=31536000; SameSite=Strict"
     dom.window.location.hash = "#/"
     dom.window.location.reload()
+
+  /** The project in the cookie may be gone (removed, or another server's): then the dashboard
+    * would only get "not found" and look offline. Go back to the built-in project instead. */
+  def checkExists(org: Either[String, zstrawberries.model.OrgInfo]): Unit =
+    org match
+      case Right(o) if current != builtIn && !o.projects.exists(_.name == current) =>
+        Toast.error(s"Project $current does not exist on this server; showing $builtIn.")
+        dom.window.setTimeout(() => use(builtIn), 1500)
+      case _ => ()
