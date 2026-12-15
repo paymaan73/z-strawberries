@@ -263,3 +263,106 @@ final case class BulkEnqueue(
 /** `enqueued` new jobs; `existing` rows whose idempotency key already had a job. */
 final case class BulkResult(enqueued: Int, existing: Int, firstId: Option[String], lastId: Option[String],
     firstRunAt: Option[Long], lastRunAt: Option[Long]) derives JsonCodec, Schema
+
+/** A job's state in the old system. */
+enum SourceState derives JsonCodec, Schema:
+  case Waiting   // in a queue
+  case Scheduled // waiting for a time
+  case Retry     // failed, waiting for its next attempt
+  case Active    // a worker of the old system runs it right now
+
+/** One place in Redis where a job system keeps jobs.
+  *
+  * `key` is the key, or a pattern of keys: `{queue}` stands for the queue's name (and becomes the
+  * job's queue), `*` for anything. `kind` is its Redis type: list, zset, set, hash (each value is
+  * an item) or string. Each item is a job as JSON, or with `byId` the id of a job kept at that key
+  * (`{queue}` and `{id}` filled in; a hash or JSON text). With `inner` the job is at that path of
+  * the item. */
+final case class JobSource(
+    key: String,
+    kind: String,
+    state: SourceState,
+    byId: Option[String] = None,
+    inner: Option[String] = None
+) derives JsonCodec, Schema
+
+/** Where a job's parts are, as paths in the job (`args.0.email`; JSON in text is read as JSON).
+  * Each list is tried in order, the first that has a value wins. `@id` is the id from `byId`,
+  * `@score` the item's score in a zset, `@key` the Redis key, `@field` the field in a hash.
+  * `runAt` values are added up (Bull: timestamp + delay), in milliseconds or seconds. */
+final case class JobFields(
+    handler: List[String],
+    payload: List[String],
+    id: List[String] = List("@id"),
+    queue: List[String] = Nil,
+    attempts: List[String] = Nil,
+    runAt: List[String] = Nil,
+    runAtInSeconds: Boolean = false
+) derives JsonCodec, Schema
+
+/** How a job system keeps its jobs in Redis. Sidekiq, Bull and Resque come with the server;
+  * any other is written the same way. */
+final case class RedisLayout(name: String, description: String, sources: List[JobSource], fields: JobFields)
+    derives JsonCodec, Schema
+
+/** The Redis of the old system (the URL may carry a password; it is never stored or shown). */
+final case class MigrationConnect(redisUrl: String, layout: RedisLayout) derives JsonCodec, Schema
+
+/** One job as read from the old system. */
+final case class SourceJob(
+    id: String,
+    queue: String,
+    handler: String,
+    state: SourceState,
+    payload: Map[String, String],
+    runAt: Option[Long],
+    attempts: Int,
+    key: String // the Redis key it was read from
+) derives JsonCodec, Schema
+
+/** What was found at one source of the layout. */
+final case class SourceFound(
+    key: String,
+    state: SourceState,
+    keys: Int,        // keys that match
+    jobs: Int,
+    unreadable: Int,  // items that are not a job of this layout
+    otherType: Int,   // matching keys of another Redis type, left alone
+    problem: Option[String] // why the first unreadable item could not be read
+) derives JsonCodec, Schema
+
+final case class SourceQueue(name: String, counts: Map[String, Int], target: Option[String]) derives JsonCodec, Schema
+final case class SourceHandler(name: String, jobs: Int, target: Option[String]) derives JsonCodec, Schema
+
+final case class MigrationScan(
+    layout: String,
+    server: String, // host:port/db and the Redis version, never the password
+    total: Int,
+    sources: List[SourceFound],
+    queues: List[SourceQueue],
+    handlers: List[SourceHandler],
+    samples: List[SourceJob],
+    notes: List[String]
+) derives JsonCodec, Schema
+
+/** Copies the chosen jobs in. Queues and handlers are mapped old name -> name here. A queue
+  * that is not mapped keeps its name if this project has it; a handler that is not mapped runs
+  * as the matching one (WelcomeMailerJob -> welcome_mailer); else its jobs are skipped. */
+final case class MigrationRequest(
+    redisUrl: String,
+    layout: RedisLayout,
+    queues: Map[String, String] = Map.empty,
+    handlers: Map[String, String] = Map.empty,
+    states: List[SourceState] = List(SourceState.Waiting, SourceState.Scheduled, SourceState.Retry),
+    dryRun: Boolean = false
+) derives JsonCodec, Schema
+
+final case class MigrationResult(
+    imported: Int,                 // new jobs here (in a dry run: that would be)
+    existing: Int,                 // copied before (same layout, queue and id): not added again
+    skipped: Int,
+    byState: Map[String, Int],
+    skippedWhy: Map[String, Int],
+    dryRun: Boolean,
+    message: String
+) derives JsonCodec, Schema
