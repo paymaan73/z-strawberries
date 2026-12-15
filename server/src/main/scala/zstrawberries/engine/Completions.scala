@@ -4,7 +4,13 @@ package zstrawberries.engine
 import zio.*
 import zstrawberries.model.*
 
-final class Completions(ref: Ref[Map[String, Promise[String, Unit]]]):
+final class Completions(ref: Ref[Map[String, Promise[String, Unit]]], listeners: Ref[List[Job => UIO[Unit]]]):
+  /** `f` sees every job that ends (or is deleted); batches follow their jobs with it. */
+  def onEnd(f: Job => UIO[Unit]): UIO[Unit] = listeners.update(_ :+ f)
+
+  /** Tells the listeners about a job that changed without ending (deleted, for example). */
+  def touched(job: Job): UIO[Unit] = listeners.get.flatMap(ZIO.foreachDiscard(_)(_(job)))
+
   /** The promise for this job (made on first call). Fails with a reason if the job fails. */
   def watch(id: String): UIO[Promise[String, Unit]] =
     for
@@ -18,7 +24,7 @@ final class Completions(ref: Ref[Map[String, Promise[String, Unit]]]):
 
   /** Called when a job reaches a final status. Only watched jobs have a promise. */
   def finished(job: Job): UIO[Unit] =
-    ref.modify(all => (all.get(job.id), all - job.id)).flatMap {
+    touched(job) *> ref.modify(all => (all.get(job.id), all - job.id)).flatMap {
       case None                                         => ZIO.unit
       case Some(p) if job.status == JobStatus.Succeeded => p.succeed(()).unit
       case Some(p)                                      =>
@@ -27,4 +33,4 @@ final class Completions(ref: Ref[Map[String, Promise[String, Unit]]]):
 
 object Completions:
   def make: UIO[Completions] =
-    Ref.make(Map.empty[String, Promise[String, Unit]]).map(Completions(_))
+    Ref.make(Map.empty[String, Promise[String, Unit]]).zipWith(Ref.make(List.empty[Job => UIO[Unit]]))(Completions(_, _))

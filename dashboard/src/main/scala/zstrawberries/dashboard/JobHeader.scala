@@ -29,6 +29,7 @@ object JobHeader:
       fact("attempts", job.attempts.toString),
       job.errorCode.map(c => fact("error code", code(c))),
       job.idempotencyKey.map(k => fact("idempotency key", code(k))),
+      job.batch.map(b => fact("batch", Router.link(Page.Batch(b.id), if b.name.isEmpty then b.id else b.name))),
       fact("created", Format.stamp(job.createdAt)),
       fact("updated", Format.stamp(job.updatedAt)),
       fact("repeats", Format.repeats(job)),

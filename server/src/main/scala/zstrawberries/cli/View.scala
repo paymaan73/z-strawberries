@@ -10,10 +10,12 @@ import zstrawberries.model.*
 object View:
   def queues(list: List[QueueInfo]): String =
     render(
-      List("QUEUE", "LIMIT", "WHEN FULL", "LANES", "RUNNING", "WAITING", "WAITING PER LANE", "JOBS"),
+      List("QUEUE", "LIMIT", "WHEN FULL", "LANES", "RATE", "MEMORY", "RUNNING", "WAITING", "WAITING PER LANE", "JOBS"),
       list.map { q =>
         val c = q.config
         List(c.name, c.capacity.fold("unbounded")(_.toString), c.strategy.toString, c.partitions.toString,
+          c.rateLimit.fold("-")(_.describe),
+          c.memoryMb.fold("-")(mb => s"${PayloadSize.describe(q.waitingBytes)} of $mb MB"),
           q.running.toString, q.waiting.toString, q.lanes.mkString(" "),
           q.counts.toList.sortBy(_._1).map((s, n) => s"$s $n").mkString(", "))
       }
@@ -40,10 +42,12 @@ object View:
       "leader"     -> p.leader.getOrElse("this server")
     ).map((k, v) => s"${k.padTo(12, ' ')}$v").mkString("\n")
     val queues = render(
-      List("QUEUE", "LANES", "LIMIT", "WHEN FULL", "ATTEMPTS", "BACKOFF", "TIMEOUT", "KEY FIELD"),
+      List("QUEUE", "LANES", "LIMIT", "WHEN FULL", "ATTEMPTS", "BACKOFF", "TIMEOUT", "KEY FIELD", "RATE",
+        "MAX PAYLOAD", "MEMORY"),
       p.queues.map(q => List(q.name, q.partitions.toString, q.capacity.fold("unbounded")(_.toString),
         q.strategy.toString, q.maxAttempts.toString, s"${q.backoffMillis} ms", s"${q.timeoutSeconds} s",
-        q.keyField.getOrElse("-")))
+        q.keyField.getOrElse("-"), q.rateLimit.fold("-")(_.describe), q.maxPayloadKb.fold("-")(kb => s"$kb KB"),
+        q.memoryMb.fold("-")(mb => s"$mb MB")))
     )
     s"$head\n\n$queues"
 
@@ -187,8 +191,9 @@ object View:
     val found = info.runtimes.map(r => s"  ${r.language.toString.padTo(10, ' ')} ${r.command.padTo(8, ' ')} " +
       r.version.getOrElse("not found")).mkString("\n")
     val list = render(
-      List("WORKER", "LANGUAGE", "TIMEOUT", "UPDATED", "DESCRIPTION"),
-      info.workers.map(w => List(w.name, w.language.toString, s"${w.timeoutSeconds} s", date(w.updatedAt),
+      List("WORKER", "LANGUAGE", "TIMEOUT", "MEMORY", "UPDATED", "DESCRIPTION"),
+      info.workers.map(w => List(w.name, w.language.toString, s"${w.timeoutSeconds} s",
+        w.memoryMb.fold("-")(mb => s"$mb MB"), date(w.updatedAt),
         if w.description.isEmpty then "-" else w.description))
     )
     s"$state\nlanguages:\n$found\n\n$list"
@@ -198,6 +203,7 @@ object View:
       "worker"      -> w.name,
       "language"    -> w.language.toString,
       "timeout"     -> s"${w.timeoutSeconds} s",
+      "memory"      -> w.memoryMb.fold("no limit")(mb => s"$mb MB"),
       "description" -> (if w.description.isEmpty then "-" else w.description),
       "updated"     -> date(w.updatedAt)
     ).map((k, v) => s"${k.padTo(12, ' ')}$v").mkString("\n")
@@ -253,5 +259,36 @@ object View:
       case (Some(a), Some(b)) if a != b => s"\nfirst runs at ${date(a)}, last at ${date(b)}"
       case _                            => ""
     val old = if r.existing > 0 then s"; ${count(r.existing, "row")} already had a job and ${verb(r.existing, "was", "were")} skipped" else ""
-    s"enqueued ${count(r.enqueued, "job")}$old$times\nsee them with: z-strawberries jobs --queue $queue"
+    val batch = r.batchId.fold(s"see them with: z-strawberries jobs --queue $queue")(b =>
+      s"batch $b; follow it with: z-strawberries batch $b")
+    s"enqueued ${count(r.enqueued, "job")}$old$times\n$batch"
+
+  def batches(list: List[BatchInfo]): String =
+    if list.isEmpty then "no batches yet (a file import or a bulk enqueue makes one)"
+    else render(
+      List("BATCH", "NAME", "QUEUE", "HANDLER", "PROGRESS", "SUCCEEDED", "FAILED", "STATE", "CREATED"),
+      list.map(b => List(b.id, b.name, b.queue, b.handler, s"${b.finished}/${b.total}", b.succeeded.toString,
+        b.failed.toString, if b.done then "done" else "running", date(b.createdAt)))
+    )
+
+  def batch(b: BatchInfo): String =
+    val percent = if b.total == 0 then 100 else b.finished * 100 / b.total
+    val head = List(
+      "batch"     -> b.id,
+      "name"      -> b.name,
+      "jobs"      -> s"${count(b.total, "job")} in ${b.queue}, handler ${b.handler}",
+      "progress"  -> s"${b.finished} of ${b.total} ended ($percent%): ${b.succeeded} succeeded, ${b.failed} did not",
+      "by status" -> b.counts.toList.sortBy(_._1).map((s, n) => s"$s $n").mkString(", "),
+      "created"   -> date(b.createdAt),
+      "ended"     -> b.endedAt.fold("not yet")(date),
+      "when done" -> b.onComplete.fold("-")(c => s"${c.handler} in ${c.queue}" +
+                       b.callbackJobId.fold(" (not yet)")(id => s" (job ${short(id)})"))
+    ).map((k, v) => s"${k.padTo(11, ' ')}$v").mkString("\n")
+    val next = if b.failed > 0 then s"\n\nrun the ${b.failed} again with: z-strawberries batch retry ${b.id}" else ""
+    head + next
+
+  def retried(r: RetryResult): String =
+    val list = if r.ids.isEmpty then "" else "\n" + r.ids.map(short).mkString(" ") +
+      (if r.retried > r.ids.size then " ..." else "")
+    r.message + list + (if r.dryRun && r.retried > 0 then "\nAdd --yes to run them again." else "")
 
