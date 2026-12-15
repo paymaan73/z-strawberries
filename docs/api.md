@@ -26,7 +26,7 @@ Every call below goes to one project:
 |---|---|---|---|
 | GET | `/org` | The organization, its projects with their queues and job counts, and in a cluster each project's leader | |
 | GET | `/projects` | The projects | |
-| POST | `/projects` | Create a project: `{"name":"shop","title":"Web shop","queues":[{"name":"emails","partitions":4,...}]}` | 400 bad name or queues, 409 the name is taken |
+| POST | `/projects` | Create a project: `{"name":"shop","title":"Web shop","queues":[{"name":"emails","partitions":4}]}`. A queue needs only its `name`; the rest default as in the command line: `partitions` 1, `maxAttempts` 3, `backoffMillis` 1000, `timeoutSeconds` 300, `strategy` `BackPressure`, no `capacity` (unbounded) | 400 bad name or queues, 409 the name is taken |
 | GET | `/projects/{name}` | One project | 404 |
 | PUT | `/projects/{name}` | `{"title":...}` and/or `{"queues":[...]}`: replaces the queues; a removed queue must have no unfinished jobs | 400, 404, 409 for `default` |
 | DELETE | `/projects/{name}?confirm={name}` | Remove a project with its jobs, topics and log | 400 without `confirm`, 404 |
@@ -38,18 +38,20 @@ The project `default` can not be changed or removed (`409`): its queues come fro
 | Method | Path | Description | Errors |
 |---|---|---|---|
 | GET | `/scripts` | Script workers, `enabled` (`ZSTRAWBERRIES_SCRIPTS`), and the languages the server found | |
-| POST | `/scripts` | Create: `{"name":"send-welcome","language":"Python","code":"...","description":"","timeoutSeconds":300,"memoryMb":256}` | 400 bad name, empty code, language not found; 409 name taken, a handler in the code, or scripts off |
+| POST | `/scripts` | Create: `{"name":"send-welcome","language":"Python","code":"...","description":"","timeoutSeconds":300,"memoryMb":256}`. A name is lowercase letters, digits, `_` and `-`; the language may be written in any case (`python`) | 400 bad name, empty code, language not found; 409 name taken, a handler in the code, or scripts off |
 | GET | `/scripts/{name}` | One script worker with its code | 404 |
 | PUT | `/scripts/{name}` | Change `language`, `code`, `description`, `timeoutSeconds` or `memoryMb` (0: no limit) | 400, 404, 409 scripts off |
 | DELETE | `/scripts/{name}` | Remove it | 404, 409 while unfinished jobs use it |
-| POST | `/scripts/{name}/test` | Run once: `{"payload":{...}}`, or with `code` and `language` for unsaved code. Answers `ok`, `exitCode`, `millis`, `output`, `progress`, `errorCode`, `error` | 400, 404, 409 scripts off |
+| POST | `/scripts/{name}/test` | Run once: `{"payload":{...}}`, or with `code` and `language` for unsaved code. Answers `ok`, `exitCode`, `millis`, `output`, `progress`, `errorCode` (the code a job would fail with, like `memory_limit` or `timeout`), `error`, `peakRssBytes` and `cpuMillis` (what the run used, to choose `memoryMb`) | 400, 404, 409 scripts off |
 | POST | `/jobs/bulk` | One job per payload: `{"queue":"emails","handler":"send-welcome","payloads":[{...}],"keyField":"app_id","runAt":1767171600000,"spreadSeconds":3600,"idempotencyPrefix":"welcome-dec"}`. Answers `enqueued`, `existing` (rows whose key already had a job), first and last id and run time. At most 100,000 | 400, 404 unknown queue |
 
 A script reads the payload as JSON on stdin (also `$ZS_PAYLOAD`; and `$ZS_JOB_ID`,
 `$ZS_QUEUE`, `$ZS_HANDLER`, `$ZS_ATTEMPT`, `$ZS_CHECKPOINTS`). Lines it prints on stdout:
 `progress: N`, `checkpoint: key=value`, `error_code: CODE`; other lines go to the timeline.
 Exit code 0 is success; any other ends the attempt with the error code (default
-`script_failed`) for the retry rules.
+`script_failed`) for the retry rules. Python and Ruby scripts run with their output
+unbuffered, so `progress:` lines arrive while the script runs; in other languages flush
+stdout after each such line.
 
 ## Batches and running jobs again
 
@@ -58,7 +60,7 @@ Exit code 0 is success; any other ends the attempt with the error code (default
 | GET | `/batches` | Every batch (the jobs of one bulk enqueue) with its progress, newest first | |
 | GET | `/batches/{id}` | One batch: `total`, `finished`, `succeeded`, `failed`, `counts` by status, `done`, `endedAt`, `onComplete` and `callbackJobId` | 404 |
 | POST | `/batches/{id}/retry` | Run the batch's jobs that ended without success again. The callback is not enqueued a second time | 404 |
-| POST | `/jobs/{id}/retry` | Run an ended job (`Failed`, `Stopped`, `Interrupted`, `Cancelled`, `Dropped`) again from its first attempt; its saved steps are kept | 404, 409 not ended, succeeded or recurring |
+| POST | `/jobs/{id}/retry` | Run an ended job (`Failed`, `Stopped`, `Interrupted`, `Cancelled`, `Dropped`) again from its first attempt. Its saved steps are kept, except those of a run that was stopped (its side effects were undone, so those steps run again) | 404, 409 not ended, succeeded or recurring |
 | POST | `/jobs/retry` | Run many ended jobs again: `{"queue":"emails","handler":"send-welcome","errorCode":"smtp_down","batch":"batch-3f9a1c2e","statuses":["Failed"],"ids":[],"dryRun":true}`; every filter is optional and `statuses` is `Failed` unless given. Answers `retried`, `dropped` (found a full queue), `skipped` (recurring), the first 100 `ids` and a `message` | 400 a status that can not be run again |
 
 `POST /jobs/bulk` takes `batchName` and `onComplete` (`{"queue":"reports","handler":"campaign_report","payload":{}}`)
@@ -70,7 +72,7 @@ key `batch:<id>:done`). `GET /jobs?batch=ID` lists the jobs of a batch.
 
 | Method | Path | Description | Errors |
 |---|---|---|---|
-| GET | `/usage?limit=10&running=false&queue=emails` | The jobs that used the most CPU (`cpu`) and the most memory (`memory`), biggest first. Each row: `id`, `queue`, `handler`, `status`, `running`, `cpuMillis`, `allocatedBytes`, `peakRssBytes`, `memoryBytes`, `updatedAt`. Also `running` (jobs measured now), `measured` and `jvmMeasured` | |
+| GET | `/usage?limit=10&running=false&queue=emails` | The jobs that used the most CPU (`cpu`), the script workers with the highest peak memory (`memory`) and the Scala handlers that allocated the most (`allocated`), biggest first. Each row: `id`, `queue`, `handler`, `status`, `running`, `cpuMillis`, `allocatedBytes`, `peakRssBytes`, `memoryBytes`, `updatedAt`. Also `running` (jobs measured now), `measured` and `jvmMeasured`. `limit` is 1 to 1000 | 400 bad `limit` or `running`, 404 unknown queue |
 
 How it is measured:
 
@@ -79,9 +81,11 @@ How it is measured:
   of the job starts running on a thread, and adds the difference when it leaves. Fibers the
   handler forks count for the same job. `memoryBytes` is the memory the job **allocated**
   (the garbage collector frees it again): a job that allocates much is the one that makes
-  the heap and the GC busy.
+  the heap and the GC busy. These jobs are listed in `allocated`.
 - **Script workers** are processes: their CPU time and resident memory (with the programs
-  they start) are sampled five times a second, and `memoryBytes` is the **peak**.
+  they start) are sampled five times a second, and `memoryBytes` is the **peak**. These
+  jobs are listed in `memory`. Peak memory and allocated bytes are different measures, so
+  they are never ranked in one list.
 - A running job shows what it used so far. When it ends, its numbers are saved on the job
   as `usage` (`cpuMillis`, `allocatedBytes`, `peakRssBytes`) and stay in the list.
 
@@ -91,11 +95,12 @@ A queue (in a project's `queues`, or the server's setup) takes three optional li
 
 | Field | Example | Meaning |
 |---|---|---|
-| `rateLimit` | `{"jobs":100,"perSeconds":60}` | At most `jobs` jobs start in any `perSeconds` seconds, over all lanes; the others wait in the queue |
+| `rateLimit` | `{"jobs":100,"perSeconds":60}` | At most `jobs` jobs start in any `perSeconds` seconds (a sliding window, so also across a window's edge), over all lanes; the others wait in the queue. A retry is a start too and waits its turn |
 | `maxPayloadKb` | `64` | A job whose payload JSON is bigger is refused with 400 (a bulk enqueue names the row) |
 | `memoryMb` | `256` | The payloads of the waiting jobs use at most this much. When it is used up the queue's `strategy` decides: wait (`BackPressure`), drop the new job with 429 (`Dropping`) or drop the oldest waiting jobs (`Sliding`) |
 
-`GET /queues` answers `waitingBytes` for each queue. A script worker takes `memoryMb` too
+`GET /queues` answers `waitingBytes` for each queue, and `heldByRate`: the jobs held back by
+the rate limit. They are counted in `waiting` too, as they have not started. A script worker takes `memoryMb` too
 (16 or more; in a change, 0 removes it): a run that uses more is stopped and the job fails
 with the error code `memory_limit`.
 
@@ -113,8 +118,8 @@ The layout format is in [migration.md](migration.md).
 
 | Method | Path | Description | Errors |
 |---|---|---|---|
-| POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler or bad cron, 429 rejected by a full `Dropping` queue |
-| GET | `/jobs?queue=&status=&batch=&limit=` | Newest jobs first, optionally filtered | |
+| POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler, bad cron or a time in the past, 429 rejected by a full `Dropping` queue |
+| GET | `/jobs?queue=&status=&batch=&q=&limit=&offset=` | Newest jobs first, optionally filtered. `q` searches id, handler, key, payload values and error (any case); `offset` skips that many for the next page | 400 unknown status or bad number, 404 unknown queue |
 | GET | `/jobs/{id}` | One job with its timeline, side effects and children | 404 |
 | DELETE | `/jobs/{id}` | Delete a job and cancel its schedule | 404, 409 if running |
 | POST | `/jobs/{id}/stop` | Stop a running job and revert its side effects | 404, 409 if not running |
@@ -132,7 +137,7 @@ The layout format is in [migration.md](migration.md).
 | GET | `/topics/{name}` | One topic and the newest jobs its events created | 404 |
 | PUT | `/topics/{name}` | Change its description (`TopicUpdate`) | 404 |
 | DELETE | `/topics/{name}` | Delete a topic and its subscribers; its jobs are kept | 404 |
-| POST | `/topics/{name}/subscribers` | Add a subscriber (`SubscriberInfo`: name, queue, handler, extra) | 400, 404, 409 |
+| POST | `/topics/{name}/subscribers` | Add a subscriber (`SubscriberInfo`: name, queue, handler, extra) | 400 unknown handler or bad name, 404 unknown topic or queue, 409 |
 | PUT | `/topics/{name}/subscribers/{subscriber}` | Change a subscriber's queue, handler or extra values | 400, 404 |
 | DELETE | `/topics/{name}/subscribers/{subscriber}` | Remove a subscriber | 404 |
 | POST | `/topics/{name}/publish` | Publish an event to every subscriber of a topic | 404 |
@@ -215,9 +220,15 @@ Errors are JSON objects with a `message`:
 {"message": "job 1cf0d6ef-... is running; stop or interrupt it first"}
 ```
 
+A request the server can not read gets the same shape, with the field that is wrong:
+`{"message": "handler is missing"}`, `{"message": "send the body as JSON with Content-Type:
+application/json"}` (for `curl -d` without `-H 'Content-Type: application/json'`), `{"message": "payload values are strings: 'n' is not
+(put numbers, true and false in quotes)"}`, `{"message": "limit must be a whole number, not
+'abc'"}`.
+
 | Status | When |
 |---|---|
-| 400 | invalid request: unknown handler, bad cron expression, malformed body |
+| 400 | invalid request: unknown handler, bad cron expression, a body that is not JSON or misses a field, a query parameter that is not a number |
 | 401 | missing or invalid API key |
 | 404 | unknown job, queue or topic |
 | 409 | the action conflicts with the job's state |
@@ -238,7 +249,9 @@ A job's timing is one of these fields, in `POST /jobs` and in `POST /jobs/{id}/r
 `timeZone` is an IANA name such as `Asia/Tehran`, `Europe/Berlin` or `America/New_York`;
 without it, UTC is used. A cron line follows the zone's daylight saving changes: `0 9 * * *`
 in `Europe/Berlin` runs at 09:00 Berlin time in summer and in winter. Give only one timing
-field; two are a 400, and so is an unknown zone.
+field; two are a 400, and so is an unknown zone. A `runAt` or `runAtLocal` more than a
+minute in the past is a 400 too (a mistyped year would otherwise run the job at once); to
+run a job now, use `delaySeconds: 0` or `run-now`.
 
 Rescheduling replaces the job's whole timing, so a job that ran once can become recurring
 and the other way round. The job's timeline records the old and the new timing.
@@ -275,7 +288,9 @@ created once even when the job runs again after a crash. Rules are checked on en
 (`400` for an unknown queue or handler, a fix in the same queue, or `maxAttempts` below 1).
 
 Every job carries `checkpoints`: the steps (`step:<name>`) and values a handler saved. A
-retry, or a run after a restart, starts after them; `attempts` goes on counting.
+retry, or a run after a restart, starts after them; `attempts` goes on counting. Stopping a
+job undoes the side effects of its run, so the steps that run saved are cleared too: a
+stopped job run again does them again (its timeline says so). Interrupting keeps both.
 
 `idempotencyKey` on `POST /jobs`: when a job with that key exists, it is returned and
 nothing new is enqueued, also for requests that arrive at the same time.

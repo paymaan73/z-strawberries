@@ -21,7 +21,7 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
       s.jobs.values
         .filter(job => queue.forall(_ == job.queue) && status.forall(_ == job.status))
         .toList
-        .sortBy(job => -job.createdAt)
+        .sortBy(job => (-job.createdAt, job.id)) // the id keeps jobs of the same millisecond in one order
         .take(limit)
     }
 

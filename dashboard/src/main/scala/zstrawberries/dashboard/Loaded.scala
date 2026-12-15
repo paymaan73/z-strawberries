@@ -13,6 +13,26 @@ object Loaded:
       case Some(Right(value)) => render(value)
     }
 
+  /** Like `view`, but the view is built once and then follows the data: a reload changes
+    * the numbers and rows in place, so the keyboard focus, the scroll position and anything
+    * opened stay. A new view is built only when the state changes (loading, an error, data). */
+  def live[A](data: Signal[Option[Reply[A]]], height: Int = 120)(render: Signal[A] => HtmlElement)
+      : Signal[HtmlElement] =
+    data.distinctBy {
+      case None               => "loading"
+      case Some(Left(error))  => s"error: $error"
+      case Some(Right(_))     => "data"
+    }.map {
+      case None               => placeholder(height)
+      case Some(Left(error))  => problem(error)
+      case Some(Right(first)) =>
+        val latest = Var(first)
+        render(latest.signal).amend(data --> {
+          case Some(Right(value)) => latest.set(value)
+          case _                  => ()
+        })
+    }
+
   /** A grey block in the size of what is coming, so the page does not jump when it arrives. */
   def placeholder(height: Int): HtmlElement =
     div(cls := "skeleton", aria.busy := true, minHeight := s"${height}px", span(cls := "skeleton-text", "Loading..."))

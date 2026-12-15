@@ -4,38 +4,47 @@
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
-import zstrawberries.model.Job
+import zstrawberries.model.{EventKind, Job}
 
 object ScheduledPage:
   def view: HtmlElement =
     val editing = Var(Option.empty[String]) // the job whose new time is being typed
     val reloads = EventBus[Unit]()
-    // While a new time is being typed the list stays still, so the form is not redrawn.
-    val refresh = EventStream.merge(Refresh.onAnyChange.filter(_ => editing.now().isEmpty), reloads.events)
+    // Only events that change what is scheduled reload the list (not every step of every
+    // running job). While a new time is being typed the list stays still.
+    val changes = LiveEvents.all.filter(e => scheduling.contains(e.kind))
+    val refresh = EventStream.merge(Refresh.onEvents(changes, 1000).filter(_ => editing.now().isEmpty), reloads.events)
     val jobs    = Refresh.load(refresh)(ServerApi.jobs(None, Some("Scheduled"), 100000))
     val ctx     = Ctx(editing, () => { editing.set(None); reloads.emit(()) })
     div(
       h1("Scheduled"),
       p(cls := "lead", "Delayed and recurring jobs, the next run first. Give any of them a new time, ",
         "in any time zone, or run it now."),
-      child <-- Loaded.view(jobs) { all =>
-        val (recurring, once) = all.sortBy(_.runAt.getOrElse(0L)).partition(_.isRecurring)
-        if all.isEmpty then
-          p(
-            cls := "empty",
-            "Nothing is scheduled. Choose \"After a delay\", \"At a time\", \"Repeat\" or ",
-            "\"Cron\" on ", Router.link(Page.Enqueue, "New job"), ", or send ",
-            code("delaySeconds"), ", ", code("runAtLocal"), " with ", code("timeZone"), ", ",
-            code("everySeconds"), " or ", code("cron"), " with POST /jobs."
-          )
-        else
-          div(
-            sectionTag(h2(s"Recurring (${recurring.size})"), jobTable(recurring, ctx)),
-            sectionTag(h2(s"Delayed, run once (${once.size})"), jobTable(once.take(shown), ctx),
-              Option.when(once.size > shown)(p(cls := "muted",
-                s"The next $shown are shown; ${once.size - shown} more come after them. ",
-                Router.link(Page.Jobs(status = "Scheduled"), "See them all in Jobs"), ".")))
-          )
+      // Updated in place: each job's rows are keyed by its id, so focus and scroll stay.
+      child <-- Loaded.live(jobs) { all =>
+        val sorted    = all.map(_.sortBy(_.runAt.getOrElse(0L)))
+        val recurring = sorted.map(_.filter(_.isRecurring))
+        val once      = sorted.map(_.filterNot(_.isRecurring))
+        div(child <-- all.map(_.isEmpty).distinct.map(empty =>
+          if empty then
+            p(
+              cls := "empty",
+              "Nothing is scheduled. Choose \"After a delay\", \"At a time\", \"Repeat\" or ",
+              "\"Cron\" on ", Router.link(Page.Enqueue, "New job"), ", or send ",
+              code("delaySeconds"), ", ", code("runAtLocal"), " with ", code("timeZone"), ", ",
+              code("everySeconds"), " or ", code("cron"), " with POST /jobs."
+            )
+          else
+            div(
+              sectionTag(h2(text <-- recurring.map(r => s"Recurring (${r.size})")), jobTable(recurring, ctx)),
+              sectionTag(h2(text <-- once.map(o => s"Delayed, run once (${o.size})")), jobTable(once.map(_.take(shown)), ctx),
+                child <-- once.map(_.size).distinct.map(n =>
+                  if n <= shown then emptyNode
+                  else
+                    p(cls := "muted",
+                      s"The next $shown are shown; ${n - shown} more come after them. ",
+                      Router.link(Page.Jobs(status = "Scheduled"), "See them all in Jobs"), ".")))
+            )))
       }
     )
 
@@ -44,35 +53,40 @@ object ScheduledPage:
 
   private final case class Ctx(editing: Var[Option[String]], changed: () => Unit)
 
-  private def jobTable(jobs: List[Job], ctx: Ctx): HtmlElement =
-    if jobs.isEmpty then p(cls := "muted", "None.")
-    else
-      table(
-        cls := "sched-table stack-table",
-        thead(
-          tr(th("Job"), th("Queue"), th(cls := "opt", "Handler"), th("Repeats"), th("Next run"),
-            th(span(cls := "sr-only", "Actions")))
-        ),
-        tbody(jobs.flatMap(job => rows(job, ctx)))
-      )
+  // The events after which the scheduled jobs are different.
+  private val scheduling: Set[EventKind] =
+    Set(EventKind.Scheduled, EventKind.Rescheduled, EventKind.Enqueued, EventKind.ChildAdded, EventKind.Deleted)
 
-  private def rows(job: Job, ctx: Ctx): List[HtmlElement] =
-    val next = job.runAt.getOrElse(0L)
-    val open = ctx.editing.signal.map(_.contains(job.id))
+  private def jobTable(jobs: Signal[List[Job]], ctx: Ctx): HtmlElement =
+    div(child <-- jobs.map(_.isEmpty).distinct.map(empty =>
+      if empty then p(cls := "muted", "None.")
+      else
+        table(
+          cls := "sched-table stack-table",
+          thead(
+            tr(th("Job"), th("Queue"), th(cls := "opt", "Handler"), th("Repeats"), th("Next run"),
+              th(span(cls := "sr-only", "Actions")))
+          ),
+          // One tbody per job (its row and its form row), keyed by the job's id.
+          children <-- jobs.split(_.id)((id, _, job) => tbody(rows(id, job, ctx)))
+        )))
+
+  private def rows(id: String, job: Signal[Job], ctx: Ctx): List[HtmlElement] =
+    val open = ctx.editing.signal.map(_.contains(id))
     List(
       tr(
         cls := "clickable",
-        onClick --> (_ => Router.go(Page.JobDetail(job.id))),
-        td(Router.link(Page.JobDetail(job.id), code(Format.shortId(job.id)))),
-        td(dataAttr("label") := "Queue", job.queue),
-        td(cls := "opt", dataAttr("label") := "Handler", job.handler),
-        td(cls := "wrap", dataAttr("label") := "Repeats", Format.repeats(job)),
+        onClick --> (_ => Router.go(Page.JobDetail(id))),
+        td(Router.link(Page.JobDetail(id), code(Format.shortId(id)))),
+        td(dataAttr("label") := "Queue", text <-- job.map(_.queue)),
+        td(cls := "opt", dataAttr("label") := "Handler", text <-- job.map(_.handler)),
+        td(cls := "wrap", dataAttr("label") := "Repeats", text <-- job.map(Format.repeats)),
         td(
           cls := "wrap", dataAttr("label") := "Next run",
-          Format.nextRun(job),
+          text <-- job.map(Format.nextRun),
           " ",
           // Only this text changes, every second.
-          span(cls := "muted", text <-- Clock.now.map(now => Format.until(next, now)))
+          span(cls := "muted", text <-- job.map(_.runAt.getOrElse(0L)).combineWith(Clock.now).map(Format.until(_, _)))
         ),
         td(
           onClick.stopPropagation --> (_ => ()),
@@ -80,17 +94,18 @@ object ScheduledPage:
             cls := "row-actions",
             button(cls := "button tiny primary", typ := "button", "Reschedule",
               aria.expanded <-- open,
-              onClick --> (_ => ctx.editing.update(e => if e.contains(job.id) then None else Some(job.id)))),
+              onClick --> (_ => ctx.editing.update(e => if e.contains(id) then None else Some(id)))),
             button(cls := "button tiny", typ := "button", "Run now",
-              onClick --> (_ => RescheduleForm.runNow(job, _ => ctx.changed())))
+              onClick.compose(_.sample(job)) --> (j => RescheduleForm.runNow(j, _ => ctx.changed())))
           )
         )
       ),
       tr(
         cls := "edit-row",
         display <-- open.map(if _ then "" else "none"),
-        td(colSpan := 6, child <-- open.map(isOpen =>
-          if isOpen then RescheduleForm.view(job, () => ctx.editing.set(None), _ => ctx.changed())
+        // The form starts from the job as it is when the form opens.
+        td(colSpan := 6, child <-- open.distinct.withCurrentValueOf(job).map((isOpen, j) =>
+          if isOpen then RescheduleForm.view(j, () => ctx.editing.set(None), _ => ctx.changed())
           else emptyNode))
       )
     )

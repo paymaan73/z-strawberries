@@ -76,7 +76,11 @@ object ApiDocs:
     "subscriber" -> "The subscriber name, unique within its topic.",
     "queue"  -> "Only jobs of this queue.",
     "status" -> "Only jobs in this status: Scheduled, Waiting, Enqueued, Running, Succeeded, Failed, Stopped, Interrupted, Cancelled or Dropped.",
-    "limit"  -> "The most jobs to return, newest first. Default 100.",
+    "limit"  -> "The most jobs to return, newest first. Default 100 (10 for /usage).",
+    "offset" -> "Skip this many of the newest matching jobs first: the next page starts at offset + limit.",
+    "q"      -> "Text to find, ignoring case, in the job's id, handler, key, payload values or error.",
+    "batch"  -> "Only the jobs of this batch (its id, like batch-1a2b3c4d).",
+    "running" -> "true: only the jobs running now.",
     "project" -> "The project name.",
     "confirm" -> "The project's name again.",
     "script"  -> "The script worker's name (it is also the handler name jobs use)."
@@ -99,7 +103,7 @@ object ApiDocs:
       |## Errors
       |Errors have a JSON body `{"message": "..."}` and one of these status codes:
       |
-      |- `400` the request is invalid (an unknown status, a bad cron line)
+      |- `400` the request is invalid (JSON that can not be read, a missing field, an unknown status, a bad cron line)
       |- `401` the API key is missing or wrong
       |- `404` no such job, queue, handler or topic
       |- `409` the job's state does not allow the action (for example deleting a running job)

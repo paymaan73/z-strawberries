@@ -9,8 +9,7 @@ object RecentJobs:
 
   def view: HtmlElement =
     val chosen = Var(Option.empty[String])
-    val jobs   = chosen.signal.flatMapSwitch(status =>
-      Refresh.load(Refresh.onAnyChange)(ServerApi.jobs(None, status, 12)))
+    val jobs   = Refresh.keep(chosen.signal, () => Refresh.onAnyChange)(status => ServerApi.jobs(None, status, 12))
     div(
       cls := "recent",
       div(
@@ -24,8 +23,10 @@ object RecentJobs:
         child <-- chosen.signal.map(status =>
           Router.link(Page.Jobs(status = status.getOrElse("")), cls := "see-all", "View all jobs"))
       ),
-      child <-- Loaded.view(jobs, 300) { list =>
-        if list.isEmpty then p(cls := "empty", "No jobs here right now.")
-        else JobsTable.view(list)
+      // Updated in place (rows keyed by job id), so a focused job link keeps its focus.
+      child <-- Loaded.live(jobs, 300) { list =>
+        div(child <-- list.map(_.isEmpty).distinct.map(empty =>
+          if empty then p(cls := "empty", "No jobs here right now.")
+          else JobsTable.view(list)))
       }
     )
