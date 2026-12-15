@@ -312,3 +312,6 @@ html .lang-python { background: var(--e-blue-bg); color: var(--e-blue); }
 html .lang-ruby { background: var(--e-red-bg); color: var(--e-red); }
 html .use-it { background: var(--e-green-bg); border: 1px solid var(--e-green); border-radius: 4px; color: var(--ink); }
 html .notice.bad { border-color: var(--e-red); }
+/* With meaning colors the badge backgrounds are light, so every badge has dark words. */
+html .badge.status-failed, html .badge.status-running,
+html .badge.undo-undone, html .badge.undo-undofailed { color: var(--status-color); border-color: var(--status-color); }

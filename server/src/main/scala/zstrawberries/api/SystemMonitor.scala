@@ -66,8 +66,10 @@ object SystemMonitor:
   private val memory     = ManagementFactory.getMemoryMXBean
   private val threadBean = ManagementFactory.getThreadMXBean
   private val runtime    = ManagementFactory.getRuntimeMXBean
+  // HOSTNAME first: in a container it is the container's (or the pod's) name.
   private lazy val hostName =
-    scala.util.Try(InetAddress.getLocalHost.getHostName).getOrElse("unknown")
+    sys.env.get("HOSTNAME").map(_.trim).filter(_.nonEmpty)
+      .getOrElse(scala.util.Try(InetAddress.getLocalHost.getHostName).getOrElse("unknown"))
 
   private def share(value: Double): Double = if value.isNaN || value < 0 then 0.0 else value
 

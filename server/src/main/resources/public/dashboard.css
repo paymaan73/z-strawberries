@@ -838,4 +838,11 @@ td.nowrap, td .kind-tag { white-space: nowrap; overflow-wrap: normal; }
 .queue-memory p { margin: 0 0 4px; }
 .rate-cell { display: flex; align-items: center; gap: 4px; }
 .rate-cell input { width: 70px; min-width: 0; }
-.pj-qtable td:first-child { width: 20%; }
+.pj-qtable tr:first-child td:first-child { width: 30%; }
+/* The limits of a queue, on their own line under its main settings. */
+.pj-qtable tbody.pj-queue + tbody.pj-queue tr:first-child td { border-top: 1px solid var(--rule-soft, #ddd); }
+.pj-qtable tr.pj-limits td { padding-top: 0; padding-bottom: 10px; }
+.pj-limit-row { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
+.pj-qtable .pj-limit { display: flex; align-items: center; gap: 6px; font-weight: normal; margin: 0; }
+.pj-limit-name { font-size: 0.85rem; color: var(--muted, #555); white-space: nowrap; }
+.pj-qtable .pj-limit input { width: 90px; flex: none; }

@@ -14,7 +14,7 @@ The dashboard of z-strawberries, page by page. The overview is at the top of the
     <td width="50%"><img src="screenshots/jobs.png" alt="Jobs"><br>
       <sub><b>Jobs:</b> search, filter by queue and status, errors in the list, updated live.</sub></td>
     <td width="50%"><img src="screenshots/jobs-failed.png" alt="Failed jobs"><br>
-      <sub><b>Failed jobs:</b> one click from the overview; the filter is in the address, so it can be shared.</sub></td>
+      <sub><b>Failed jobs:</b> one click from the overview; the filter is in the address, so it can be shared, and all of them run again after a count.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="screenshots/flow.png" alt="Flow"><br>
@@ -29,6 +29,12 @@ The dashboard of z-strawberries, page by page. The overview is at the top of the
       <sub><b>Hub topics:</b> add, change and remove subscribers, publish an event, see the jobs it created.</sub></td>
   </tr>
   <tr>
+    <td width="50%"><img src="screenshots/batches.png" alt="Batches"><br>
+      <sub><b>Batches:</b> every import and bulk enqueue, newest first, with how far it is and how many did not succeed.</sub></td>
+    <td width="50%"><img src="screenshots/batch.png" alt="One batch"><br>
+      <sub><b>One batch:</b> its jobs by status, the callback job enqueued once when every job has ended, and its unsuccessful jobs run again in one click.</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="screenshots/job-retry.png" alt="Retry rules and saved progress"><br>
       <sub><b>Retry rules and saved progress:</b> user_not_found ran create_customer and tried again; network_error was retried and resumed at the receipt step, so the card was charged once.</sub></td>
     <td width="50%"><img src="screenshots/projects.png" alt="Organization and projects"><br>
@@ -36,7 +42,7 @@ The dashboard of z-strawberries, page by page. The overview is at the top of the
   </tr>
   <tr>
     <td width="50%"><img src="screenshots/workers.png" alt="Script workers"><br>
-      <sub><b>Script workers:</b> write a job handler in JavaScript, Python or Ruby, start from a template, test it with a payload and see its output, then save it: jobs use it by name at once.</sub></td>
+      <sub><b>Script workers:</b> write a job handler in JavaScript, Python or Ruby, start from a template, test it with a payload and see its output, set its time and memory limits, then save it: jobs use it by name at once.</sub></td>
     <td width="50%"><img src="screenshots/import.png" alt="Import jobs from a file"><br>
       <sub><b>Import from a file:</b> drop a CSV or JSON file, read what is in it (columns, empty cells, repeated rows, bad email addresses), then enqueue one job per row now, at a time, or spread over a period.</sub></td>
   </tr>
