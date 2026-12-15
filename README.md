@@ -34,6 +34,7 @@ Built with Scala 3.3 LTS, ZIO 2.1, zio-http, Laminar 17 (Scala.js) and Apache Ra
   - [Writing a handler](#writing-a-handler)
   - [Retries, resuming and idempotency](#retries-resuming-and-idempotency)
   - [Script workers and importing jobs](#script-workers-and-importing-jobs)
+  - [Rate limits, memory limits, batches and running jobs again](#rate-limits-memory-limits-batches-and-running-jobs-again)
   - [Copying jobs in from Sidekiq, Bull or another system](#copying-jobs-in-from-sidekiq-bull-or-another-system)
   - [Organization and projects](#organization-and-projects)
   - [Backup and restore](#backup-and-restore)
@@ -141,6 +142,8 @@ delete, partitions, the hub, a race, a flow and schedules.
 | Feature | What you get |
 |---|---|
 | **Queues** | Bounded or unbounded. When a bounded queue is full: `BackPressure` (the caller waits), `Dropping` (reject the new job with 429) or `Sliding` (drop the oldest waiting job). Per-queue timeout. |
+| **Rate limits** | At most N jobs of a queue start in any M seconds, over all its lanes (`100` in `60` for an email provider's limit). Jobs wait their turn in the queue; nothing is dropped. [Guide](#rate-limits-memory-limits-batches-and-running-jobs-again) |
+| **Memory limits** | Per queue: a largest payload (bigger ones are refused with 400) and a memory budget for the payloads of its waiting jobs, kept with the queue's own `BackPressure`, `Dropping` or `Sliding` strategy. Per script worker: a run that uses more memory is stopped with the error code `memory_limit`. |
 | **Partitions** | Each queue has N lanes. Jobs with the same key (for example `app_id`) run in order, one at a time; different keys run in parallel. A queue can take the key from a payload field. |
 | **Scheduling** | After a delay, at a time (`runAt`, or `runAtLocal` in a `timeZone` like `Asia/Tehran`), every N seconds, or on a cron line in any time zone, daylight saving included. Reschedule a job, or run it now; a recurring job then gets one extra run and keeps its schedule. [API](docs/api.md#scheduling-and-time-zones) |
 | **Flows** | A parent job with child jobs. The parent runs after all children succeed. If one child fails, the parent fails and the running siblings are stopped and reverted. |
@@ -159,6 +162,7 @@ delete, partitions, the hub, a race, a flow and schedules.
 | **Retry rules** | By error code, on a queue or on one job: `Retry` (fixed or exponential backoff), `Fail` at once, or `FixThenRetry` (run another job first, then try again). Follow-up jobs when a job gives up. [Guide](#retries-resuming-and-idempotency) |
 | **Resume where it failed** | `ctx.step(name)` saves each finished step; a retry or a run after a crash goes on from the step that failed. `ctx.checkpoint` saves any value. |
 | **Idempotency** | `idempotencyKey` on enqueue returns the same job for the same key, also under concurrent requests. `ctx.idempotencyKey(step)` gives a stable key for outside APIs. |
+| **Run again** | Run an ended job again from the dashboard, CLI (`retry ID`) or API, or many at once: every failed job of a queue, of a handler, with an error code, or of a batch, after a count of what would run (`retry --queue emails --code smtp_down`). Saved steps are kept, so each goes on where it stopped. |
 | **Backup and restore** | The whole state, or one queue, as one JSON file. Restoring makes the server exactly as it was; unfinished jobs go on by themselves. [Guide](#backup-and-restore) |
 
 ### Operate
@@ -188,6 +192,7 @@ delete, partitions, the hub, a race, a flow and schedules.
 | Feature | What you get |
 |---|---|
 | **Import from a file** | One job per row of a CSV or JSON file, with an overview of the file first (rows, columns, how full each column is, duplicates, values that do not look like email addresses), a partition key column, a start time and a period to spread the jobs over. [Guide](#script-workers-and-importing-jobs) |
+| **Batches** | Every import (every bulk enqueue) is a batch: its progress as a whole ("1840 of 2000 ended, 12 failed"), its failed jobs run again with one click, and a callback job enqueued once when every job has ended. [Guide](#rate-limits-memory-limits-batches-and-running-jobs-again) |
 | **Copy jobs from another system** | Read the Redis of Sidekiq, Bull/BullMQ, Resque or any other job system and copy its waiting, scheduled, retrying and, if you choose, running jobs, with their payloads and run times. Redis is only read; copying again adds only new jobs. [Migration](docs/migration.md) |
 
 ## Screenshots
@@ -329,12 +334,12 @@ the command only shows an overview of the file and what it would do:
 
 ```bash
 z-strawberries import people.csv --queue emails --handler send-welcome --spread 3600 --once welcome-dec
-# CSV file: 2000 row(s), 3 column(s), 1 duplicate(s)
+# CSV file: 2000 rows, 3 columns, 1 duplicate
 # COLUMN  FILLED     DISTINCT  SAMPLES
 # name    2000/2000  1987      Sara, Ali, Mina
 # email   1998/2000  1997      sara@example.com, ali@example.com, ...
-# warning: 2 row(s) have no email
-# 2000 job(s) into emails, handler send-welcome, starting now, spread over 3600 s (about 33.3 a minute), once (keys welcome-dec-N).
+# warning: 2 rows have no email
+# 2000 jobs into emails, handler send-welcome, starting now, spread over 3600 s (about 33.3 a minute), once (keys welcome-dec-N).
 z-strawberries import people.csv --queue emails --handler send-welcome --spread 3600 --once welcome-dec --yes
 ```
 
@@ -343,6 +348,48 @@ partition key from a column; `--once PREFIX` makes a repeated import add nothing
 dashboard's **Import** page does the same with a dropped file, and `POST /jobs/bulk` from the
 API. The script and bulk endpoints are in [docs/api.md](docs/api.md#script-workers-and-bulk-enqueue).
 
+### Rate limits, memory limits, batches and running jobs again
+
+A campaign of 2000 emails, sent no faster than the provider allows, followed as a whole, with
+the failures run again and a report when it is over:
+
+```bash
+# At most 100 jobs a minute; payloads up to 64 KB; waiting jobs use at most 256 MB.
+z-strawberries queue add campaign --partitions 8 --rate 100/60 --max-payload-kb 64 --memory-mb 256 \
+  --strategy BackPressure
+
+# One batch, with a callback when every job has ended.
+z-strawberries import people.csv --queue campaign --handler send-welcome --on-complete reports/campaign_report --yes
+# enqueued 2000 jobs
+# batch batch-3f9a1c2e; follow it with: z-strawberries batch batch-3f9a1c2e
+
+z-strawberries batch batch-3f9a1c2e
+# progress   1840 of 2000 ended (92%): 1828 succeeded, 12 did not
+# when done  campaign_report in reports (not yet)
+
+z-strawberries batch retry batch-3f9a1c2e              # the 12 run again
+z-strawberries retry --queue campaign --code smtp_down  # counts them; add --yes to run them
+```
+
+- **Rate limit.** `rateLimit: {"jobs": 100, "perSeconds": 60}` on a queue. A token bucket
+  shared by the queue's lanes: up to `jobs` start at once, then they start evenly. The limit
+  is on starts, not on how long jobs run.
+- **Memory.** `maxPayloadKb` refuses a bigger payload (`400`, before anything is stored).
+  `memoryMb` is a budget for the payloads of the waiting jobs, measured as the size of their
+  JSON. When it is used up, the queue's strategy decides: `BackPressure` makes the caller
+  wait, `Dropping` drops the new job (`429`), `Sliding` drops the oldest waiting jobs. The
+  use is in `GET /queues` (`waitingBytes`), the dashboard and the metric
+  `zstrawberries_queue_waiting_bytes`. A script worker's `memoryMb` stops a run whose memory
+  (with the programs it started) goes over it, on Linux and macOS alike.
+- **Batches.** `POST /jobs/bulk` (and every import) answers with a `batchId`. A batch needs
+  no setup and is not stored on its own: every job carries its batch. `onComplete` is enqueued
+  once, with `batch_id`, `batch_total`, `batch_succeeded` and `batch_failed` in its payload,
+  also when the batch ended while the server was down. The same `idempotencyPrefix` is the
+  same batch.
+- **Running jobs again.** `POST /jobs/{id}/retry`, `POST /jobs/retry` with filters and
+  `dryRun`, or `POST /batches/{id}/retry`. A job runs from its first attempt again and keeps
+  its saved steps. Recurring jobs are skipped: they run again by their schedule.
+
 ### Copying jobs in from Sidekiq, Bull or another system
 
 Moving from another job system does not mean losing what is in its queues. Read its Redis,
@@ -350,7 +397,7 @@ check what would be copied and where, then copy:
 
 ```bash
 z-strawberries migrate redis://localhost:6379/0 --from sidekiq
-# sidekiq layout at localhost:6379/0, Redis 7.2.4: 64 job(s)
+# sidekiq layout at localhost:6379/0, Redis 7.2.4: 64 jobs
 # SOURCE         TYPE  STATE      KEYS  JOBS  NOT JOBS
 # queue:{queue}  list  Waiting    2     48    0
 # schedule       zset  Scheduled  1     12    0
@@ -741,6 +788,9 @@ z-strawberries run-now 3f2a                 # a recurring job keeps its schedule
 z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
 z-strawberries interrupt 1cf0d6ef           # interrupt and keep its side effects
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
+z-strawberries retry 1cf0d6ef               # run an ended job again
+z-strawberries retry --queue emails --code smtp_down --yes   # many at once (without --yes: count)
+z-strawberries batches                      # imports and bulk enqueues with their progress
 z-strawberries queues                       # lanes, running, waiting, counts
 z-strawberries system                       # uptime, workers, CPU, memory, threads, disk
 z-strawberries topic create order_paid --description "An order was paid"
@@ -757,7 +807,7 @@ watching all jobs (Ctrl+C to stop)
 14:06:23.741  35f94a98  Started            send_email in emails
 14:06:23.746  35f94a98  SideEffectStarted  #1 http SMTP send to a@b.c
 14:06:23.859  35f94a98  SideEffectFinished #1 http SMTP send to a@b.c: ok in 113 ms
-14:06:23.860  35f94a98  Succeeded          after 1 attempt(s)
+14:06:23.860  35f94a98  Succeeded          after 1 attempt
 ```
 
 - A job id can be shortened to its first characters, as `jobs` shows them.

@@ -80,7 +80,7 @@ object ProjectsPage:
         )
       ),
       div(cls := "pj-queues", if p.queues.isEmpty then span(cls := "muted small", "No queues.")
-        else p.queues.map(q => span(cls := "pj-queue", q.name, span(cls := "muted", s" ${Format.plural(q.partitions, "lane")}")))),
+        else p.queues.map(q => span(cls := "pj-queue", q.name, span(cls := "muted", " " + QueueRow.summary(q))))),
       child.maybe <-- editing.signal.map(open => Option.when(open)(queueEditor(p, reload)))
     )
 
@@ -143,7 +143,8 @@ object ProjectsPage:
 
 /** One queue in the editor, as the user types it. `base` keeps what the editor does not show. */
 final case class QueueRow(key: Int, name: String, lanes: String, attempts: String, timeout: String,
-    capacity: String, strategy: String, base: Option[QueueConfig])
+    capacity: String, strategy: String, base: Option[QueueConfig], rateJobs: String = "", ratePer: String = "",
+    maxKb: String = "", memoryMb: String = "")
 
 object QueueRow:
   private var next = 0
@@ -153,7 +154,17 @@ object QueueRow:
 
   def of(q: QueueConfig): QueueRow =
     QueueRow(key(), q.name, q.partitions.toString, q.maxAttempts.toString, q.timeoutSeconds.toString,
-      q.capacity.fold("")(_.toString), q.strategy.toString, Some(q))
+      q.capacity.fold("")(_.toString), q.strategy.toString, Some(q),
+      q.rateLimit.fold("")(_.jobs.toString), q.rateLimit.fold("")(_.perSeconds.toString),
+      q.maxPayloadKb.fold("")(_.toString), q.memoryMb.fold("")(_.toString))
+
+  /** "2 lanes, 100 a minute, payloads up to 64 KB, 256 MB": for the list of a project's queues. */
+  def summary(q: QueueConfig): String =
+    (Format.plural(q.partitions, "lane") :: List(
+      q.rateLimit.map(_.describe),
+      q.maxPayloadKb.map(kb => s"payloads up to $kb KB"),
+      q.memoryMb.map(mb => s"$mb MB")
+    ).flatten).mkString(", ")
 
   def configs(rows: List[QueueRow]): Either[String, List[QueueConfig]] =
     rows.filter(_.name.trim.nonEmpty).foldLeft[Either[String, List[QueueConfig]]](Right(Nil)) { (done, r) =>
@@ -165,11 +176,23 @@ object QueueRow:
         attempts <- num(r.attempts, "attempts")
         timeout  <- num(r.timeout, "timeout")
         capacity <- if r.capacity.trim.isEmpty then Right(None) else num(r.capacity, "limit").map(Some(_))
+        rate     <- (r.rateJobs.trim, r.ratePer.trim) match
+          case ("", "") => Right(None)
+          case ("", _) | (_, "") =>
+            Left(s"Queue ${r.name}: a rate limit needs both numbers, jobs and seconds (for example 100 per 60 s).")
+          case _ =>
+            for
+              jobs <- num(r.rateJobs, "the jobs of the rate limit")
+              per  <- num(r.ratePer, "the seconds of the rate limit")
+            yield Some(RateLimit(jobs, per.toLong))
+        maxKb    <- if r.maxKb.trim.isEmpty then Right(None) else num(r.maxKb, "max payload").map(Some(_))
+        memory   <- if r.memoryMb.trim.isEmpty then Right(None) else num(r.memoryMb, "memory").map(Some(_))
       yield
         val base = r.base.getOrElse(QueueConfig(r.name, None, FullStrategy.BackPressure, 1, 3, 1000, 300))
         list :+ base.copy(name = r.name.trim, partitions = lanes, maxAttempts = attempts,
           timeoutSeconds = timeout.toLong, capacity = capacity,
-          strategy = FullStrategy.values.find(_.toString == r.strategy).getOrElse(FullStrategy.BackPressure))
+          strategy = FullStrategy.values.find(_.toString == r.strategy).getOrElse(FullStrategy.BackPressure),
+          rateLimit = rate, maxPayloadKb = maxKb, memoryMb = memory)
     }
 
   // What happens when a queue with a limit is full, in words (as on the queue cards).
@@ -182,13 +205,14 @@ object QueueRow:
   def editor(rows: Var[List[QueueRow]]): HtmlElement =
     def cell(r: QueueRow, get: QueueRow => String, set: (QueueRow, String) => QueueRow, hint: String, kind: String,
         caption: String) =
-      td(dataAttr("label") := caption, input(typ := kind, placeholder := hint, aria.label := hint, value := get(r),
+      td(dataAttr("label") := caption, input(typ := kind, placeholder := hint, aria.label := caption, value := get(r),
         onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then set(x, v) else x)))))
     div(
       cls := "pj-qtable",
       table(
         cls := "stack-table",
-        thead(tr(th("Queue"), th("Lanes"), th("Attempts"), th("Timeout (s)"), th("Limit"), th("When full"), th(""))),
+        thead(tr(th("Queue"), th("Lanes"), th("Attempts"), th("Timeout (s)"), th("Limit"), th("When full"),
+          th("Rate limit"), th("Max payload (KB)"), th("Memory (MB)"), th(""))),
         tbody(
           children <-- rows.signal.split(_.key) { (_, r, _) =>
             tr(
@@ -200,6 +224,18 @@ object QueueRow:
               td(dataAttr("label") := "When full", select(aria.label := "When full",
                 FullStrategy.values.toList.map(s => option(value := s.toString, whenFull(s), selected := (s.toString == r.strategy))),
                 onChange.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(strategy = v) else x))))),
+              td(dataAttr("label") := "Rate limit",
+                div(cls := "rate-cell", role := "group", aria.label := "Rate limit: at most so many jobs start in so many seconds",
+                  input(typ := "number", minAttr := "1", placeholder := "jobs", aria.label := "rate limit: jobs",
+                    value := r.rateJobs,
+                    onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(rateJobs = v) else x)))),
+                  span(cls := "muted small", "per"),
+                  input(typ := "number", minAttr := "1", placeholder := "s", aria.label := "rate limit: seconds",
+                    value := r.ratePer,
+                    onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(ratePer = v) else x)))),
+                  span(cls := "muted small", "s"))),
+              cell(r, _.maxKb, (x, v) => x.copy(maxKb = v), "any size", "number", "Max payload (KB)"),
+              cell(r, _.memoryMb, (x, v) => x.copy(memoryMb = v), "no limit", "number", "Memory (MB)"),
               td(button(typ := "button", cls := "button link", "Remove",
                 onClick --> (_ => rows.update(_.filterNot(_.key == r.key)))))
             )

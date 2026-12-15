@@ -2,6 +2,7 @@
 package zstrawberries.engine
 
 import zio.*
+import zstrawberries.model.Words.count
 import zstrawberries.model.*
 import zstrawberries.model.ApiError.*
 import zstrawberries.store.JobStore
@@ -27,8 +28,19 @@ final class Jobs(
              )
       _   <- ZIO.fromEither(RetryPolicy.check(req.retry, req.queue, queues.config(_).isDefined,
                handlers.get(_).isDefined)).mapError(BadRequest(_))
+      _   <- ZIO.fromEither(fits(req.queue, req.payload)).mapError(BadRequest(_))
       job <- JobFactory.fromRequest(withKey(req)).mapError(BadRequest(_))
     yield job
+
+  /** A payload bigger than the queue's payload limit, or than its whole memory, is refused. */
+  private def fits(queue: String, payload: Map[String, String]): Either[String, Unit] =
+    val size = PayloadSize.of(payload)
+    queues.config(queue) match
+      case Some(c) if c.maxPayloadKb.exists(kb => size > kb * 1024L) =>
+        Left(s"the payload is ${PayloadSize.describe(size)}; queue $queue takes at most ${c.maxPayloadKb.get} KB")
+      case Some(c) if c.memoryMb.exists(mb => size > mb * 1024L * 1024L) =>
+        Left(s"the payload is ${PayloadSize.describe(size)}; queue $queue has ${c.memoryMb.get} MB of memory in all")
+      case _ => Right(())
 
   // A queue may take the partition key from a payload field (emails: app_id).
   private def withKey(req: EnqueueRequest): EnqueueRequest =
@@ -38,13 +50,16 @@ final class Jobs(
 
   /** Enqueues (or schedules) a job. With an idempotency key that a job already has, that
     * job is returned and nothing new is enqueued. */
-  def enqueue(req: EnqueueRequest): IO[ApiError, Job] =
+  def enqueue(req: EnqueueRequest): IO[ApiError, Job] = enqueueAs(req, identity)
+
+  // `shape` changes the built job before it is stored (puts it in a batch, for example).
+  private def enqueueAs(req: EnqueueRequest, shape: Job => Job): IO[ApiError, Job] =
     req.idempotencyKey.map(_.trim).filter(_.nonEmpty) match
-      case None => build(req).flatMap(submit)
+      case None => build(req).map(shape).flatMap(submit)
       case Some(key) =>
         once.withPermit(store.byIdempotencyKey(key).flatMap {
           case Some(existing) => ZIO.succeed(existing)
-          case None           => build(req).flatMap(submit)
+          case None           => build(req).map(shape).flatMap(submit)
         })
 
   /** Enqueues one job per payload, for example the rows of a CSV file. Everything is
@@ -61,6 +76,16 @@ final class Jobs(
                  ZIO.fail(BadRequest("delaySeconds and spreadSeconds can not be negative")))
       _     <- ZIO.foreachDiscard(req.keyField)(f =>
                  ZIO.when(!req.payloads.exists(_.contains(f)))(ZIO.fail(BadRequest(s"no payload has the field '$f'"))))
+      _     <- ZIO.foreachDiscard(req.payloads.zipWithIndex)((p, i) =>
+                 ZIO.fromEither(fits(req.queue, p)).mapError(e => BadRequest(s"row ${i + 1}: $e")))
+      _     <- ZIO.foreachDiscard(req.onComplete)(cb =>
+                 ZIO.when(queues.config(cb.queue).isEmpty)(ZIO.fail(BadRequest(s"onComplete: no queue named '${cb.queue}'"))) *>
+                   ZIO.when(handlers.get(cb.handler).isEmpty)(ZIO.fail(BadRequest(s"onComplete: no handler named '${cb.handler}'"))))
+      fresh <- Random.nextUUID.map(_.toString.take(8))
+      prefix = req.idempotencyPrefix.map(_.trim).filter(_.nonEmpty)
+      tag    = JobBatch(prefix.fold(s"batch-$fresh")(p => s"batch-$p"),
+                 req.batchName.map(_.trim).filter(_.nonEmpty).getOrElse(s"${count(n.toLong, "job")} for ${req.handler}"),
+                 req.onComplete)
       now   <- Time.now
       first  = req.runAt.getOrElse(now + req.delaySeconds.getOrElse(0L) * 1000)
       spread = req.spreadSeconds.getOrElse(0L) * 1000
@@ -76,9 +101,45 @@ final class Jobs(
                    idempotencyKey = req.idempotencyPrefix.map(_.trim).filter(_.nonEmpty).map(p => s"$p-${i + 1}"))
                }
       _     <- build(reqs.head) // the queue, handler and retry rules are the same for all
-      jobs  <- ZIO.foreachPar(reqs)(enqueue).withParallelism(64)
+      jobs  <- ZIO.foreachPar(reqs)(r => enqueueAs(r, _.copy(batch = Some(tag)))).withParallelism(64)
       old    = jobs.count(_.createdAt < now)
-    yield BulkResult(n - old, old, jobs.headOption.map(_.id), jobs.lastOption.map(_.id), times.headOption, times.lastOption)
+    yield BulkResult(n - old, old, jobs.headOption.map(_.id), jobs.lastOption.map(_.id), times.headOption,
+      times.lastOption, jobs.flatMap(_.batch).headOption.map(_.id))
+
+  /** Runs an ended job again (Failed, Stopped, Interrupted, Cancelled or Dropped), from its
+    * first attempt; the steps it saved are kept, so it goes on where it stopped. */
+  def retry(id: String): IO[ApiError, Job] =
+    find(id).flatMap { job =>
+      Jobs.whyNotRetried(job) match
+        case Some(why) => ZIO.fail(Conflict(s"job $id $why"))
+        case None      => queues.requeue(job, s"run again by hand after it ended ${job.status}")
+    }
+
+  /** Runs many ended jobs again: those that match every filter given. */
+  def retryMany(req: RetryJobs): IO[ApiError, RetryResult] =
+    val statuses = if req.statuses.isEmpty then List(JobStatus.Failed) else req.statuses
+    val ids      = req.ids.toSet
+    for
+      _       <- ZIO.foreachDiscard(statuses.filterNot(Jobs.retryable.contains))(s =>
+                   ZIO.fail(BadRequest(s"$s jobs can not be run again; use ${Jobs.retryable.mkString(", ")}")))
+      all     <- store.list(req.queue, None, Int.MaxValue)
+      matched  = all.filter(j =>
+                   statuses.contains(j.status) &&
+                     req.handler.forall(_ == j.handler) &&
+                     req.errorCode.forall(c => j.errorCode.contains(c)) &&
+                     req.batch.forall(b => j.batch.exists(_.id == b)) &&
+                     (ids.isEmpty || ids(j.id)))
+      (go, no) = matched.partition(j => Jobs.whyNotRetried(j).isEmpty)
+      _       <- ZIO.when(go.size > Jobs.maxBulk)(ZIO.fail(BadRequest(s"at most ${Jobs.maxBulk} jobs at a time; filter more")))
+      done    <- if req.dryRun then ZIO.succeed(go)
+                 else ZIO.foreachPar(go.reverse)(j => queues.requeue(j, s"run again by hand (with ${count(go.size.toLong, "other job")})"))
+                        .withParallelism(64)
+      dropped  = if req.dryRun then 0 else done.count(_.status == JobStatus.Dropped)
+      verbText = if req.dryRun then "would run again" else "run again"
+    yield RetryResult(go.size, dropped, no.size, go.take(100).map(_.id), req.dryRun,
+      s"${count(go.size.toLong, "job")} $verbText" +
+        (if dropped > 0 then s"; ${count(dropped.toLong, "job")} found a full queue and were dropped" else "") +
+        (if no.nonEmpty then s"; ${count(no.size.toLong, "recurring job")} skipped (they run again by their schedule)" else ""))
 
   /** Enqueues a job and returns a promise of its end (used to wait for a fix job). */
   def enqueueAndWatch(req: EnqueueRequest): IO[ApiError, (Job, Promise[String, Unit])] =
@@ -132,6 +193,7 @@ final class Jobs(
               )
       _    <- scheduler.cancel(id)
       _    <- store.delete(id).orDie
+      _    <- completions.touched(job)
     yield ()
 
   /** Stop = interrupt the job, then undo its side effects in reverse order. */
@@ -184,3 +246,12 @@ final class Jobs(
 
 object Jobs:
   val maxBulk = 100000
+
+  /** The statuses a job can be run again from. */
+  val retryable: List[JobStatus] =
+    List(JobStatus.Failed, JobStatus.Stopped, JobStatus.Interrupted, JobStatus.Cancelled, JobStatus.Dropped)
+
+  def whyNotRetried(job: Job): Option[String] =
+    if !retryable.contains(job.status) then Some(s"is ${job.status}; only ended jobs that did not succeed can be run again")
+    else if job.isRecurring then Some("is recurring; it runs again by its schedule")
+    else None

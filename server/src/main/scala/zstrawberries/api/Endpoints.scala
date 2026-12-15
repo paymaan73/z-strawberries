@@ -26,8 +26,9 @@ object Endpoints:
       .query(HttpCodec.query[String]("queue").optional)
       .query(HttpCodec.query[String]("status").optional)
       .query(HttpCodec.query[Int]("limit").optional)
+      .query(HttpCodec.query[String]("batch").optional)
       .out[List[Job]]
-      ?? Doc.p("Newest jobs first. Filters: queue, status (e.g. Running), limit (default 100).")
+      ?? Doc.p("Newest jobs first. Filters: queue, status (e.g. Running), batch (a batch id), limit (default 100).")
 
   val getJob =
     Endpoint(Method.GET / "jobs" / string("id"))
@@ -68,6 +69,41 @@ object Endpoints:
       .outErrors[ApiError](notFound, conflict)
       ?? Doc.p("Run a scheduled job now. A job that runs once runs now instead of later; a " +
         "recurring job gets one extra run now (returned) and keeps its schedule.")
+
+  val retryJob =
+    Endpoint(Method.POST / "jobs" / string("id") / "retry")
+      .out[Job]
+      .outErrors[ApiError](notFound, conflict)
+      ?? Doc.p("Run an ended job again (Failed, Stopped, Interrupted, Cancelled or Dropped) from its " +
+        "first attempt. The steps it saved are kept, so it goes on where it stopped. 409 for a job " +
+        "that has not ended, succeeded, or is recurring.")
+
+  val retryJobs =
+    Endpoint(Method.POST / "jobs" / "retry")
+      .in[RetryJobs]
+      .out[RetryResult]
+      .outErrors[ApiError](badRequest, notFound)
+      ?? Doc.p("Run many ended jobs again: every job that matches all the filters given (queue, " +
+        "handler, errorCode, batch, ids; statuses is Failed unless given). With dryRun only the " +
+        "count is returned. Recurring jobs are skipped.")
+
+  val listBatches =
+    Endpoint(Method.GET / "batches")
+      .out[List[BatchInfo]]
+      ?? Doc.p("Every batch (the jobs of one bulk enqueue) with its progress, newest first.")
+
+  val getBatch =
+    Endpoint(Method.GET / "batches" / string("id"))
+      .out[BatchInfo]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("One batch with its progress: its jobs by status, and its callback job once it is done.")
+
+  val retryBatch =
+    Endpoint(Method.POST / "batches" / string("id") / "retry")
+      .out[RetryResult]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("Run the jobs of a batch that ended without success again. Its callback was " +
+        "enqueued once already; it is not enqueued a second time.")
 
   val listQueues =
     Endpoint(Method.GET / "queues").out[List[QueueInfo]] ?? Doc.p("Queues with their sizes.")
@@ -294,11 +330,13 @@ object Endpoints:
 
   val migration = List(migrationLayouts, scanMigration, migrate)
 
+  val batches = List(listBatches, getBatch, retryBatch, retryJob, retryJobs)
+
   val scripts = List(listScripts, getScript, createScript, updateScript, deleteScript, testScript)
 
   val projects = List(getOrg, listProjects, createProject, getProject, updateProject, deleteProject)
 
-  val all = projects ++ scripts ++ migration ++ List(
+  val all = projects ++ scripts ++ migration ++ batches ++ List(
     system, console, backup, restore,
     enqueue, enqueueMany, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
     listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,

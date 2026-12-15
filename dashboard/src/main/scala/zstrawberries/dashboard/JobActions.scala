@@ -1,6 +1,6 @@
 // The buttons of a job. A running job can be stopped (its side effects are undone) or
 // interrupted (they are kept); a scheduled job can get a new time or run now; a job that
-// is not running can be deleted. Only the buttons
+// is not running can be deleted; an ended job that did not succeed can run again. Only the buttons
 // that work now are shown, each asks for confirmation, and the answer comes as a notice.
 package zstrawberries.dashboard
 
@@ -10,7 +10,7 @@ import zstrawberries.model.*
 
 object JobActions:
   enum Action:
-    case Stop, Interrupt, Delete
+    case Stop, Interrupt, Delete, RunAgain
 
   def view(jobId: String, details: Signal[Option[JobDetails]], reload: Observer[Unit]): HtmlElement =
     val clicks  = EventBus[Action]()
@@ -62,7 +62,11 @@ object JobActions:
           s"Stop undoes its $effects, newest first. Interrupt keeps them.")
       )
     else
-      List(
+      val again = JobsPage.retryable.contains(d.job.status) && !d.job.isRecurring
+      Option.when(again)(
+        button(cls := "button primary", disabled := working, onClick.mapTo(Action.RunAgain) --> clicks,
+          if working then "Working..." else "Run again")
+      ).toList ++ List(
         button(cls := "button danger-outline", disabled := working, onClick.mapTo(Action.Delete) --> clicks,
           if d.job.status == JobStatus.Scheduled then "Cancel and delete" else "Delete")
       )
@@ -73,6 +77,7 @@ object JobActions:
       case Action.Stop      => s"Stop job $id and undo its side effects?"
       case Action.Interrupt => s"Interrupt job $id? Its side effects are kept."
       case Action.Delete    => s"Delete job $id and its history? This can not be undone."
+      case Action.RunAgain  => s"Run job $id again? It starts from the first attempt; its saved steps are kept."
 
   private def send(jobId: String, action: Action): EventStream[Reply[String]] =
     val id = Format.shortId(jobId)
@@ -80,3 +85,4 @@ object JobActions:
       case Action.Stop      => ServerApi.stop(jobId).map(_.map(_ => s"Job $id stopped and reverted."))
       case Action.Interrupt => ServerApi.interrupt(jobId).map(_.map(_ => s"Job $id interrupted."))
       case Action.Delete    => ServerApi.delete(jobId).map(_.map(_ => s"Job $id deleted."))
+      case Action.RunAgain  => ServerApi.retryJob(jobId).map(_.map(_ => s"Job $id is back in its queue."))
