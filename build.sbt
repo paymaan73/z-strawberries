@@ -2,6 +2,8 @@
 ThisBuild / version      := "0.3.0"
 ThisBuild / scalaVersion := "3.3.7"
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature")
+ThisBuild / licenses     := List("Apache-2.0" -> url("https://www.apache.org/licenses/LICENSE-2.0"))
+ThisBuild / homepage     := Some(url("https://github.com/paymaan73/z-strawberries"))
 
 val zioVersion    = "2.1.23"
 val schemaVersion = "1.7.5"
