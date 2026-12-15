@@ -6,6 +6,7 @@
 // <data dir>/projects.json, written atomically. (In a cluster, see cluster/ClusterProjects.)
 package zstrawberries.engine
 
+import zstrawberries.model.Words.{count, verb}
 import java.nio.file.{Files, Path, StandardCopyOption}
 import java.nio.charset.StandardCharsets.UTF_8
 import zio.*
@@ -172,8 +173,10 @@ object Projects:
       gone  = old.queues.map(_.name).toSet -- next.queues.map(_.name)
       open <- unfinished.map(_.filter(j => gone(j.queue)))
       _    <- ZIO.when(open.nonEmpty)(ZIO.fail(Conflict(
-                s"queue(s) ${open.map(_.queue).distinct.sorted.mkString(", ")} still have " +
-                  s"${open.size} unfinished job(s); let them finish or delete them first")))
+                s"${open.map(_.queue).distinct.size match { case 1 => "queue"; case _ => "queues" }} " +
+                  s"${open.map(_.queue).distinct.sorted.mkString(", ")} still " +
+                  s"${verb(open.map(_.queue).distinct.size, "has", "have")} ${count(open.size, "unfinished job")}; " +
+                  "let them finish or delete them first")))
     yield next
 
   def ownProject(all: Saved, name: String): IO[ApiError, SavedProject] =
@@ -242,5 +245,5 @@ object Projects:
                  projects.start(p.name, p.queues).mapError(e => IllegalStateException(e.message))
                    .flatMap(lp => live.update(_ + (p.name -> lp)))
                }
-      _     <- ZIO.logInfo(s"organization $orgName: ${all.projects.size + 1} project(s)")
+      _     <- ZIO.logInfo(s"organization $orgName: ${count(all.projects.size + 1, "project")}")
     yield projects

@@ -101,7 +101,7 @@
     key: "app-7", error: null, errorCode: null, cron: null, runAt: null, everySeconds: null,
     timeZone: null, idempotencyKey: null, runAtLocal: null, delaySeconds: null,
     createdAt: NOW, updatedAt: NOW, startedAt: NOW, at: NOW, time: NOW, finishedAt: NOW + 412,
-    status: "Enqueued", attempts: 1, progress: 0, message: "Succeeded: after 1 attempt(s)", node: "n1", leader: "n1",
+    status: "Enqueued", attempts: 1, progress: 0, message: "Succeeded: after 1 attempt", node: "n1", leader: "n1",
     project: "shop", topic: "user_signed_up", subscriber: "welcome", line: "jobs --status Failed",
     output: "ID        QUEUE   HANDLER     STATUS", exitCode: 0, version: "0.1.0", partitions: 4,
     capacity: null, maxAttempts: 3, backoffMs: 1000, timeoutSeconds: 300, keyField: "app_id"
