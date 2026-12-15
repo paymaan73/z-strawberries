@@ -11,21 +11,29 @@ import zio.json.ast.Json
 import zstrawberries.model.*
 
 object WorkersPage:
-  // What is open: None is the list; Some(None) a new worker; Some(Some(w)) worker w.
-  private type Open = Option[(Option[ScriptWorker], ScriptsInfo)]
-
-  def view: HtmlElement =
-    val reloads = EventBus[Unit]()
-    val info    = Refresh.load(EventStream.merge(EventStream.unit(), reloads.events))(ServerApi.scripts)
-    val open    = Var[Open](None)
-    div(
-      cls := "workers-page",
-      child <-- open.signal.map {
-        case None => list(info, w => open.set(Some(w)))
-        case Some((worker, i)) =>
-          editor(worker, i, close = () => open.set(None), reload = () => reloads.emit(()))
-      }
-    )
+  /** The list, or with `open` the editor of one worker ("" for a new one). The editor has
+    * its own address, so Back returns to the list and a worker can be linked to. */
+  def view(open: Option[String]): HtmlElement =
+    open match
+      case None => div(cls := "workers-page", list(Refresh.load(EventStream.unit())(ServerApi.scripts),
+                     (w, _) => Router.go(Page.Worker(w.fold("")(_.name)))))
+      case Some(name) =>
+        // Loaded once: the editor keeps what is typed while the list changes around it.
+        div(
+          cls := "workers-page",
+          child <-- Loaded.view(ServerApi.scripts.map(Some(_)).startWith(None)) { i =>
+            if name.isEmpty then editor(None, i, () => Router.go(Page.Workers))
+            else i.workers.find(_.name == name) match
+              case Some(w) => editor(Some(w), i, () => Router.go(Page.Workers))
+              case None =>
+                div(
+                  p(cls := "crumbs", Router.link(Page.Workers, "Back to the workers")),
+                  h1("No such worker"),
+                  p(cls := "empty", s"This project has no worker named $name. It may have been deleted, ",
+                    "or it is in another project.")
+                )
+          }
+        )
 
   // ---- The list ------------------------------------------------------------------------
 
@@ -102,7 +110,12 @@ object WorkersPage:
 
   // ---- The editor ----------------------------------------------------------------------
 
-  private def editor(start: Option[ScriptWorker], info: ScriptsInfo, close: () => Unit, reload: () => Unit): HtmlElement =
+  // Unsaved code is kept for the browser tab, so leaving the editor (Back, another page, a
+  // reload) does not lose it.
+  private def draftKey(start: Option[ScriptWorker]): String =
+    s"zs-worker-draft:${Project.current}:${start.fold("new")(_.name)}"
+
+  private def editor(start: Option[ScriptWorker], info: ScriptsInfo, close: () => Unit): HtmlElement =
     val found       = info.runtimes.filter(_.version.isDefined).map(_.language).toSet
     val editable    = info.enabled
     val firstLang   = start.map(_.language)
@@ -113,7 +126,10 @@ object WorkersPage:
     val language    = Var(firstLang)
     val description = Var(start.fold("")(_.description))
     val timeout     = Var(start.fold("300")(_.timeoutSeconds.toString))
-    val code        = Var(start.fold(ScriptTemplates.forLanguage(firstLang).head.code)(_.code))
+    val storedCode  = start.fold(ScriptTemplates.forLanguage(firstLang).head.code)(_.code)
+    val draft       = Option(dom.window.sessionStorage.getItem(draftKey(start))).filter(d => d.nonEmpty && d != storedCode)
+    val code        = Var(draft.getOrElse(storedCode))
+    val restored    = Var(draft.isDefined)
     val saves       = EventBus[Unit]()
     // What is wrong, and the part it is about: "name", "language", "timeout", "code", or ""
     // for an answer of the server about nothing in particular.
@@ -208,6 +224,15 @@ object WorkersPage:
         child <-- language.signal.map(languageBadge)),
       p(cls := "lead", "The script gets the job's payload and says how it goes with lines it prints. ",
         "Test it below before you save it."),
+      code.signal.changes --> (c =>
+        if saved.now().exists(_.code == c) then dom.window.sessionStorage.removeItem(draftKey(start))
+        else dom.window.sessionStorage.setItem(draftKey(start), c)),
+      child.maybe <-- restored.signal.map(on => Option.when(on)(
+        div(cls := "notice", role := "status",
+          "Your unsaved changes to the code were kept. ",
+          button(typ := "button", cls := "button link", "Discard them",
+            onClick --> (_ => { code.set(storedCode); restored.set(false); dom.window.sessionStorage.removeItem(draftKey(start)) })))
+      )),
       form(
         cls := "card worker-form",
         onSubmit.preventDefault.mapToUnit --> saves,
@@ -231,7 +256,7 @@ object WorkersPage:
               } --> {
                 case Left(problem) => error.set(Some("" -> problem))
                 case Right(ack) =>
-                  Toast.ok(ack.message); reload(); close()
+                  Toast.ok(ack.message); dom.window.sessionStorage.removeItem(draftKey(start)); close()
               }))),
           errorFor("")
         )),
@@ -256,7 +281,9 @@ object WorkersPage:
             }
           case Right(w) =>
             val first = saved.now().isEmpty
-            saved.set(Some(w)); name.set(w.name); justSaved.set(true); reload()
+            saved.set(Some(w)); name.set(w.name); justSaved.set(true); restored.set(false)
+            dom.window.sessionStorage.removeItem(draftKey(start))
+            if first then Router.replace(Page.Worker(w.name))
             Toast.ok(if first then s"Worker ${w.name} saved." else s"Changes to ${w.name} saved.")
         }
       ),

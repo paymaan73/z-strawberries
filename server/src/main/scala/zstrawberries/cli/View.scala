@@ -1,6 +1,7 @@
 // How the command line tool shows queues, jobs, timelines and topics.
 package zstrawberries.cli
 
+import zstrawberries.model.Words.{count, verb}
 import zio.json.*
 import zio.json.ast.Json
 import zstrawberries.cli.Table.*
@@ -20,7 +21,7 @@ object View:
 
   def org(o: OrgInfo): String =
     val where = if o.cluster then "cluster" else "single server"
-    s"organization ${o.name} (${o.title}), $where, ${o.projects.size} project(s)\n\n${projects(o.projects)}"
+    s"organization ${o.name} (${o.title}), $where, ${count(o.projects.size, "project")}\n\n${projects(o.projects)}"
 
   def projects(list: List[ProjectInfo]): String =
     render(
@@ -210,8 +211,8 @@ object View:
     s"$head${r.error.fold("")(e => s"\nerror: $e")}\n\n$lines"
 
   def overview(o: PayloadOverview): String =
-    val head = s"${o.format} file: ${o.rows} row(s), ${o.columns.size} column(s)" +
-      (if o.duplicates > 0 then s", ${o.duplicates} duplicate(s)" else "")
+    val head = s"${o.format} file: ${count(o.rows, "row")}, ${count(o.columns.size, "column")}" +
+      (if o.duplicates > 0 then s", ${count(o.duplicates, "duplicate")}" else "")
     val cols = render(
       List("COLUMN", "FILLED", "DISTINCT", "SAMPLES"),
       o.columns.map(c => List(c.name, s"${c.filled}/${o.rows}", c.distinct.toString,
@@ -235,7 +236,7 @@ object View:
       s.handlers.map(h => List(h.name, h.jobs.toString,
         req.handlers.get(h.name).orElse(h.target).getOrElse("(not here: map it with --handlers)"))))
     val skipped = r.skippedWhy.toList.sortBy(-_._2).map((why, n) => s"  $n: $why")
-    List(s"${s.layout} layout at ${s.server}: ${s.total} job(s)", sources, queues, handlers).mkString("\n\n") +
+    List(s"${s.layout} layout at ${s.server}: ${count(s.total, "job")}", sources, queues, handlers).mkString("\n\n") +
       s.notes.map("\nnote: " + _).mkString +
       (if skipped.nonEmpty then "\n\nskipped:\n" + skipped.mkString("\n") else "") +
       "\n\n" + r.message
@@ -244,13 +245,13 @@ object View:
     val start = r.runAt.map(t => s"at ${date(t)}").orElse(r.delaySeconds.map(d => s"in $d s")).getOrElse("now")
     val spread = r.spreadSeconds.filter(_ > 0).fold("")(s =>
       f", spread over $s s (about ${r.payloads.size * 60.0 / s}%.1f a minute)")
-    s"${r.payloads.size} job(s) into ${r.queue}, handler ${r.handler}, starting $start$spread" +
+    s"${count(r.payloads.size, "job")} into ${r.queue}, handler ${r.handler}, starting $start$spread" +
       r.keyField.fold("")(k => s", partition key from $k") + r.idempotencyPrefix.fold("")(p => s", once (keys $p-N)") + "."
 
   def bulkResult(r: BulkResult, queue: String): String =
     val times = (r.firstRunAt, r.lastRunAt) match
       case (Some(a), Some(b)) if a != b => s"\nfirst runs at ${date(a)}, last at ${date(b)}"
       case _                            => ""
-    val old = if r.existing > 0 then s"; ${r.existing} row(s) already had a job and were skipped" else ""
-    s"enqueued ${r.enqueued} job(s)$old$times\nsee them with: z-strawberries jobs --queue $queue"
+    val old = if r.existing > 0 then s"; ${count(r.existing, "row")} already had a job and ${verb(r.existing, "was", "were")} skipped" else ""
+    s"enqueued ${count(r.enqueued, "job")}$old$times\nsee them with: z-strawberries jobs --queue $queue"
 

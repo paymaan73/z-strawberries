@@ -41,7 +41,8 @@ object App:
       case Page.Console       => ConsolePage.view
       case Page.Backups       => BackupPage.view
       case Page.Projects      => ProjectsPage.view
-      case Page.Workers       => WorkersPage.view
+      case Page.Workers       => WorkersPage.view(None)
+      case Page.Worker(n)     => WorkersPage.view(Some(n))
       case Page.Import(h, q)  => ImportPage.view(h, q)
       case Page.Migrate       => MigratePage.view
 
@@ -58,5 +59,7 @@ object App:
       case Page.Backups        => "Backup"
       case Page.Projects       => "Projects"
       case Page.Workers        => "Workers"
+      case Page.Worker("")     => "New worker"
+      case Page.Worker(n)      => s"Worker $n"
       case Page.Import(_, _)   => "Import jobs"
       case Page.Migrate        => "Copy jobs"

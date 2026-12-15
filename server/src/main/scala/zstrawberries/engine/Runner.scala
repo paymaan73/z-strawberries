@@ -3,6 +3,7 @@
 // counted on the job, so a job run again after a crash goes on counting.
 package zstrawberries.engine
 
+import zstrawberries.model.Words.{count, verb}
 import zio.*
 import zstrawberries.model.*
 import zstrawberries.model.JobStatus.*
@@ -134,7 +135,7 @@ final class Runner(
       latest <- store.get(job.id).map(_.getOrElse(job))
       done    = latest.copy(status = status, error = error, attempts = tries, updatedAt = now, errorCode = code)
       _      <- store.update(done)
-      _      <- recorder.event(job.id, eventOf(status), error.getOrElse(s"after $tries attempt(s)"))
+      _      <- recorder.event(job.id, eventOf(status), error.getOrElse(s"after ${count(tries, "attempt")}"))
       _      <- completions.finished(done)
       _      <- ZIO.when(status != Succeeded)(ZIO.fail(s"${job.id} ended $status"))
     yield ()
