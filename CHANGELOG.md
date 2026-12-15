@@ -6,6 +6,82 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+### Fixed
+- Running a stopped job again does every step again. Stopping undoes a run's side effects,
+  so the steps that run saved are now cleared too (the timeline says so); before, the run
+  again skipped them and the rows the stop had deleted were never written again.
+  Interrupting still keeps both.
+- A job's side effects are numbered across all its runs. A run again no longer overwrites
+  the side effects (and undos) of the run before it.
+- A request the server can not read (not JSON, a missing field, a number in `payload`, a
+  query parameter that is not a number, a missing `confirm`) gets the documented JSON error
+  with a reason, like `{"message":"handler is missing"}`, not an HTML "Codec Error" page.
+- Dashboard: live updates no longer take the keyboard focus away or make the page jump.
+  Tables and cards on Overview, Jobs, Scheduled, Usage, Projects and the recent jobs are
+  updated in place, row by row, and the last answer stays on screen while a new one loads.
+  Scheduled reloads only for events that change schedules.
+- Python and Ruby script workers report progress while they run (their output is no longer
+  buffered), and the lines printed before a run was stopped are kept.
+- A queue's rate limit holds in any window of its length, also across a window's edge
+  (before, up to twice the limit could start around it).
+- Jobs held back by a rate limit are counted as waiting; the queue card says how many the
+  limit holds (`heldByRate` in `GET /queues`).
+- The Jobs page and `GET /jobs` page through all jobs: "Show 500 older jobs" in the
+  dashboard, `offset` in the API and `--offset` in the command line. The dashboard's search
+  looks through all jobs of the project, not only the newest 500.
+- Dashboard links carry the project (`?project=shop`), so a shared link opens the job in
+  the right project. A job that is not found is looked up in the other projects, with a link
+  to it.
+- Usage: the Handler column is shown on tablets and phones, and every bar has the same
+  width.
+- The New project form fits a phone screen again.
+- Unknown filter values are errors, not an empty list: `GET /jobs` and `GET /usage` answer
+  400 for an unknown status or a bad number and 404 for an unknown queue; so does the
+  command line.
+- A script worker's test run shows the error code a job would fail with (like
+  `memory_limit`), and its peak memory and CPU time. A saved worker's test starts from the
+  payload of its last test, not from the template's example.
+- Command line: a command with missing or extra arguments prints its own usage, not the
+  whole help.
+- The worker name hint states the real rule (lowercase letters, digits, `_` and `-`) and the
+  form checks it before saving. The language of a script worker may be written in any case
+  (`python`).
+- Every attempt starts with its own Started event ("attempt 2"), and Failed names the error
+  code.
+- Saved progress is listed in number order (row 2 before row 10); the command line leaves
+  the section out when nothing is saved.
+- The command line uses the dashboard's words: "-" for a job without progress, "kept" for
+  side effects that were not undone.
+- An unknown dashboard address shows "No page at ..." with links to the pages, not the
+  Overview.
+- Publishing to a topic without subscribers says that no job was created. Adding a
+  subscriber with an unknown handler is a 400, like enqueueing one.
+- The Projects page is titled "Projects", with the organization under it.
+- An address with a project name that is not valid (like `?project=a%2Fb`) no longer reloads
+  the page without end: the dashboard says the project does not exist and shows the current
+  one, switches at most once per address, and forgets a bad saved project.
+- A running job's page and the Batches pages keep the keyboard focus (also on "Stop and
+  revert") while they update: buttons, facts and rows are updated in place.
+- Retries wait for the queue's rate limit like first attempts, so a failing campaign does
+  not start more jobs than the limit allows.
+- `POST /projects` and `PUT /projects/{name}` take the short queue form from the docs: a
+  queue needs only its name, the rest has the command line's defaults.
+- A body sent without `Content-Type: application/json` (curl `-d`) gets "send the body as
+  JSON with Content-Type: application/json" instead of an internal text.
+- A worker's test run that was stopped for memory says so, not "stopped (timeout)".
+
+### Changed
+- **Behavior change:** a time more than 60 s in the past (`runAt`, `runAtLocal`, `--at`, the
+  dashboard's "At a time") is refused with 400 and a message that says how to run the job
+  now. Before, it ran the job at once without a word. Send no time (or `delaySeconds: 0`) to
+  run a job now.
+- Usage ranks two memory measures apart: "Most memory" lists script workers by peak
+  resident memory, and "Most allocated" lists Scala handlers by the bytes they allocated.
+  `GET /usage` answers a new `allocated` list next to `memory`; `z-strawberries top --by
+  allocated` shows it.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

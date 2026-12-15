@@ -1,39 +1,45 @@
 // Jobs: the newest jobs, filtered by queue, status and batch (kept in the address) and by a
-// search box (id, handler, key or payload). Reloads on live events. A list of ended jobs
-// (Failed, for example) can be run again as a whole.
+// search box (id, handler, key, payload or error; the server searches every job). 500 at a
+// time, with a button for older ones. Reloads on live events. A list of ended jobs (Failed,
+// for example) can be run again as a whole.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
 import org.scalajs.dom
-import zstrawberries.model.{Job, JobStatus, RetryJobs}
+import zstrawberries.model.{JobStatus, RetryJobs}
 
 object JobsPage:
-  private val limit = 500
+  private val pageSize = 500
 
   def view(startQueue: String, startStatus: String, startBatch: String): HtmlElement =
     val queue  = Var(startQueue)  // "" = all queues
     val status = Var(startStatus) // "" = all statuses
     val batch  = Var(startBatch)  // "" = all batches (and jobs of none)
     val search = Var("")
-    // A new filter starts a new load; inside it, every live event reloads the list.
+    val pages  = Var(1)           // "Show older jobs" adds a page of 500
+    // The server searches every job, not only those shown; it is asked once typing pauses.
+    val searched = search.signal.map(_.trim).composeChanges(_.debounce(300)).distinct
+    // Loaded with the filters, and again on live events; a new filter keeps the old list on
+    // screen until its answer arrives.
     val filters = queue.signal.combineWith(status.signal, batch.signal)
-    val jobs = filters.flatMapSwitch { (q, s, b) =>
-      Refresh.load(Refresh.onAnyChange)(ServerApi.jobs(chosen(q), chosen(s), limit, chosen(b)))
-    }
-    val shown = jobs.combineWith(search.signal).map { (reply, text) =>
-      reply.map(_.map(_.filter(matches(_, text.trim.toLowerCase))))
+    val wanted  = filters.combineWith(searched, pages.signal)
+    // One more than shown: then we know whether there are older jobs.
+    val jobs = Refresh.keep(wanted, () => Refresh.onAnyChange) { (q, s, b, t, n) =>
+      ServerApi.jobs(chosen(q), chosen(s), n * pageSize + 1, chosen(b), chosen(t))
     }
     val filtered = filters.combineWith(search.signal).map((q, s, b, t) =>
-      q.nonEmpty || s.nonEmpty || b.nonEmpty || t.nonEmpty)
+      q.nonEmpty || s.nonEmpty || b.nonEmpty || t.trim.nonEmpty)
     val queueNames = ServerApi.queueNames.startWith(Nil)
     div(
       h1("Jobs"),
       p(cls := "lead", "Newest first. Click a job to see what it did, step by step."),
       // The address follows the filters, so a filtered list can be bookmarked or shared.
       filters --> ((q, s, b) => Router.replace(Page.Jobs(q, s, b))),
+      // Other filters show the newest page again.
+      filters.combineWith(searched).changes --> (_ => pages.set(1)),
       div(
         cls := "filters",
-        Field("Search", "", Field.search(search, "id, handler, key or payload")),
+        Field("Search", "", Field.search(search, "id, handler, key, payload or error")),
         Field("Queue", "", Field.choice(queue, queueNames, "all queues")),
         Field("Status", "", Field.choice(status, Val(statusNames), "all statuses")),
         child <-- batch.signal.map(b =>
@@ -55,20 +61,33 @@ object JobsPage:
         )
       ),
       child <-- filters.map((q, s, b) => runAgain(q, s, b)),
-      child <-- Loaded.view(shown.combineWith(filtered).map((r, f) => r.map(_.map(_ -> f)))) {
-        (list, isFiltered) =>
+      // Updated in place: rows are keyed by job id, so focus and scroll stay on a reload.
+      child <-- Loaded.live(jobs.combineWith(filtered, pages.signal).map((r, f, n) => r.map(_.map((_, f, n))))) {
+        state =>
+          val list    = state.map((all, _, n) => all.take(n * pageSize))
+          val more    = state.map((all, _, n) => all.size > n * pageSize)
+          val isEmpty = list.map(_.isEmpty).distinct
           div(
-            p(cls := "muted small count", countText(list.size)),
-            if list.nonEmpty then JobsTable.view(list)
-            else if isFiltered then p(cls := "empty", "No jobs match these filters.")
-            else
-              p(
-                cls := "empty",
-                "No jobs yet. Enqueue one with ",
-                Router.link(Page.Enqueue, "New job"),
-                ", from your app, or with the command line: ",
-                code("z-strawberries enqueue QUEUE HANDLER")
-              )
+            p(cls := "muted small count", text <-- state.map((all, _, n) => countText(all.size, n * pageSize))),
+            child <-- isEmpty.combineWith(state.map(_._2)).distinct.map { (empty, isFiltered) =>
+              if !empty then JobsTable.view(list)
+              else if isFiltered then p(cls := "empty", "No jobs match these filters.")
+              else
+                p(
+                  cls := "empty",
+                  "No jobs yet. Enqueue one with ",
+                  Router.link(Page.Enqueue, "New job"),
+                  ", from your app, or with the command line: ",
+                  code("z-strawberries enqueue QUEUE HANDLER")
+                )
+            },
+            child <-- more.distinct.map(on =>
+              if !on then emptyNode
+              else
+                div(cls := "actions",
+                  button(cls := "button", typ := "button", s"Show $pageSize older jobs",
+                    onClick --> (_ => pages.update(_ + 1))))
+            )
           )
       }
     )
@@ -121,12 +140,9 @@ object JobsPage:
   val retryable: Set[JobStatus] =
     Set(JobStatus.Failed, JobStatus.Stopped, JobStatus.Interrupted, JobStatus.Cancelled, JobStatus.Dropped)
 
-  private def countText(n: Int): String =
-    if n >= limit then s"The newest $limit jobs" else Format.plural(n, "job")
-
-  private def matches(job: Job, text: String): Boolean =
-    text.isEmpty || (job.id :: job.handler :: job.key.toList ++ job.payload.values ++ job.error.toList)
-      .exists(_.toLowerCase.contains(text))
+  // `found` is one more than `shown` when there are older jobs.
+  private def countText(found: Int, shown: Int): String =
+    if found > shown then s"The newest $shown jobs" else Format.plural(found, "job")
 
   private def chosen(text: String): Option[String] = Option(text).filter(_.nonEmpty)
 

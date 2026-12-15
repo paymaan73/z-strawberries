@@ -35,8 +35,40 @@ object LimitsSpec extends ZIOSpecDefault:
           times  <- starts.get.map(_.sorted)
           span    = times.last - times.head
         yield
-          // 3 at once (the bucket is full), then one every 1/3 s: the 7th about 1.33 s later.
-          assertTrue(times.size == 7, span >= 1200, span < 4000, times(2) - times.head < 300)
+          // 3 at once, then 3 more a second later and the 7th a second after that. In any
+          // second at most 3 start: a start and the third after it are at least 1 s apart.
+          val windows = times.indices.drop(3).map(i => times(i) - times(i - 3))
+          assertTrue(times.size == 7, span >= 1900, span < 5000, times(2) - times.head < 300,
+            windows.forall(_ >= 990))
+      },
+      test("jobs held by the rate limit count as waiting, not as nothing") {
+        for
+          h      <- ZIO.succeed(JobHandler("tick", _ => ZIO.unit))
+          q       = queue("mail", partitions = 4).copy(rateLimit = Some(RateLimit(1, 60)))
+          e      <- engine(Setup(List(q), List(h), Nil))
+          jobs   <- ZIO.foreach(1 to 5)(_ => enqueue(e, request("mail", "tick")))
+          _      <- waitForStatus(e, jobs.head.id, JobStatus.Succeeded)
+          // One job ran; every lane's worker has taken one of the 4 left and waits for the limit.
+          info   <- e.queues.infos.map(_.head).repeatUntil(_.heldByRate == 4)
+                      .timeoutFail(RuntimeException("never held"))(5.seconds)
+          left    = info.counts.getOrElse("Enqueued", 0)
+        yield assertTrue(info.waiting == 4, left == 4, info.running == 0)
+      },
+      test("a retry is a start too: it waits for the rate limit") {
+        for
+          starts <- Ref.make(Vector.empty[Long])
+          // Fails its first attempt; the retry comes at once (backoff 0 ms).
+          h       = JobHandler("once", ctx => Clock.instant.flatMap(t => starts.update(_ :+ t.toEpochMilli)) *>
+                      ctx.attempt.flatMap(n => ZIO.when(n == 1)(ctx.fail("first", "the first attempt fails"))).unit)
+          q       = queue("mail", partitions = 2).copy(rateLimit = Some(RateLimit(2, 1)), maxAttempts = 2,
+                      backoffMillis = 0)
+          e      <- engine(Setup(List(q), List(h), Nil))
+          jobs   <- ZIO.foreach(1 to 2)(_ => enqueue(e, request("mail", "once")))
+          _      <- ZIO.foreachDiscard(jobs)(j => waitForStatus(e, j.id, JobStatus.Succeeded))
+          times  <- starts.get.map(_.sorted)
+        yield
+          // Two first attempts at once; the two retries a second later, not at once.
+          assertTrue(times.size == 4, times(2) - times.head >= 990, times(3) - times(1) >= 990)
       }
     ),
     suite("memory")(

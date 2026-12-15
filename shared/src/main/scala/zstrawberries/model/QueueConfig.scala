@@ -14,12 +14,14 @@ enum FullStrategy derives JsonCodec, Schema:
 
 final case class QueueConfig(
     name: String,
-    capacity: Option[Int],   // None = unbounded, Some(n) = at most n waiting jobs
-    strategy: FullStrategy,
-    partitions: Int,         // number of lanes; each lane has one worker fiber
-    maxAttempts: Int,        // 1 = no retry
-    backoffMillis: Long,     // first retry delay, doubled each time
-    timeoutSeconds: Long,    // one attempt may run at most this long
+    // The defaults are the command line's (`queue add`, `--queues`), so a request may give
+    // only a queue's name and what differs: {"name":"emails","partitions":4}.
+    capacity: Option[Int] = None,   // None = unbounded, Some(n) = at most n waiting jobs
+    strategy: FullStrategy = FullStrategy.BackPressure,
+    partitions: Int = 1,            // number of lanes; each lane has one worker fiber
+    maxAttempts: Int = 3,           // 1 = no retry
+    backoffMillis: Long = 1000,     // first retry delay, doubled each time
+    timeoutSeconds: Long = 300,     // one attempt may run at most this long
     keyField: Option[String] = None, // e.g. Some("app_id"): the payload field used as key
     retry: List[RetryRule] = Nil,   // by error code; without a match: maxAttempts and backoffMillis
     rateLimit: Option[RateLimit] = None, // at most so many jobs start in so many seconds

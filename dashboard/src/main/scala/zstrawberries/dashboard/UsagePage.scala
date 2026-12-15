@@ -1,5 +1,8 @@
-// Usage: the jobs that used the most CPU and the most memory, side by side. Running jobs
-// show what they used so far. Filters: running only, one queue, how many. Reloads every 3 s.
+// Usage: the jobs that used the most CPU, the script workers that held the most memory, and
+// the Scala handlers that allocated the most. Memory and allocation are different measures
+// (a peak versus a running total), so they are never ranked in one list. Running jobs show
+// what they used so far. Filters: running only, one queue, how many. Reloads every 3 s, in
+// place: rows are keyed by job id, so focus and scroll stay.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
@@ -13,16 +16,16 @@ object UsagePage:
     val queue   = Var("") // "" = all queues
     val limit   = Var(10)
     val filters = running.signal.combineWith(queue.signal, limit.signal)
-    // A new filter starts a new load; inside it the numbers are fetched again every 3 s.
-    val usage = filters.flatMapSwitch { (r, q, n) =>
-      Refresh.load(EventStream.periodic(3000).mapToUnit)(ServerApi.usage(n, r, Option(q).filter(_.nonEmpty)))
+    // A new filter loads at once (the old lists stay until then); then every 3 s.
+    val usage = Refresh.keep(filters, () => EventStream.merge(EventStream.unit(), EventStream.periodic(3000).mapToUnit)) {
+      (r, q, n) => ServerApi.usage(n, r, Option(q).filter(_.nonEmpty))
     }
     val queueNames = ServerApi.queueNames.startWith(Nil)
     div(
       cls := "usage-page",
       h1("Usage"),
-      p(cls := "lead", "CPU and memory each job used. Scala handlers: memory they allocated in the server. " +
-        "Script workers: highest memory of their process."),
+      p(cls := "lead", "CPU each job used; memory each script worker's process held at its peak; memory each " +
+        "Scala handler allocated in the server (freed again by the garbage collector)."),
       div(
         cls := "filters",
         Field("Queue", "", Field.choice(queue, queueNames, "all queues")),
@@ -37,69 +40,81 @@ object UsagePage:
           input(typ := "checkbox", checked <-- running.signal, onInput.mapToChecked --> running),
           span("Running only"))
       ),
-      child <-- Loaded.view(usage.combineWith(running.signal).map((r, on) => r.map(_.map(_ -> on)))) {
-        (top, onlyRunning) => body(top, onlyRunning)
+      child <-- Loaded.live(usage.combineWith(running.signal).map((r, on) => r.map(_.map(_ -> on)))) { state =>
+        body(state.map(_._1), state.map(_._2))
       }
     )
 
-  private def body(top: TopUsage, onlyRunning: Boolean): HtmlElement =
+  private def body(top: Signal[TopUsage], onlyRunning: Signal[Boolean]): HtmlElement =
+    val nothing = top.map(t => t.cpu.isEmpty && t.memory.isEmpty && t.allocated.isEmpty).distinct
     div(
-      Option.when(!top.jvmMeasured)(
-        div(cls := "notice warn", role := "note",
-          strong("Scala handlers are not measured. "),
-          "This server's JVM can not measure the CPU and memory of a thread, so only script workers are shown.")),
-      if top.cpu.isEmpty && top.memory.isEmpty then
-        p(cls := "empty",
-          if onlyRunning then "No running job uses CPU or memory right now."
-          else "No jobs measured yet. A job is measured while it runs; its numbers show here once it has used some CPU or memory.")
-      else
-        div(
-          p(cls := "muted small count",
-            s"${Format.plural(top.measured, "job")} measured, ${top.running} running now"),
+      child <-- top.map(_.jvmMeasured).distinct.map(measured =>
+        if measured then emptyNode
+        else
+          div(cls := "notice warn", role := "note",
+            strong("Scala handlers are not measured. "),
+            "This server's JVM can not measure the CPU and memory of a thread, so only script workers are shown.")),
+      child <-- nothing.combineWith(onlyRunning).distinct.map { (empty, only) =>
+        if empty then
+          p(cls := "empty",
+            if only then "No running job uses CPU or memory right now."
+            else "No jobs measured yet. A job is measured while it runs; its numbers show here once it has used some CPU or memory.")
+        else
           div(
-            cls := "usage-grid",
-            panel("Most CPU", "CPU", "CPU time, summed over all its threads or processes", top.cpu,
-              _.cpuMillis, r => Format.cpu(r.cpuMillis), _ => ""),
-            panel("Most memory", "Memory", "allocated: a Scala handler; peak RSS: a script worker's process", top.memory,
-              _.memoryBytes, r => Format.memory(r.memoryBytes),
-              r => if r.peakRssBytes > 0 then "peak RSS" else "allocated")
+            p(cls := "muted small count",
+              text <-- top.map(t => s"${Format.plural(t.measured, "job")} measured, ${t.running} running now")),
+            div(
+              cls := "usage-grid",
+              panel("Most CPU", "CPU", "CPU time, summed over all its threads or processes", top.map(_.cpu),
+                _.cpuMillis, r => Format.cpu(r.cpuMillis)),
+              panel("Most memory", "Peak memory",
+                "Script workers: the highest memory their process and the programs it started held",
+                top.map(_.memory), _.peakRssBytes, r => Format.memory(r.peakRssBytes)),
+              panel("Most allocated", "Allocated",
+                "Scala handlers: bytes they allocated in the server; grows with run time, freed by the garbage collector",
+                top.map(_.allocated), _.allocatedBytes, r => Format.memory(r.allocatedBytes))
+            )
           )
-        )
+      }
     )
 
-  // One list: the biggest first, each with a bar as long as its share of the top row.
-  private def panel(heading: String, column: String, hint: String, rows: List[JobUsageRow], amount: JobUsageRow => Long,
-      shown: JobUsageRow => String, kind: JobUsageRow => String): HtmlElement =
-    val top = rows.headOption.map(amount).filter(_ > 0).getOrElse(1L)
+  // One list: the biggest first, each with a bar as long as its share of the top row. The
+  // rows are keyed by job id, so a reload changes their numbers in place.
+  private def panel(heading: String, column: String, hint: String, rows: Signal[List[JobUsageRow]],
+      amount: JobUsageRow => Long, shown: JobUsageRow => String): HtmlElement =
+    val top = rows.map(_.headOption.map(amount).filter(_ > 0).getOrElse(1L))
     sectionTag(
       cls := "card usage-panel",
       h2(heading),
       p(cls := "muted small", hint),
-      if rows.isEmpty then p(cls := "muted small usage-none", "No jobs.")
-      else
-        table(
-          cls := "jobs-table usage-table",
-          thead(tr(th("Job"), th("Queue"), th(cls := "opt", "Handler"), th("Status"), th(column))),
-          tbody(rows.map(r => row(r, (amount(r) * 100 / top).toInt, shown(r), kind(r))))
-        )
+      child <-- rows.map(_.isEmpty).distinct.map(empty =>
+        if empty then p(cls := "muted small usage-none", "No jobs.")
+        else
+          table(
+            cls := "jobs-table usage-table",
+            // On narrow screens the queue goes first: the handler says what code was heavy.
+            thead(tr(th("Job"), th(cls := "opt", "Queue"), th("Handler"), th("Status"), th(column))),
+            tbody(children <-- rows.split(_.id)((id, _, row) =>
+              this.row(id, row, row.combineWith(top).map((r, t) => (amount(r) * 100 / t).toInt), row.map(shown))))
+          ))
     )
 
-  private def row(r: JobUsageRow, percent: Int, shown: String, kind: String): HtmlElement =
+  private def row(id: String, r: Signal[JobUsageRow], percent: Signal[Int], shown: Signal[String]): HtmlElement =
     tr(
       cls := "clickable",
-      onClick --> (_ => Router.go(Page.JobDetail(r.id))),
-      td(Router.link(Page.JobDetail(r.id), title := r.id, code(Format.shortId(r.id)))),
-      td(div(cls := "clip", title := r.queue, r.queue)),
-      td(cls := "opt", div(cls := "clip", title := r.handler, r.handler)),
-      td(cls := "status-cell", Badge.status(r.status)),
+      onClick --> (_ => Router.go(Page.JobDetail(id))),
+      td(Router.link(Page.JobDetail(id), title := id, code(Format.shortId(id)))),
+      td(cls := "opt", child <-- r.map(x => div(cls := "clip", title := x.queue, x.queue))),
+      td(child <-- r.map(x => div(cls := "clip", title := x.handler, x.handler))),
+      td(cls := "status-cell", child <-- r.map(x => Badge.status(x.status))),
       td(
         cls := "usage-cell",
         div(cls := "usage-value",
-          strong(shown),
-          Option.when(kind.nonEmpty)(span(cls := "muted small", kind)),
-          Option.when(r.running)(span(cls := "usage-live", title := "Still running: this number is still growing",
-            "so far"))),
-        div(cls := "progress usage-bar", title := s"$percent% of the top job",
-          div(cls := "progress-fill", width := s"${percent.max(1)}%"))
+          strong(text <-- shown),
+          child <-- r.map(_.running).distinct.map(on =>
+            if on then span(cls := "usage-live", title := "Still running: this number is still growing", "so far")
+            else emptyNode)),
+        div(cls := "progress usage-bar", title <-- percent.map(p => s"$p% of the top job"),
+          div(cls := "progress-fill", width <-- percent.map(p => s"${p.max(1)}%")))
       )
     )

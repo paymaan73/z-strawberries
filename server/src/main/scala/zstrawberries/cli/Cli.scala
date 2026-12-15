@@ -18,8 +18,9 @@ object Cli:
       |       z-strawberries            start the server
       |
       |Jobs
-      |  jobs [--queue Q] [--status S] [--batch B] [--limit N]
-      |                                              newest jobs first
+      |  jobs [--queue Q] [--status S] [--batch B] [--search TEXT] [--limit N] [--offset N]
+      |                                              newest jobs first (--offset N skips the
+      |                                              newest N, for the next page)
       |  job ID                                      details: side effects, timeline, children
       |  watch [ID]                                  live timeline of one job or of all jobs
       |  enqueue QUEUE HANDLER [k=v ...] [--key K] [--delay SEC] [--at "YYYY-MM-DD HH:MM"]
@@ -42,9 +43,11 @@ object Cli:
       |  batch ID                                    one batch: its jobs by status, its callback
       |  batch retry ID                              run its unsuccessful jobs again
       |  scheduled                                   jobs waiting for their time
-      |  top [--limit N] [--running] [--queue Q] [--by cpu|memory]
-      |                                              jobs that used the most CPU and memory
-      |                                              (running ones so far); both lists unless --by
+      |  top [--limit N] [--running] [--queue Q] [--by cpu|memory|allocated]
+      |                                              jobs that used the most CPU, script workers
+      |                                              that held the most memory, Scala handlers
+      |                                              that allocated the most (running ones so
+      |                                              far); every list unless --by
       |
       |Server
       |  queues                                      queues, lanes and job counts
@@ -247,7 +250,8 @@ object Cli:
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>
-        val query = List("queue", "status", "limit", "batch").flatMap(k => o.get(k).map(v => s"$k=$v"))
+        val query = List("queue" -> "queue", "status" -> "status", "limit" -> "limit", "batch" -> "batch",
+          "offset" -> "offset", "search" -> "q").flatMap((flag, param) => o.get(flag).map(v => s"$param=${enc(v)}"))
         raw(api.get("/jobs" + query.mkString("?", "&", "").stripSuffix("?")))(t =>
           api.as[List[Job]](t).map(View.jobs))
       case "job" :: id :: Nil =>
@@ -269,8 +273,8 @@ object Cli:
       case "top" :: Nil =>
         for
           by    <- o.get("by").map(_.toLowerCase) match
-                     case None | Some("cpu" | "memory") => ZIO.succeed(o.get("by").map(_.toLowerCase))
-                     case Some(other) => ZIO.fail(CliError(s"--by is cpu or memory, not '$other'", 2))
+                     case None | Some("cpu" | "memory" | "allocated") => ZIO.succeed(o.get("by").map(_.toLowerCase))
+                     case Some(other) => ZIO.fail(CliError(s"--by is cpu, memory or allocated, not '$other'", 2))
           limit <- number(o, "limit")
           _     <- ZIO.when(limit.exists(_ < 1))(ZIO.fail(CliError("--limit must be at least 1", 2)))
           query  = List("limit" -> limit.map(_.toString), "queue" -> o.get("queue").map(enc),
@@ -330,7 +334,7 @@ object Cli:
       case "publish" :: topic :: pairs =>
         payload(pairs).flatMap { p =>
           raw(api.post(s"/topics/$topic/publish", PublishRequest(p).toJson))(t =>
-            api.as[PublishResponse](t).map(r => s"published to ${r.topic}: ${r.subscribers.mkString(", ")}"))
+            api.as[PublishResponse](t).map(View.published))
         }
       case "scripts" :: Nil =>
         raw(api.get("/scripts"))(t => api.as[ScriptsInfo](t).map(View.scripts))
@@ -463,7 +467,18 @@ object Cli:
                   }
         yield ""
       case other =>
-        ZIO.fail(CliError(s"unknown command: ${other.mkString(" ")}\n\n$usage", code = 2))
+        // A known command with the wrong arguments gets its own usage, not the whole help.
+        usageOf(other.head) match
+          case Some(lines) => ZIO.fail(CliError(s"${other.head}: missing or extra arguments; usage:\n$lines", code = 2))
+          case None        => ZIO.fail(CliError(s"unknown command: ${other.mkString(" ")}\n\n$usage", code = 2))
+
+  /** The usage lines of one command ("enqueue", "topic"...), from the help text. */
+  def usageOf(command: String): Option[String] =
+    val lines = usage.linesIterator.toVector
+    val found = lines.indices.filter(i => lines(i).startsWith(s"  $command ") || lines(i) == s"  $command")
+    Option.when(found.nonEmpty)(found.flatMap { i =>
+      lines(i) +: lines.drop(i + 1).takeWhile(l => l.startsWith("        ") && l.trim.nonEmpty)
+    }.mkString("\n"))
 
   private def enc(text: String): String = java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
   private def topicPath(name: String): String = s"/topics/${enc(name)}"

@@ -125,8 +125,11 @@ final class ScriptWorkers private (
       millis = end - start,
       output = lines.toList,
       progress = p,
-      errorCode = c,
-      error = failure(outcome, timeout, memory)
+      // The code a job run would end with, so retry rules can be tried out here too.
+      errorCode = Option.unless(outcome.exitCode.contains(0))(errorCodeOf(outcome, c)),
+      error = failure(outcome, timeout, memory),
+      peakRssBytes = outcome.peakRssBytes,
+      cpuMillis = outcome.cpuNanos / 1000000
     )
 
   private def keep(output: Ref[Vector[String]], line: String): UIO[Unit] =
@@ -179,6 +182,12 @@ object ScriptWorkers:
       _       <- workers.refresh
     yield workers
 
+  /** memory_limit, timeout, the code the script printed, or script_failed. */
+  private def errorCodeOf(outcome: ScriptRunner.Outcome, printed: Option[String]): String =
+    if outcome.overMemory then "memory_limit"
+    else if outcome.timedOut then "timeout"
+    else printed.getOrElse("script_failed")
+
   private def failure(outcome: ScriptRunner.Outcome, timeout: Long, memoryMb: Option[Int]): Option[String] =
     if outcome.overMemory then
       Some(s"the script used more than ${memoryMb.getOrElse(0)} MB of memory and was stopped")
@@ -217,9 +226,7 @@ object ScriptWorkers:
                       }, worker.memoryMb)
         errorCode <- code.get
         _         <- ZIO.unless(outcome.exitCode.contains(0))(
-                       ctx.fail(
-                         if outcome.overMemory then "memory_limit"
-                         else if outcome.timedOut then "timeout" else errorCode.getOrElse("script_failed"),
+                       ctx.fail(errorCodeOf(outcome, errorCode),
                          failure(outcome, worker.timeoutSeconds, worker.memoryMb).getOrElse("the script failed")))
       yield ()
     )

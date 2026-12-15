@@ -64,7 +64,7 @@ object TopicsSpec extends ZIOSpecDefault:
         badName.isInstanceOf[ApiError.BadRequest],
         taken.isInstanceOf[ApiError.Conflict],
         noQueue.isInstanceOf[ApiError.NotFound],
-        noJob.isInstanceOf[ApiError.NotFound],
+        noJob == ApiError.BadRequest("no handler named 'nope'"), // as POST /jobs answers
         twice.isInstanceOf[ApiError.Conflict],
         missing.isInstanceOf[ApiError.NotFound]
       )

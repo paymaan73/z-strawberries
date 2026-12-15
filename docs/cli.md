@@ -5,18 +5,21 @@ starts the server; with a command it calls the HTTP API.
 
 ```bash
 z-strawberries jobs --status Running        # newest jobs, filtered
+z-strawberries jobs --search ana@example.com --offset 50   # search all jobs; next page
 z-strawberries job 1cf0d6ef                 # one job: side effects, timeline, children
 z-strawberries watch 1cf0d6ef               # live timeline (Ctrl+C to stop); no id = all jobs
 z-strawberries enqueue reports slow_report --cron "0 9 * * 1" --tz Asia/Tehran
 z-strawberries reschedule 3f2a --at "2026-12-31 18:00" --tz Europe/Berlin
 z-strawberries run-now 3f2a                 # a recurring job keeps its schedule
 z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
+                                            # (a stopped job run again does its steps again)
 z-strawberries interrupt 1cf0d6ef           # interrupt and keep its side effects
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
 z-strawberries retry 1cf0d6ef               # run an ended job again
 z-strawberries retry --queue emails --code smtp_down --yes   # many at once (without --yes: count)
 z-strawberries batches                      # imports and bulk enqueues with their progress
-z-strawberries top [--by cpu|memory] [--running] [--queue Q] [--limit N]  # jobs that used the most CPU and memory
+z-strawberries top [--by cpu|memory|allocated] [--running] [--queue Q] [--limit N]
+                                            # most CPU; peak memory (scripts); allocated (Scala)
 z-strawberries queues                       # lanes, running, waiting, counts
 z-strawberries system                       # uptime, workers, CPU, memory, threads, disk
 z-strawberries topic create order_paid --description "An order was paid"
@@ -38,7 +41,10 @@ watching all jobs (Ctrl+C to stop)
 
 - A job id can be shortened to its first characters, as `jobs` shows them.
 - `--json` prints the server's raw answer for scripts. Exit codes are 0 (ok), 1 (the server
-  refused, e.g. 404 or 409) and 2 (bad command line).
+  refused, e.g. 404 or 409) and 2 (bad command line). A command with missing or extra
+  arguments prints its own usage, not the whole help. A filter with a typo (`--status
+  Runing`, `--queue emials`) is an error, not an empty list.
+- `publish` to a topic without subscribers says so: no job was created.
 - The server is `ZSTRAWBERRIES_URL` (default `http://localhost:8080`, or `--url`), the key
   `ZSTRAWBERRIES_API_KEY`. On the server itself the tool picks up the server's own API key,
   so `docker exec zs z-strawberries jobs` works as is.

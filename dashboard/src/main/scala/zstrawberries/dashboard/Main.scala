@@ -6,6 +6,11 @@ import org.scalajs.dom
 
 object Main:
   def main(args: Array[String]): Unit =
-    val container = dom.document.getElementById("app")
-    container.textContent = "" // remove the "Loading the dashboard..." text
-    render(container, App.view)
+    // A link with another project in it switches to that project first (and loads again).
+    Project.forgetBadName()
+    if !Router.followProject(dom.window.location.hash) then
+      val container = dom.document.getElementById("app")
+      container.textContent = "" // remove the "Loading the dashboard..." text
+      render(container, App.view)
+      Project.switched()
+      Router.refuseOtherProject()

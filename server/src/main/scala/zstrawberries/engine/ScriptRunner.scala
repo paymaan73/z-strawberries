@@ -35,8 +35,9 @@ object ScriptRunner:
     case Out(text: String)
     case Err(text: String)
 
+  /** How a run ended, with the highest memory and the CPU time its processes used. */
   final case class Outcome(exitCode: Option[Int], timedOut: Boolean, stderr: List[String],
-      overMemory: Boolean = false)
+      overMemory: Boolean = false, peakRssBytes: Long = 0, cpuNanos: Long = 0)
 
   private def extension(language: ScriptLanguage): String = language match
     case ScriptLanguage.JavaScript => ".js"
@@ -74,11 +75,13 @@ object ScriptRunner:
                      Files.writeString(f, code, UTF_8)
                      f
                    })(f => ZIO.attemptBlocking(Files.deleteIfExists(f)).ignore)
-        process <- ZIO.acquireRelease(ZIO.attemptBlocking(start(config.command(language), file, env)))(kill)
+        unbuf   <- unbuffered(language)
+        process <- ZIO.acquireRelease(ZIO.attemptBlocking(start(config.command(language), file, env ++ unbuf)))(kill)
         errors  <- Ref.make(Vector.empty[String])
         over    <- Ref.make(false)
+        used    <- Ref.make(Sample(None, 0))
         job     <- ResourceUse.currentJob.get
-        _       <- ZIO.when(memoryMb.isDefined || job.isDefined)(watch(process, memoryMb, job, over).forkScoped)
+        _       <- watch(process, memoryMb, job, over, used).forkScoped
         _       <- ZIO.attemptBlocking {
                      val in = process.getOutputStream
                      try in.write(stdin.getBytes(UTF_8)) finally in.close()
@@ -92,8 +95,27 @@ object ScriptRunner:
         _       <- out.join.ignore *> err.join.ignore
         stderr  <- errors.get
         killed  <- over.get
-      yield Outcome(if killed then None else exit, exit.isEmpty, stderr.toList, killed)
+        last    <- used.get
+      yield Outcome(if killed then None else exit, exit.isEmpty, stderr.toList, killed,
+        last.residentKb.getOrElse(0L) * 1024, last.cpuNanos)
     }
+
+  // Python and Ruby keep stdout in a buffer when it is a pipe, so "progress: 40" would only
+  // arrive when the script ends (and be lost when it is killed). Make them write each line
+  // at once. Node writes to a pipe without such a buffer.
+  private def unbuffered(language: ScriptLanguage): ZIO[Scope, Throwable, Map[String, String]] =
+    language match
+      case ScriptLanguage.Python => ZIO.succeed(Map("PYTHONUNBUFFERED" -> "1"))
+      case ScriptLanguage.Ruby =>
+        ZIO.acquireRelease(ZIO.attemptBlocking {
+          val f = Files.createTempFile("zs-sync-", ".rb")
+          Files.writeString(f, "$stdout.sync = true\n$stderr.sync = true\n", UTF_8)
+          f
+        })(f => ZIO.attemptBlocking(Files.deleteIfExists(f)).ignore).map { f =>
+          val before = sys.env.get("RUBYOPT").filter(_.nonEmpty).fold("")(_ + " ")
+          Map("RUBYOPT" -> s"$before-r$f")
+        }
+      case ScriptLanguage.JavaScript => ZIO.succeed(Map.empty)
 
   private def start(command: String, file: Path, env: Map[String, String]): Process =
     val builder = ProcessBuilder(command, file.toString)
@@ -104,10 +126,13 @@ object ScriptRunner:
   // Looks at the memory the script (with the programs it started) uses, five times a second,
   // and kills it when it is over the limit. This works the same on Linux and macOS, and for
   // every language, where an OS limit (ulimit) would not. For a job it also writes down the
-  // process's CPU time and highest memory (see ResourceUse).
-  private def watch(p: Process, memoryMb: Option[Int], job: Option[String], over: Ref[Boolean]): UIO[Unit] =
+  // process's CPU time and highest memory (see ResourceUse); every run keeps them in `used`
+  // (a test run shows them).
+  private def watch(p: Process, memoryMb: Option[Int], job: Option[String], over: Ref[Boolean],
+      used: Ref[Sample]): UIO[Unit] =
     (sample(p).flatMap { case Sample(kb, cpu) =>
-      ZIO.foreachDiscard(job)(id => ResourceUse.process(id, cpu, kb.getOrElse(0L) * 1024)) *>
+      used.update(u => Sample((u.residentKb ++ kb).maxOption, u.cpuNanos.max(cpu))) *>
+        ZIO.foreachDiscard(job)(id => ResourceUse.process(id, cpu, kb.getOrElse(0L) * 1024)) *>
         ZIO.when(kb.zip(memoryMb).exists((k, mb) => k > mb.toLong * 1024))(over.set(true) *> kill(p))
     } *> ZIO.sleep(200.millis)).repeatWhileZIO(_ => over.get.map(o => !o && p.isAlive))
 
