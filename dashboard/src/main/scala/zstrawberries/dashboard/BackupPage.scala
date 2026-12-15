@@ -119,9 +119,9 @@ object BackupPage:
               val open   = counts.view.filterKeys(k => !JobStatus.valueOf(k).isFinished).values.sum
               div(
                 div(cls := "bk-stats",
-                  stat(counts.values.sum.toString, "jobs"),
+                  stat(counts.values.sum.toString, if counts.values.sum == 1 then "job" else "jobs"),
                   stat(open.toString, "unfinished"),
-                  stat(if s == everything then ts.toString else "-", "topics")),
+                  stat(if s == everything then ts.toString else "-", if s == everything && ts == 1 then "topic" else "topics")),
                 ul(cls := "bk-list",
                   li("every job's payload, attempts, retry rules and saved steps"),
                   li("timelines and side effects"),

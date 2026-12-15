@@ -21,7 +21,7 @@ object SideEffectsView:
       td(span(cls := s"kind-tag kind-${effect.kind}", effect.kind)),
       td(cls := "wrap", effect.name, effect.error.map(text => div(cls := "error-text", text))),
       td(cls := "muted opt", Format.clockMillis(effect.startedAt)),
-      td(Format.duration(effect.durationMs)),
+      td(cls := "nowrap", Format.duration(effect.durationMs)),
       td(Badge.result(effect.ok)),
       td(Badge.undo(effect.undo, running))
     )

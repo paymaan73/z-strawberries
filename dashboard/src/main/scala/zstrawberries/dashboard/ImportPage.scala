@@ -20,7 +20,7 @@ object ImportPage:
     val done    = Var(Option.empty[(BulkResult, String)]) // the result and its queue
     div(
       cls := "import-page",
-      p(cls := "crumbs", Router.link(Page.Enqueue, "New job"), " / import"),
+      p(cls := "crumbs", Router.link(Page.Enqueue, "New job"), " / Import jobs"),
       h1("Import jobs from a file"),
       p(cls := "lead", "One job per row of a CSV file (with a header row) or per object of a JSON array. ",
         "Each row's columns become the job's payload."),
@@ -211,7 +211,7 @@ object ImportPage:
       Field.choice(handler, handlerNames, "choose a handler").amend(invalid("handler"))).amend(errorFor("handler"))
     val whenBox    = Field.group("When", cls("invalid") <-- error.signal.map(_.exists(_._1 == "when")),
       div(cls := "segmented", role := "group", aria.label := "When the first job runs",
-        List(Start.Now -> "Now", Start.At -> "At a time", Start.After -> "After a delay").map((s, text) =>
+        List(Start.Now -> "Now", Start.After -> "After a delay", Start.At -> "At a time").map((s, text) =>
           button(typ := "button", cls := "seg", cls("on") <-- start.signal.map(_ == s), text,
             aria.pressed <-- start.signal.map(c => if c == s then "true" else "false"),
             onClick --> (_ => { start.set(s); error.set(None); confirming.set(false) })))),
