@@ -13,6 +13,8 @@ object App:
           .foreach(_.asInstanceOf[dom.HTMLElement].focus()))),
       // The browser tab and the history say which page this is.
       Router.page --> (page => dom.document.title = s"${title(page)} - z-strawberries"),
+      // A project that is gone would leave every page empty and offline: fall back.
+      ServerApi.org --> (Project.checkExists(_)),
       Header.view,
       // While the live connection is lost, say so on every page; it goes when it is back.
       child.maybe <-- LiveEvents.connected.signal.map(state => Option.when(state.contains(false))(
