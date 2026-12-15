@@ -42,15 +42,23 @@ object Timing:
       _   <- Either.cond(everySeconds.forall(_ > 0), (), "everySeconds must be above 0")
       _   <- cron.fold[Either[String, Unit]](Right(()))(c => checkCron(c).left.map(e => s"bad cron: $e"))
       loc <- runAtLocal.fold[Either[String, Option[Long]]](Right(None))(text => wallClock(text, z).map(Some(_)))
+      // A time in the past is most likely a typo (a wrong year): a job meant for later would
+      // run at once. A minute of grace covers clocks and slow clients.
+      at   = runAt.orElse(loc)
+      _   <- at.filter(_ < now - pastGraceMillis).fold[Either[String, Unit]](Right(()))(t =>
+               Left(s"the time ${shown.format(Instant.ofEpochMilli(t).atZone(z))} ${tz.getOrElse("UTC")} is in " +
+                 "the past; to run the job now, use delaySeconds 0 (run-now)"))
     yield
       if count == 0 then None
       else
-        val first = runAt
-          .orElse(loc)
+        val first = at
           .orElse(delaySeconds.map(s => now + s * 1000))
           .orElse(everySeconds.map(s => now + s * 1000))
           .getOrElse(nextCron(cron.get, now, z))
         Some(Plan(first, everySeconds, cron, tz))
+
+  /** How far in the past a run time may be before it is refused. */
+  val pastGraceMillis: Long = 60000
 
   /** "2026-12-31T09:30" (or with a space) in the zone, as epoch millis. */
   private def wallClock(text: String, z: ZoneId): Either[String, Long] =

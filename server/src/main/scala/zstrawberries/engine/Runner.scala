@@ -24,25 +24,27 @@ final class Runner(
    * Runs the job until it has a final status. Succeeds only if the job Succeeded.
    * `whenInterrupted` says what an interruption means when nobody called stop/interrupt.
    */
-  def run(job: Job, config: QueueConfig, whenInterrupted: StopMode): IO[String, Unit] =
+  def run(job: Job, config: QueueConfig, whenInterrupted: StopMode,
+      beforeRetry: UIO[Unit] = ZIO.unit): IO[String, Unit] =
     handlers.get(job.handler) match
       case None          => close(job, Failed, Some(s"unknown handler '${job.handler}'"), 0)
       case Some(handler) =>
-        runHandler(job, handler, config, whenInterrupted) @@ ZIOAspect.annotated("job_id", job.id)
+        runHandler(job, handler, config, whenInterrupted, beforeRetry) @@ ZIOAspect.annotated("job_id", job.id)
 
-  private def runHandler(job: Job, handler: JobHandler, config: QueueConfig, when: StopMode) =
+  // `beforeRetry` runs before every attempt after the first: the queue's rate limit, so a
+  // retry is a start like any other and counts against it.
+  private def runHandler(job: Job, handler: JobHandler, config: QueueConfig, when: StopMode, beforeRetry: UIO[Unit]) =
     for
       start    <- Time.now
       started   = job.copy(status = Running, updatedAt = start)
       _        <- store.update(started)
-      _        <- recorder.event(job.id, EventKind.Started, s"${job.handler} in ${job.queue}")
       _        <- JobMetrics.jobStarted(job.queue)
       ctx      <- JobContext.make(started, tools, recorder, store)
       tries    <- Ref.make(job.attempts)
       code     <- Ref.make(Option.empty[String])
       mode     <- Ref.make(Option.empty[StopMode])
       finished <- Promise.make[Nothing, Unit]
-      fiber    <- ResourceUse.forJob(job.id)(attempts(started, handler, ctx, config, tries, code)).fork
+      fiber    <- ResourceUse.forJob(job.id)(attempts(started, handler, ctx, config, tries, code, beforeRetry)).fork
       _        <- running.add(RunningJob(started, fiber, mode, finished))
       exit     <- fiber.await
       chosen   <- mode.get
@@ -51,7 +53,9 @@ final class Runner(
       status    = statusOf(exit, chosen, when)
       error     = exit.causeOption.filterNot(_.isInterruptedOnly).map(messageOf)
       _        <- JobMetrics.jobFinished(job.queue, status, end - start)
-      _        <- ZIO.when(status == Stopped || status == Cancelled)(ctx.revert)
+      // A revert undoes this run's side effects; the steps it saved go with them.
+      _        <- ZIO.when(status == Stopped || status == Cancelled)(
+                    ctx.revert.flatMap(undone => ZIO.when(undone > 0)(ctx.forgetThisRun)))
       lastCode <- code.get
       result   <- close(started, status, error, n, if status == Failed then lastCode else None)
                     .ensuring(running.remove(job.id) *> finished.succeed(()))
@@ -61,11 +65,16 @@ final class Runner(
   // decide: wait and try again, run a fix job and try again, or give up (maybe enqueueing
   // a follow-up job). Steps saved by earlier attempts are skipped (see JobContext.step).
   private def attempts(job: Job, h: JobHandler, ctx: JobContext, c: QueueConfig, tries: Ref[Int],
-      code: Ref[Option[String]]): Task[Unit] =
+      code: Ref[Option[String]], beforeRetry: UIO[Unit]): Task[Unit] =
+    def again: Task[Unit] = beforeRetry *> attempt
+
     def attempt: Task[Unit] =
       for
         n    <- tries.updateAndGet(_ + 1)
         _    <- ctx.startAttempt(n)
+        // Every attempt starts with a Started event, so the timeline shows where each begins.
+        _    <- recorder.event(job.id, EventKind.Started,
+                  s"${job.handler} in ${job.queue}" + (if n > 1 then s", attempt $n" else ""))
         _    <- store.get(job.id).flatMap(ZIO.foreachDiscard(_)(j => store.update(j.copy(attempts = n))))
         exit <- h.run(ctx).timeoutFail(JobTimedOut(c.timeoutSeconds))(c.timeoutSeconds.seconds).exit
         _    <- exit match
@@ -88,12 +97,12 @@ final class Runner(
           RetryPolicy.decide(rule, c, n) match
             case RetryPolicy.Decision.RetryAfter(wait) =>
               recorder.event(job.id, EventKind.Retrying, s"$why; next attempt in ${wait.render}") *>
-                ZIO.sleep(wait) *> attempt
+                ZIO.sleep(wait) *> again
             case RetryPolicy.Decision.Fix(followUp, wait) =>
               recorder.event(job.id, EventKind.Retrying, why) *>
                 fix(followUp, errorCode, message, n).foldZIO(
                   problem => recorder.event(job.id, EventKind.FollowUp, s"the fix did not work: $problem") *> ZIO.fail(error),
-                  _ => ZIO.sleep(wait) *> attempt
+                  _ => ZIO.sleep(wait) *> again
                 )
             case RetryPolicy.Decision.GiveUp(followUp) =>
               ZIO.foreachDiscard(followUp)(f => enqueueFollowUp(f, errorCode, message, n)) *> ZIO.fail(error)
@@ -137,7 +146,9 @@ final class Runner(
       done    = latest.copy(status = status, error = error, attempts = tries, updatedAt = now, errorCode = code,
                   usage = usage.orElse(latest.usage))
       _      <- store.update(done)
-      _      <- recorder.event(job.id, eventOf(status), error.getOrElse(s"after ${count(tries, "attempt")}"))
+      // A failure names its code too ("memory_limit: ..."), like the retry rules see it.
+      text    = error.fold(s"after ${count(tries, "attempt")}")(e => code.fold(e)(c => s"$c: $e"))
+      _      <- recorder.event(job.id, eventOf(status), text)
       _      <- completions.finished(done)
       _      <- ZIO.when(status != Succeeded)(ZIO.fail(s"${job.id} ended $status"))
     yield ()

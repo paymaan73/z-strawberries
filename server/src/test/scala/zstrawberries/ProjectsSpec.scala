@@ -45,6 +45,28 @@ object ProjectsSpec extends ZIOSpecDefault:
   def scopedTest[E](name: String)(body: => ZIO[Scope, E, TestResult]) = test(name)(ZIO.scoped(body))
 
   def spec = suite("the organization and its projects")(
+    scopedTest("POST /projects takes the short queue form: a name and what differs") {
+      for
+        dir    <- tempDir
+        ps     <- projects(dir)
+        routes  = ProjectRoutes.manage(ps)
+        body    = """{"name":"tmp","title":"Temp","queues":[{"name":"q1","partitions":2},{"name":"q2"}]}"""
+        res    <- routes.runZIO(Request.post("/projects", Body.fromString(body))
+                    .addHeader(Header.ContentType(MediaType.application.json)))
+        info   <- ps.project("tmp").mapError(e => RuntimeException(e.message))
+        q1      = info.queues.find(_.name == "q1").get
+        q2      = info.queues.find(_.name == "q2").get
+        noName <- routes.runZIO(Request.post("/projects", Body.fromString("""{"name":"tmp2","queues":[{"partitions":1}]}"""))
+                    .addHeader(Header.ContentType(MediaType.application.json)))
+        why    <- noName.body.asString
+      yield assertTrue(
+        res.status == Status.Ok,
+        q1.partitions == 2, q1.strategy == FullStrategy.BackPressure, q1.capacity.isEmpty,
+        q1.maxAttempts == 3, q1.backoffMillis == 1000L, q1.timeoutSeconds == 300L,
+        q2.partitions == 1,
+        noName.status == Status.BadRequest, why.contains("queues[0].name is missing")
+      )
+    },
     scopedTest("a project has its own queues and jobs") {
       for
         dir   <- tempDir

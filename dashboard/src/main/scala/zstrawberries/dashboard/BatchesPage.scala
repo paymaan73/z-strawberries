@@ -12,31 +12,35 @@ object BatchesPage:
       cls := "batches-page",
       h1("Batches"),
       p(cls := "lead", "Every import of many jobs at once is a batch. Newest first; click one to see its jobs."),
-      child <-- Loaded.view(batches) { list =>
-        if list.isEmpty then
-          p(cls := "empty", "No batches yet. ", Router.link(Page.Import(), "Import jobs from a file"),
-            " to start one, or use ", code("POST /jobs/bulk"), ".")
-        else
+      // Updated in place, row by row (keyed by batch id): a focused link keeps its focus.
+      child <-- Loaded.live(batches) { list =>
+        val newest = list.map(_.sortBy(-_.createdAt))
+        div(
+          child.maybe <-- newest.map(_.isEmpty).distinct.map(empty => Option.when(empty)(
+            p(cls := "empty", "No batches yet. ", Router.link(Page.Import(), "Import jobs from a file"),
+              " to start one, or use ", code("POST /jobs/bulk"), "."))),
           div(
-            p(cls := "muted small count", if list.size == 1 then "1 batch" else s"${list.size} batches"),
+            display <-- newest.map(l => if l.isEmpty then "none" else ""),
+            p(cls := "muted small count", text <-- newest.map(l => if l.size == 1 then "1 batch" else s"${l.size} batches")),
             table(
               cls := "jobs-table batches-table",
               thead(tr(th("Batch"), th("Queue"), th(cls := "opt", "Handler"), th("Progress"), th("State"),
                 th(cls := "opt", "Created"))),
-              tbody(list.sortBy(-_.createdAt).map(row))
+              tbody(children <-- newest.split(_.id)((id, first, b) => row(id, first, b)))
             )
           )
+        )
       }
     )
 
-  private def row(b: BatchInfo): HtmlElement =
+  private def row(id: String, first: BatchInfo, b: Signal[BatchInfo]): HtmlElement =
     tr(
       cls := "clickable",
-      onClick --> (_ => Router.go(Page.Batch(b.id))),
-      td(Router.link(Page.Batch(b.id), title := b.id, BatchPage.nameOf(b))),
-      td(div(cls := "clip", title := b.queue, b.queue)),
-      td(cls := "opt", div(cls := "clip", title := b.handler, b.handler)),
-      td(cls := "wrap", BatchPage.progress(b)),
-      td(cls := "status-cell", BatchPage.state(b)),
-      td(cls := "opt muted", title := Format.dateTime(b.createdAt), text <-- Clock.now.map(Format.ago(b.createdAt, _)))
+      onClick --> (_ => Router.go(Page.Batch(id))),
+      td(Router.link(Page.Batch(id), title := id, text <-- b.map(BatchPage.nameOf))),
+      td(div(cls := "clip", title := first.queue, first.queue)),
+      td(cls := "opt", div(cls := "clip", title := first.handler, first.handler)),
+      td(cls := "wrap", child <-- b.distinctBy(x => (x.finished, x.total, x.succeeded, x.failed)).map(BatchPage.progress)),
+      td(cls := "status-cell", child <-- b.distinctBy(x => (x.done, x.failed)).map(BatchPage.state)),
+      td(cls := "opt muted", title := Format.dateTime(first.createdAt), text <-- Clock.now.map(Format.ago(first.createdAt, _)))
     )

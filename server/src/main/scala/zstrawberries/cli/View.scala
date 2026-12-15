@@ -54,7 +54,7 @@ object View:
   def jobs(list: List[Job]): String =
     render(
       List("ID", "QUEUE", "HANDLER", "STATUS", "PROGRESS", "KEY", "UPDATED"),
-      list.map(j => List(short(j.id), j.queue, j.handler, j.status.toString, s"${j.progress}%",
+      list.map(j => List(short(j.id), j.queue, j.handler, j.status.toString, progress(j),
         j.key.getOrElse("-"), date(j.updatedAt)))
     )
 
@@ -65,7 +65,7 @@ object View:
       "queue"    -> j.queue,
       "handler"  -> j.handler,
       "status"   -> j.status.toString,
-      "progress" -> s"${j.progress}%",
+      "progress" -> progress(j),
       "attempts" -> j.attempts.toString,
       "key"      -> j.key.getOrElse("-"),
       "payload"  -> j.payload.toList.sortBy(_._1).map((k, v) => s"$k=$v").mkString(" "),
@@ -79,18 +79,30 @@ object View:
     val head    = fields.map((k, v) => s"${k.padTo(9, ' ')} $v").mkString("\n")
     val effects = render(List("#", "KIND", "NAME", "TIME", "OK", "UNDO"),
       d.sideEffects.map(s => List(s.seq.toString, s.kind, s.name, s"${s.durationMs} ms",
-        if s.ok then "yes" else "no", s.undo.toString)))
+        if s.ok then "yes" else "no", undo(s.undo, j.status))))
     val timeline = if d.timeline.isEmpty then "(none)" else d.timeline.map(event).mkString("\n")
     val children = render(List("ID", "HANDLER", "STATUS"),
       d.children.map(c => List(short(c.id), c.handler, c.status.toString)))
     val rules = j.retry.map(r => s"  ${RetryRule.describe(r)}").mkString("\n")
     val saved = render(List("STEP OR KEY", "SAVED VALUE"),
-      j.checkpoints.toList.sortBy(_._1).map((k, v) => List(k.stripPrefix("step:"), v.take(60))))
+      Checkpoints.inOrder(j.checkpoints).map((k, v) => List(k.stripPrefix("step:"), v.take(60))))
     (List(head) ++
       Option.when(j.retry.nonEmpty)(s"Retry rules of this job (before the queue's)\n$rules") ++
       Option.when(j.checkpoints.nonEmpty)(s"Saved progress (a retry starts after it)\n$saved") ++
       List(s"Side effects\n$effects", s"Timeline\n$timeline") ++
       Option.when(d.children.nonEmpty)(s"Children\n$children")).mkString("\n\n")
+
+  // The same words as the dashboard: "-" when a job reports no progress.
+  private def progress(j: Job): String =
+    if j.progress == 0 && j.status != JobStatus.Running then "-" else s"${j.progress}%"
+
+  // As the dashboard says it: a Pending undo on a running job can still happen (by stop);
+  // on an ended job nothing is waiting, the side effect was kept.
+  private def undo(u: UndoStatus, status: JobStatus): String = u match
+    case UndoStatus.NotNeeded  => "nothing to undo"
+    case UndoStatus.Pending    => if status == JobStatus.Running then "can be undone" else "kept"
+    case UndoStatus.Undone     => "undone"
+    case UndoStatus.UndoFailed => "undo failed"
 
   def event(e: TimelineEvent): String =
     s"${time(e.at)}  ${short(e.jobId)}  ${e.kind.toString.padTo(18, ' ')} ${e.message}"
@@ -116,6 +128,12 @@ object View:
       t.subscribers.map(s => List(s.name, s.queue, s.handler,
         if s.extra.isEmpty then "-" else s.extra.toList.sortBy(_._1).map((k, v) => s"$k=$v").mkString(" "))))
     s"$head\n\n$subs"
+
+  def published(r: PublishResponse): String =
+    if r.subscribers.isEmpty then
+      s"published to ${r.topic}, but it has no subscribers: the event created no jobs\n" +
+        s"add one with: z-strawberries subscribe ${r.topic} NAME QUEUE HANDLER"
+    else s"published to ${r.topic}: one job for each of ${r.subscribers.mkString(", ")}"
 
   def topicDetails(d: TopicDetails): String =
     s"${topic(d.topic)}\n\nRecent jobs\n${jobs(d.jobs)}"
@@ -212,7 +230,9 @@ object View:
   def scriptTest(r: ScriptTestResult): String =
     val head = (if r.ok then "ok" else "failed") +
       r.exitCode.fold(", no exit code")(c => s", exit code $c") + s", ${r.millis} ms" +
-      r.progress.fold("")(p => s", progress $p%") + r.errorCode.fold("")(c => s", error code $c")
+      r.progress.fold("")(p => s", progress $p%") + r.errorCode.fold("")(c => s", error code $c") +
+      (if r.peakRssBytes > 0 then s", peak memory ${memory(r.peakRssBytes)}" else "") +
+      (if r.cpuMillis > 0 then s", CPU ${cpu(r.cpuMillis)}" else "")
     val lines = if r.output.isEmpty then "(no output)" else r.output.mkString("\n")
     s"$head${r.error.fold("")(e => s"\nerror: $e")}\n\n$lines"
 
@@ -293,32 +313,33 @@ object View:
     r.message + list + (if r.dryRun && r.retried > 0 then "\nAdd --yes to run them again." else "")
 
 
-  /** The jobs that used the most CPU and the most memory: both lists, or only `by`. */
+  /** The jobs that used the most CPU, memory (script workers) and allocation (Scala
+    * handlers): every list, or only `by` (cpu, memory or allocated). */
   def top(t: TopUsage, by: Option[String], onlyRunning: Boolean): String =
     val what = if onlyRunning then "running jobs" else "jobs"
-    if t.cpu.isEmpty && t.memory.isEmpty then
+    if t.cpu.isEmpty && t.memory.isEmpty && t.allocated.isEmpty then
       s"no $what measured yet (a job is measured while it runs)"
     else
-      def table(rows: List[JobUsageRow]) = render(
-        List("ID", "QUEUE", "HANDLER", "STATUS", "CPU", "MEMORY", "KIND"),
-        rows.map(r => List(short(r.id), r.queue, r.handler,
-          if r.running then s"${r.status} *" else r.status.toString,
-          cpu(r.cpuMillis), memory(r.memoryBytes), memoryKind(r)))
-      )
-      val parts = List(
-        Option.when(!by.contains("memory"))(s"Most CPU\n${table(t.cpu)}"),
-        Option.when(!by.contains("cpu"))(s"Most memory\n${table(t.memory)}")
-      ).flatten
-      val head = s"${count(t.measured, "job")} measured, ${t.running} running now"
-      val shown = parts.size match
-        case 2 => t.cpu ++ t.memory
-        case _ => if by.contains("cpu") then t.cpu else t.memory
-      val live = if shown.exists(_.running) then "* still running: what it used so far\n" else ""
-      val note = live +
-        "memory: allocated = what a Scala handler allocated in the server, peak RSS = the highest " +
-          "memory of a script worker's process" +
-          (if t.jvmMeasured then "" else "\nnote: this JVM can not measure Scala handlers; only script workers are shown")
-      ((head :: parts) :+ note).mkString("\n\n")
+      def table(rows: List[JobUsageRow], column: String, amount: JobUsageRow => String) =
+        render(
+          List("ID", "QUEUE", "HANDLER", "STATUS", column),
+          rows.map(r => List(short(r.id), r.queue, r.handler,
+            if r.running then s"${r.status} *" else r.status.toString, amount(r)))
+        )
+      val lists = List(
+        ("cpu", "Most CPU", t.cpu, table(t.cpu, "CPU", r => cpu(r.cpuMillis))),
+        ("memory", "Most memory (script workers: peak resident memory)", t.memory,
+          table(t.memory, "PEAK MEMORY", r => memory(r.peakRssBytes))),
+        ("allocated", "Most allocated (Scala handlers: bytes allocated in the server)", t.allocated,
+          table(t.allocated, "ALLOCATED", r => memory(r.allocatedBytes)))
+      ).filter((key, _, _, _) => by.forall(_ == key))
+      val head  = s"${count(t.measured, "job")} measured, ${t.running} running now"
+      val parts = lists.map((_, title, _, text) => s"$title\n$text")
+      val live  = if lists.exists(_._3.exists(_.running)) then "* still running: what it used so far" else ""
+      val note  = List(live,
+        if t.jvmMeasured then "" else "note: this JVM can not measure Scala handlers; only script workers are shown")
+        .filter(_.nonEmpty).mkString("\n")
+      ((head :: parts) ++ Option.when(note.nonEmpty)(note)).mkString("\n\n")
 
   /** 850 ms, 1.2 s, 3.5 min, 2.1 h */
   def cpu(ms: Long): String =
@@ -337,5 +358,4 @@ object View:
       unit += 1
     if unit == 0 then s"$n B" else if value < 10 then f"$value%.1f ${units(unit)}" else f"$value%.0f ${units(unit)}"
 
-  /** "peak RSS" for a script worker's process, "allocated" for a Scala handler. */
-  def memoryKind(r: JobUsageRow): String = if r.peakRssBytes > 0 then "peak RSS" else "allocated"
+

@@ -18,45 +18,88 @@ object JobPage:
     val shownId = if jobId.length > 12 then Format.shortId(jobId) else jobId
     div(
       p(cls := "crumbs", Router.link(Page.Jobs(), "Jobs"), " / ", code(shownId)),
-      child <-- details.map {
+      // The heading is drawn again only when what it says changes.
+      child <-- details.distinctBy {
+        case Some(Right(d)) => Some(Right((d.job.handler, d.job.status, JobHeader.explain(d), d.job.error)))
+        case other          => other
+      }.map {
         case None              => Loaded.placeholder(90)
         case Some(Right(d))    => JobHeader.heading(d)
         case Some(Left(error)) =>
-          Loaded.problem(error,
-            title = if error.startsWith("No job") then "Job not found" else "This job can not be shown",
-            note = "It may have been deleted, or the address may be mistyped.",
-            back = Some(Page.Jobs() -> "Back to jobs"),
-            retry = () => reloads.emit(()))
+          val missing = error.startsWith("No job")
+          div(
+            Loaded.problem(error,
+              title = if missing then "Job not found" else "This job can not be shown",
+              note = s"This dashboard shows project ${Project.current}. The job may be in another project, " +
+                "it may have been deleted, or the address may be mistyped.",
+              back = Some(Page.Jobs() -> "Back to jobs"),
+              retry = () => reloads.emit(())),
+            Option.when(missing)(elsewhere(jobId))
+          )
       },
       // The buttons stay on the page while the parts around them are redrawn, so the
       // answer of a slow Stop (it waits for the undos) is not lost. They sit right under
       // the title, so they are found without scrolling past a long payload.
       JobActions.view(jobId, loaded, reloads.writer),
-      child <-- loaded.combineWith(queues).map((d, qs) =>
-        d.fold(emptyNode)(x => body(x, qs.find(_.config.name == x.job.queue).map(_.config))))
+      // Built once when the job arrives, then updated in place: a running job reloads
+      // every 250 ms, and a focused link or button must stay where it is.
+      child <-- loaded.map(_.isDefined).distinct.map { has =>
+        if !has then emptyNode
+        else body(loaded.map(_.get), queues)
+      }
     )
 
-  private def body(d: JobDetails, queue: Option[QueueConfig]): HtmlElement =
-    val undone = d.sideEffects.count(_.undo == UndoStatus.Undone)
-    val effectsTitle =
-      if d.sideEffects.isEmpty then "Side effects"
-      else if undone == 0 then s"Side effects (${d.sideEffects.size})"
-      else s"Side effects (${d.sideEffects.size}, $undone undone)"
-    val running = d.job.status == JobStatus.Running
+  // The job without what changes all the time while it runs (progress, used CPU).
+  private def steady(job: Job): Job = job.copy(updatedAt = 0L, progress = 0, usage = None)
+
+  private def body(d: Signal[JobDetails], queues: Signal[List[QueueInfo]]): HtmlElement =
+    // Each part is drawn again only when its own data changes.
+    def part[K](key: JobDetails => K)(draw: K => HtmlElement): Modifier[HtmlElement] =
+      child <-- d.map(key).distinct.map(draw)
     div(
       JobHeader.facts(d),
       // A bar only says something for jobs that report progress (as in the jobs table).
-      Option.when(running || d.job.progress > 0)(ProgressBar.view(d.job.progress)),
-      FamilyView.view(d.job, d.children),
-      RetryView.view(d.job, queue),
+      child.maybe <-- d.map(x => x.job.status == JobStatus.Running || x.job.progress > 0).distinct.map(show =>
+        Option.when(show)(ProgressBar.view(d.map(_.job.progress).distinct))),
+      part(x => (steady(x.job), x.children))((job, kids) => FamilyView.view(job, kids)),
+      child <-- d.map(x => (steady(x.job), x.job.queue)).distinct
+        .combineWith(queues.map(_.map(_.config)).distinct)
+        .map((job, q, qs) => RetryView.view(job, qs.find(_.name == q))),
       sectionTag(
-        h2(effectsTitle),
+        h2(text <-- d.map { x =>
+          val undone = x.sideEffects.count(_.undo == UndoStatus.Undone)
+          if x.sideEffects.isEmpty then "Side effects"
+          else if undone == 0 then s"Side effects (${x.sideEffects.size})"
+          else s"Side effects (${x.sideEffects.size}, $undone undone)"
+        }),
         p(cls := "muted small", "Every HTTP call and SQL query the job made, and whether it was undone."),
-        SideEffectsView.view(d.sideEffects, running)
+        part(x => (x.sideEffects, x.job.status == JobStatus.Running))((effects, running) =>
+          SideEffectsView.view(effects, running))
       ),
       sectionTag(
-        h2(s"Timeline (${Format.plural(d.timeline.size, "event")})"),
+        h2(text <-- d.map(x => s"Timeline (${Format.plural(x.timeline.size, "event")})")),
         p(cls := "muted small", s"Clock times are in your time zone, ${TimeZones.local}."),
-        TimelineView.view(d.timeline)
+        part(_.timeline)(TimelineView.view)
       )
+    )
+
+  // Looks for the job in the other projects, so a link from another project still leads to it.
+  private def elsewhere(jobId: String): HtmlElement =
+    val found: EventStream[List[String]] = ServerApi.org.flatMapSwitch {
+      case Left(_) => EventStream.fromValue(Nil)
+      case Right(o) =>
+        val others = o.projects.map(_.name).filterNot(_ == Project.current)
+        if others.isEmpty then EventStream.fromValue(Nil)
+        else EventStream.combineSeq(others.map(p => ServerApi.jobIn(p, jobId).map(r => Option.when(r.isRight)(p))))
+          .map(_.flatten.toList)
+    }
+    div(
+      aria.live := "polite",
+      child <-- found.map {
+        case Nil => emptyNode
+        case projects =>
+          div(cls := "notice", role := "status",
+            "This job is in project ", projects.map(p =>
+              a(href := Page.address(Page.JobDetail(jobId), p), cls := "button", s"Open it in $p")))
+      }
     )

@@ -16,76 +16,91 @@ object ProjectsPage:
     val reload  = () => reloads.emit(())
     div(
       cls := "projects-page",
-      child <-- Loaded.view(org) { o =>
+      // Updated in place every 10 s: rows are keyed by project, so an open queue editor and
+      // the focus stay. The new project form is outside, so what is typed there stays too.
+      child <-- Loaded.live(org) { o =>
         div(
           div(
             cls := "pj-head",
             div(
-              h1(o.title),
-              p(cls := "lead", s"Organization ${o.name}, ${if o.cluster then "a cluster" else "a single server"}. " +
-                "Every project has its own queues, workers, memory, jobs, topics and backups" +
-                (if o.cluster then ", and its own leader node. " else ". ") +
-                "The job handlers are the server's code and every project can use them.")
+              h1("Projects"),
+              p(cls := "lead", text <-- o.map(x =>
+                s"Organization ${x.title}${if x.title == x.name then "" else s" (${x.name})"}, " +
+                  s"${if x.cluster then "a cluster" else "a single server"}. " +
+                  "Every project has its own queues, workers, memory, jobs, topics and backups" +
+                  (if x.cluster then ", and its own leader node. " else ". ") +
+                  "The job handlers are the server's code and every project can use them."))
             ),
             div(cls := "pj-current", span(cls := "muted small", "This dashboard shows"), strong(Project.current))
           ),
           sectionTag(
             cls := "card pj-org",
-            div(cls := "pj-org-head", div(h2("Projects"), span(cls := "pill", Format.plural(o.projects.size, "project")))),
-            div(cls := "pj-projects", o.projects.map(p => projectRow(p, reload)))
-          ),
-          div(cls := "pj-forms one", newProjectForm(reload))
+            div(cls := "pj-org-head", div(h2("Projects"),
+              span(cls := "pill", text <-- o.map(x => Format.plural(x.projects.size, "project"))))),
+            div(cls := "pj-projects", children <-- o.map(_.projects).split(_.name)((name, _, p) => projectRow(name, p, reload)))
+          )
         )
-      }
+      },
+      div(cls := "pj-forms one", newProjectForm(reload))
     )
 
-  private def projectRow(p: ProjectInfo, reload: () => Unit): HtmlElement =
+  private def projectRow(name: String, info: Signal[ProjectInfo], reload: () => Unit): HtmlElement =
     val editing = Var(false)
-    val here    = p.name == Project.current
+    val here    = name == Project.current
+    var latest  = Option.empty[ProjectInfo] // for the remove prompt's job count
     div(
       cls := "pj-project",
       cls("current") := here,
+      info --> (p => latest = Some(p)),
       div(
         cls := "pj-project-main",
         div(
           cls := "pj-name",
-          strong(p.title),
-          span(cls := "muted mono small", p.name),
+          strong(text <-- info.map(_.title)),
+          span(cls := "muted mono small", name),
           Option.when(here)(span(cls := "pj-badge", "shown now")),
-          Option.when(p.builtIn)(span(cls := "pj-badge plain", "queues from the server's code")),
-          p.leader.map(n => span(cls := "pj-badge plain", s"leader: $n"))
+          child.maybe <-- info.map(p => Option.when(p.builtIn)(span(cls := "pj-badge plain", "queues from the server's code"))),
+          child.maybe <-- info.map(_.leader.map(n => span(cls := "pj-badge plain", s"leader: $n")))
         ),
         div(
           cls := "pj-stats",
-          stat(p.jobs, "jobs"), stat(p.unfinished, "unfinished"), stat(p.running, "running"),
-          stat(p.queues.size, if p.queues.size == 1 then "queue" else "queues")
+          stat(info.map(_.jobs), "jobs"), stat(info.map(_.unfinished), "unfinished"), stat(info.map(_.running), "running"),
+          stat(info.map(_.queues.size), info.map(n => if n.queues.size == 1 then "queue" else "queues"))
         ),
         div(
           cls := "pj-actions",
-          if here then span(cls := "muted small", "Open now")
-          else button(cls := "button primary", "Open", onClick --> (_ => Project.use(p.name))),
-          Option.when(!p.builtIn)(
-            button(cls := "button", child.text <-- editing.signal.map(if _ then "Close" else "Queues"),
-              onClick --> (_ => editing.update(!_)))),
-          Option.when(!p.builtIn)(
-            button(cls := "button danger-outline", "Remove", onClick.flatMap { _ =>
-              val typed = dom.window.prompt(
-                s"This removes project ${p.name} with all its ${p.jobs} jobs, its topics and its log. " +
-                  s"Type ${p.name} to remove it.", "")
-              if typed == p.name then ServerApi.deleteProject(p.name) else EventStream.empty
-            } --> {
-              case Left(error) => Toast.error(error)
-              case Right(ack)  => Toast.ok(ack.message); reload()
-            }))
+          // "Open" on every other project; this one is already shown.
+          if here then span(cls := "muted small", "Shown now")
+          else button(cls := "button primary", "Open", aria.label := s"Open project $name", onClick --> (_ => Project.use(name))),
+          child.maybe <-- info.map(_.builtIn).distinct.map(builtIn => Option.when(!builtIn)(
+            div(cls := "pj-actions",
+              button(cls := "button", child.text <-- editing.signal.map(if _ then "Close" else "Queues"),
+                onClick --> (_ => editing.update(!_))),
+              button(cls := "button danger-outline", "Remove", onClick.flatMap { _ =>
+                val jobs  = latest.fold(0)(_.jobs)
+                val typed = dom.window.prompt(
+                  s"This removes project $name with all its $jobs jobs, its topics and its log. " +
+                    s"Type $name to remove it.", "")
+                if typed == name then ServerApi.deleteProject(name) else EventStream.empty
+              } --> {
+                case Left(error) => Toast.error(error)
+                case Right(ack)  => Toast.ok(ack.message); reload()
+              }))
+          ))
         )
       ),
-      div(cls := "pj-queues", if p.queues.isEmpty then span(cls := "muted small", "No queues.")
-        else p.queues.map(q => span(cls := "pj-queue", q.name, span(cls := "muted", " " + QueueRow.summary(q))))),
-      child.maybe <-- editing.signal.map(open => Option.when(open)(queueEditor(p, reload)))
+      div(cls := "pj-queues", children <-- info.map(p =>
+        if p.queues.isEmpty then List(span(cls := "muted small", "No queues."))
+        else p.queues.map(q => span(cls := "pj-queue", q.name, span(cls := "muted", " " + QueueRow.summary(q)))))),
+      // The editor starts from the queues as they are when it opens.
+      child.maybe <-- editing.signal.distinct.withCurrentValueOf(info).map((open, p) =>
+        Option.when(open)(queueEditor(p, () => { editing.set(false); reload() })))
     )
 
-  private def stat(n: Int, label: String): HtmlElement =
-    div(cls := "pj-stat", strong(n.toString), span(label))
+  private def stat(n: Signal[Int], label: String): HtmlElement = stat(n, Val(label))
+
+  private def stat(n: Signal[Int], label: Signal[String]): HtmlElement =
+    div(cls := "pj-stat", strong(text <-- n.map(_.toString)), span(text <-- label))
 
   // A project's queues, changed together: saving restarts its workers.
   private def queueEditor(p: ProjectInfo, reload: () => Unit): HtmlElement =
@@ -222,7 +237,7 @@ object QueueRow:
                 onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then set(x, v) else x)))),
               span(cls := "muted small", unit))
           tbody(
-            cls := "pj-queue",
+            cls := "pj-queue-rows",
             tr(
               cell(r, _.name, (x, v) => x.copy(name = v), "queue name", "text", "Queue"),
               cell(r, _.lanes, (x, v) => x.copy(lanes = v), "lanes", "number", "Lanes"),

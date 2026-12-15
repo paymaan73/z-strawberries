@@ -32,7 +32,19 @@ final class WhenPicker(choices: List[When], start: When, zoneAtStart: String = T
       case When.Later => seconds.map(s => RescheduleRequest(delaySeconds = Some(s)))
       case When.Every => seconds.map(s => RescheduleRequest(everySeconds = Some(s)))
       case When.Cron  => Either.cond(text.nonEmpty, RescheduleRequest(cron = Some(text), timeZone = tz), "Type a cron line.")
-      case When.At    => Either.cond(text.nonEmpty, RescheduleRequest(runAtLocal = Some(text), timeZone = tz), "Choose a date and time.")
+      case When.At    =>
+        for
+          _ <- Either.cond(text.nonEmpty, (), "Choose a date and time.")
+          // The server refuses a time in the past (a mistyped year would run the job at
+          // once); say so here already when the time is in this browser's zone.
+          _ <- Either.cond(!(zone.now() == TimeZones.local && inThePast(text)), (),
+                 "This time is in the past. To run the job now, choose Now (or Run now).")
+        yield RescheduleRequest(runAtLocal = Some(text), timeZone = tz)
+
+  // A datetime-local value ("2026-12-31T09:30") is read by the browser in its own zone.
+  private def inThePast(local: String): Boolean =
+    val at = new scala.scalajs.js.Date(local).getTime()
+    !at.isNaN && at < scala.scalajs.js.Date.now() - 60000
 
   private def choice(w: When): HtmlElement =
     val text = w match
