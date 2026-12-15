@@ -66,6 +66,25 @@ and answers with `batchId`. The callback job gets `batch_id`, `batch_total`,
 `batch_succeeded` and `batch_failed` added to its payload and is enqueued once (idempotency
 key `batch:<id>:done`). `GET /jobs?batch=ID` lists the jobs of a batch.
 
+## Resource use
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/usage?limit=10&running=false&queue=emails` | The jobs that used the most CPU (`cpu`) and the most memory (`memory`), biggest first. Each row: `id`, `queue`, `handler`, `status`, `running`, `cpuMillis`, `allocatedBytes`, `peakRssBytes`, `memoryBytes`, `updatedAt`. Also `running` (jobs measured now), `measured` and `jvmMeasured` | |
+
+How it is measured:
+
+- **Scala handlers** share the server's JVM, so the operating system can not tell them
+  apart. A ZIO supervisor reads the thread's CPU time and allocated bytes each time a fiber
+  of the job starts running on a thread, and adds the difference when it leaves. Fibers the
+  handler forks count for the same job. `memoryBytes` is the memory the job **allocated**
+  (the garbage collector frees it again): a job that allocates much is the one that makes
+  the heap and the GC busy.
+- **Script workers** are processes: their CPU time and resident memory (with the programs
+  they start) are sampled five times a second, and `memoryBytes` is the **peak**.
+- A running job shows what it used so far. When it ends, its numbers are saved on the job
+  as `usage` (`cpuMillis`, `allocatedBytes`, `peakRssBytes`) and stay in the list.
+
 ## Queue limits
 
 A queue (in a project's `queues`, or the server's setup) takes three optional limits:

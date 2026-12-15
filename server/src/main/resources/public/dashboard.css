@@ -846,3 +846,20 @@ td.nowrap, td .kind-tag { white-space: nowrap; overflow-wrap: normal; }
 .pj-qtable .pj-limit { display: flex; align-items: center; gap: 6px; font-weight: normal; margin: 0; }
 .pj-limit-name { font-size: 0.85rem; color: var(--muted, #555); white-space: nowrap; }
 .pj-qtable .pj-limit input { width: 90px; flex: none; }
+
+/* Usage: the jobs that used the most CPU and memory, two lists side by side. */
+.notice.warn { background: #FFF6E0; border-color: #F3DDA4; color: #6B4A00; }
+.usage-toggle { display: flex; align-items: center; gap: 8px; height: 36px; margin-bottom: 14px; cursor: pointer;
+  font-weight: 600; font-size: 13px; }
+.usage-toggle input { min-width: 0; width: 18px; height: 18px; margin: 0; }
+.usage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.usage-grid > * { min-width: 0; }
+.usage-panel h2 { margin: 0; }
+.usage-panel .usage-none { margin: 10px 0 0; }
+.usage-table td .clip { max-width: 140px; }
+.usage-cell { min-width: 120px; }
+.usage-value { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.usage-bar.progress { height: 6px; width: 100%; margin-top: 4px; }
+.usage-live { font-size: 11px; font-weight: 600; color: var(--status-color, #2F64C8); border: 1px solid currentColor;
+  border-radius: 999px; padding: 0 6px; }
+@media (max-width: 1000px) { .usage-grid { grid-template-columns: 1fr; } }

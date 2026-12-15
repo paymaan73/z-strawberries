@@ -17,7 +17,7 @@ import zstrawberries.store.LogStore
 object Main extends ZIOAppDefault:
   val config = AppConfig.fromEnv
 
-  override val bootstrap = Logging.layer(config.logLevel)
+  override val bootstrap = Logging.layer(config.logLevel) ++ zstrawberries.engine.ResourceUse.layer
 
   // The routes every node serves itself: docs, dashboard files and the demo's fake services.
   private def localRoutes(fake: FakeWorld) =

@@ -42,6 +42,9 @@ object Cli:
       |  batch ID                                    one batch: its jobs by status, its callback
       |  batch retry ID                              run its unsuccessful jobs again
       |  scheduled                                   jobs waiting for their time
+      |  top [--limit N] [--running] [--queue Q] [--by cpu|memory]
+      |                                              jobs that used the most CPU and memory
+      |                                              (running ones so far); both lists unless --by
       |
       |Server
       |  queues                                      queues, lanes and job counts
@@ -263,6 +266,19 @@ object Cli:
       case "retry" :: id :: Nil => action(api, id, "retry", json)
       case "batches" :: Nil =>
         raw(api.get("/batches"))(t => api.as[List[BatchInfo]](t).map(View.batches))
+      case "top" :: Nil =>
+        for
+          by    <- o.get("by").map(_.toLowerCase) match
+                     case None | Some("cpu" | "memory") => ZIO.succeed(o.get("by").map(_.toLowerCase))
+                     case Some(other) => ZIO.fail(CliError(s"--by is cpu or memory, not '$other'", 2))
+          limit <- number(o, "limit")
+          _     <- ZIO.when(limit.exists(_ < 1))(ZIO.fail(CliError("--limit must be at least 1", 2)))
+          query  = List("limit" -> limit.map(_.toString), "queue" -> o.get("queue").map(enc),
+                     "running" -> Option.when(flags.contains("running"))("true"))
+                     .collect { case (k, Some(v)) => s"$k=$v" }
+          out   <- raw(api.get("/usage" + query.mkString("?", "&", "").stripSuffix("?")))(t =>
+                     api.as[TopUsage](t).map(View.top(_, by, flags.contains("running"))))
+        yield out
       case "batch" :: "retry" :: id :: Nil =>
         raw(api.post(s"/batches/${enc(id)}/retry"))(t => api.as[RetryResult](t).map(View.retried))
       case "batch" :: id :: Nil =>
@@ -560,7 +576,7 @@ object Cli:
     }.map(_.toMap)
 
   // --name value options, --json style flags, and the remaining words.
-  private val flagNames = Set("json", "yes")
+  private val flagNames = Set("json", "yes", "running")
   private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
     o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
 

@@ -49,6 +49,7 @@ object App:
       case Page.Migrate       => MigratePage.view
       case Page.Batches       => BatchesPage.view
       case Page.Batch(id)     => BatchPage.view(id)
+      case Page.Usage         => UsagePage.view
 
   private def title(page: Page): String =
     page match
@@ -69,3 +70,4 @@ object App:
       case Page.Migrate        => "Copy jobs"
       case Page.Batches        => "Batches"
       case Page.Batch(id)      => s"Batch $id"
+      case Page.Usage          => "Usage"
