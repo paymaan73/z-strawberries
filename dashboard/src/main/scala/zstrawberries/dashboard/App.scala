@@ -2,10 +2,17 @@
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
+import org.scalajs.dom
 
 object App:
   def view: HtmlElement =
     div(
+      // The first stop of the Tab key: straight to the page, past the header's links.
+      a(cls := "skip-link", href := "#main", "Skip to the page",
+        onClick.preventDefault --> (_ => Option(dom.document.getElementById("main"))
+          .foreach(_.asInstanceOf[dom.HTMLElement].focus()))),
+      // The browser tab and the history say which page this is.
+      Router.page --> (page => dom.document.title = s"${title(page)} - z-strawberries"),
       Header.view,
       // While the live connection is lost, say so on every page; it goes when it is back.
       child.maybe <-- LiveEvents.connected.signal.map(state => Option.when(state.contains(false))(
@@ -13,7 +20,7 @@ object App:
           strong("Offline. "), "The server can not be reached; trying again. The numbers on this page may be old.")
       )),
       // After a 401 the sign-in form replaces the page, so the page stops calling the server.
-      mainTag(cls := "page", child <-- Router.page.combineWith(Auth.needed.signal).map {
+      mainTag(cls := "page", idAttr := "main", tabIndex := -1, child <-- Router.page.combineWith(Auth.needed.signal).map {
         case (_, true)     => Auth.view
         case (page, false) => render(page)
       }),
@@ -37,3 +44,19 @@ object App:
       case Page.Workers       => WorkersPage.view
       case Page.Import(h, q)  => ImportPage.view(h, q)
       case Page.Migrate       => MigratePage.view
+
+  private def title(page: Page): String =
+    page match
+      case Page.Overview       => "Overview"
+      case Page.Jobs(_, _)     => "Jobs"
+      case Page.JobDetail(id)  => s"Job ${Format.shortId(id)}"
+      case Page.Topics         => "Topics"
+      case Page.TopicDetail(n) => s"Topic $n"
+      case Page.Scheduled      => "Scheduled"
+      case Page.Enqueue        => "New job"
+      case Page.Console        => "Console"
+      case Page.Backups        => "Backup"
+      case Page.Projects       => "Projects"
+      case Page.Workers        => "Workers"
+      case Page.Import(_, _)   => "Import jobs"
+      case Page.Migrate        => "Copy jobs"

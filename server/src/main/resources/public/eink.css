@@ -1,29 +1,26 @@
-/* The look of the dashboard: a color E Ink monitor. Paper and ink, high contrast, flat (no
-   shadows, gradients or motion, which E Ink shows badly), sharp lines, and a few muted inks
-   that carry meaning: green for succeeded, red for failed, blue for running, teal for
-   scheduled, ochre for waiting. dashboard.css has the layout; this file the look.
-   html:root outranks the :root of dashboard.css, so these colors win. */
+/* The look of the dashboard: an E Ink monitor. Paper and ink, high contrast, flat (no
+   shadows, gradients or motion, which E Ink shows badly), sharp lines, and a few muted
+   inks that carry meaning (see Meaning colors at the end). A job's status is also told
+   apart by its words and by the shape of its badge: failed is solid black, running solid dark grey, succeeded framed,
+   scheduled dashed, waiting light grey. dashboard.css has the layout; this file the look.
+   html:root outranks the :root of dashboard.css, so these values win. */
 html:root {
-  --paper: #F2F0EA;
-  --sheet: #FAF9F5;
+  --paper: #F2F2F2;
+  --sheet: #FAFAFA;
   --ink: #141414;
-  --ink-2: #3C3C3A;
-  --rule: #9E9B93;
-  --rule-soft: #CFCCC3;
-  --tint: #E6E3DA;
-  --e-red: #A3352B;    --e-red-bg: #EBD3CD;
-  --e-green: #2E6B34;  --e-green-bg: #D4E3CF;
-  --e-blue: #2D4F86;   --e-blue-bg: #D3DBE8;
-  --e-teal: #23646B;   --e-teal-bg: #CFE0E0;
-  --e-ochre: #7A5A12;  --e-ochre-bg: #EADFC3;
-  --e-violet: #5B4789; --e-violet-bg: #DCD6E8;
-  --e-brown: #7A4A22;  --e-brown-bg: #E6D9CB;
+  --ink-2: #3C3C3C;
+  --rule: #9E9E9E;
+  --rule-soft: #CFCFCF;
+  --tint: #E6E6E6;
+  --grey-dark: #3C3C3C;
+  --grey-mid: #6E6E6E;
+  --grey-light: #B4B4B4;
 
   --red: var(--ink);
   --red-dark: var(--ink);
   --cream: var(--tint);
   --pale: var(--rule);
-  --green: var(--e-green);
+  --green: var(--ink-2);
   --bg: var(--paper);
   --text: var(--ink);
   --muted: var(--ink-2);
@@ -38,27 +35,35 @@ html *, html *::before, html *::after {
   transition: none !important;
   animation: none !important;
 }
-/* The one exception: the strawberry in the header slowly fades out and in while live updates
-   work, like a breathing status light. Grey and still when the server is out of reach. */
-html .brand img.live { animation: eink-breathe 3.2s ease-in-out infinite !important; filter: none; }
-html .brand img.offline { filter: grayscale(1) contrast(1.2); opacity: .5; }
+/* The one exception: the strawberry in the header (in greys) slowly fades out and in while
+   live updates work, like a breathing status light. Paler and still when the server is out
+   of reach. */
+html .brand img.live { animation: eink-breathe 3.2s ease-in-out infinite !important; filter: grayscale(1) contrast(1.2); }
+html .brand img, html .brand img.offline { filter: grayscale(1) contrast(1.2); }
+html .brand img.offline { opacity: .5; }
 @keyframes eink-breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: .25; }
 }
 html a.tile:hover, html a.card:hover, html .bk-scope:hover { transform: none; }
 
-/* Type: darker and a little heavier, so it reads like print. Headings in a book face. */
+/* Type: darker and a little heavier, so it reads like print. Headings in a book face;
+   badges in a heading keep the plain face of all other badges. */
 html body { background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased; }
 html h1, html h2, html h3, html .stat strong, html .tile strong {
   font-family: "Iowan Old Style", "Charter", "Georgia", "Times New Roman", serif;
   letter-spacing: -0.005em;
 }
+html h1 .badge, html h1 .lang-badge, html h1 .pill {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  letter-spacing: normal;
+}
 html h1 { font-size: 27px; font-weight: 700; }
 html .lead, html .muted, html small { color: var(--ink-2); }
 html a { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 html a.card, html a.tile, html .top nav a, html .brand, html a.button,
-html .bk-scope, html .pj-project a { text-decoration: none; }
+html .bk-scope, html .pj-project a, html .skip-link { text-decoration: none; }
+html .error-text { color: var(--ink); font-weight: 600; }
 
 /* Surfaces: sheets of paper with a dark hairline, square-ish corners. */
 html .card, html .tile, html .bk-summary, html .bk-file, html .bk-stats > div,
@@ -73,33 +78,42 @@ html .bk-scope.everything { background: var(--sheet) !important; }
 html .bk-scope.selected, html .pj-project.current {
   border: 2px solid var(--ink) !important; background: var(--tint) !important;
 }
-html table { background: var(--sheet); border-color: var(--rule); }
+html .bk-check { border-color: var(--rule); }
+html .bk-scope.selected .bk-check { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
+html table { background: var(--sheet); border-color: var(--rule); border-radius: 4px; }
 html th { background: var(--tint) !important; color: var(--ink); border-bottom: 1px solid var(--ink); }
 html td { border-color: var(--rule-soft); }
 html tr.clickable:hover td, html .bk-choose tbody tr:hover td { background: var(--tint) !important; }
 html .bk-choose tr.selected td { background: var(--tint) !important; font-weight: 600; }
+html .empty { background: var(--sheet); border: 1px dashed var(--rule); border-radius: 4px; color: var(--ink-2); }
+html .stack-table tr { border-color: var(--rule-soft); }
 
 /* Header: a printed masthead. */
 html .top { background: var(--sheet); border-bottom: 2px solid var(--ink); }
 html .top nav a { border-radius: 3px; }
 html .top nav a.active { background: var(--ink); color: var(--sheet); }
 html .top nav a:hover { background: var(--tint); }
+html .top nav a.active:hover { background: var(--ink); }
+html .top .new-job.active { outline: 2px solid var(--ink); outline-offset: 2px; }
 html .project-switch { background: var(--sheet); border: 1px solid var(--ink); border-radius: 4px; }
 html .project-manage { border-left-color: var(--rule); }
+html .skip-link { background: var(--sheet); color: var(--ink); border: 2px solid var(--ink); border-radius: 4px; }
 
-/* Buttons: ink on paper; the main action is solid ink. */
+/* Buttons: ink on paper; the main action is solid ink. A button that removes something
+   has a heavier frame. */
 html .button { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); border-radius: 3px; }
 html .button:hover:not(:disabled) { background: var(--tint); }
-html .button.primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
-html .button.primary:hover:not(:disabled) { background: #000; }
-html .button.danger { background: var(--e-red); border-color: var(--e-red); color: #FFF; }
-html .button.danger-outline { background: var(--sheet); color: var(--e-red); border-color: var(--e-red); }
-html .button.danger-outline:hover { background: var(--e-red-bg); }
+html .button.primary, html .button.danger { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+html .button.primary:hover:not(:disabled), html .button.danger:hover:not(:disabled) { background: #000; }
+html .button.danger-outline { background: var(--sheet); color: var(--ink); border: 2px solid var(--ink); }
+html .button.danger-outline:not(.tiny) { padding: 6px 15px; }
+html .button.tiny.danger-outline { padding: 1px 9px; }
+html .button.danger-outline:hover:not(:disabled) { background: var(--tint); }
 html .button.link { border: none; background: none; color: var(--ink); text-decoration: underline; }
 html .button:disabled { opacity: .45; }
 
-/* Inputs: underlined fields on paper; focus is a solid ink frame, easy to see. */
-html input, html select, html textarea {
+/* Inputs: framed fields on paper; focus is a solid ink frame, easy to see. */
+html input, html select, html textarea, html select.zone {
   background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; color: var(--ink);
 }
 html input:focus, html select:focus, html textarea:focus,
@@ -107,8 +121,160 @@ html .button:focus-visible, html a:focus-visible {
   outline: 2px solid var(--ink); outline-offset: 1px; border-color: var(--ink);
 }
 html input[type=radio], html input[type=checkbox] { accent-color: var(--ink); }
+html [aria-invalid=true], html .invalid input, html .invalid select { border: 2px solid var(--ink); }
 
-/* Status inks: the only color, and it means something. */
+/* Status greys, from dark to light; bars, swatches and tiles use them. */
+html .status-failed      { --status-color: var(--ink);        --status-bg: var(--ink); }
+html .status-running     { --status-color: var(--grey-dark);  --status-bg: var(--grey-dark); }
+html .status-stopped     { --status-color: #555555;           --status-bg: var(--rule-soft); }
+html .status-interrupted { --status-color: #555555;           --status-bg: var(--rule-soft); }
+html .status-dropped     { --status-color: #5A5A5A;           --status-bg: var(--tint); }
+html .status-scheduled   { --status-color: var(--grey-mid);   --status-bg: var(--sheet); }
+html .status-waiting     { --status-color: #8A8A8A;           --status-bg: var(--tint); }
+html .status-enqueued    { --status-color: #8A8A8A;           --status-bg: var(--tint); }
+html .status-succeeded   { --status-color: var(--grey-light); --status-bg: var(--sheet); }
+html .status-cancelled   { --status-color: #C8C8C8;           --status-bg: var(--tint); }
+html .undo-notneeded     { --status-color: var(--ink-2);      --status-bg: var(--tint); }
+html .undo-pending       { --status-color: var(--ink-2);      --status-bg: var(--sheet); }
+html .undo-undone        { --status-color: var(--grey-dark);  --status-bg: var(--grey-dark); }
+html .undo-undofailed    { --status-color: var(--ink);        --status-bg: var(--ink); }
+
+/* Badges: ink words; the shape tells the status at a glance. */
+html .badge { color: var(--ink); background: var(--status-bg); border: 1px solid var(--rule-soft); border-radius: 3px; }
+html .badge.status-failed, html .badge.status-running,
+html .badge.undo-undone, html .badge.undo-undofailed { color: var(--sheet); border-color: var(--status-bg); }
+html .badge.status-succeeded { border: 1px solid var(--ink); }
+html .badge.status-scheduled, html .badge.undo-pending { border: 1px dashed var(--ink); }
+html .badge.status-stopped, html .badge.status-interrupted { border: 1px solid var(--ink-2); }
+html .badge.status-cancelled, html .badge.status-dropped { color: var(--ink-2); border-style: dotted; border-color: var(--ink-2); }
+
+/* Pills, tags and tints: paper tones. */
+html .pill, html .kv, html .pj-badge.plain, html .bk-step-n, html .kind-tag, html .lang-badge,
+html .kind-tag.kind-http, html .kind-tag.kind-sql {
+  background: var(--tint); color: var(--ink); border: 1px solid var(--rule-soft); border-radius: 3px;
+}
+html .pj-badge { background: var(--ink); color: var(--sheet); border-radius: 3px; }
+html .bk-diff { border-radius: 3px; }
+html .bk-diff.up { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }
+html .bk-diff.down { background: var(--ink); color: var(--sheet); }
+
+/* Notices and messages: framed paper; an error has a heavy black edge. */
+html .message, html .notice, html .bk-callout { border-radius: 4px; }
+html .message.error, html .notice.bad, html .bk-callout.error {
+  background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); border-left-width: 5px;
+}
+html .bk-callout.warn { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }
+html .bk-callout svg, html .bk-callout.warn svg { color: var(--ink); }
+html .bk-done { background: var(--sheet); border: 2px solid var(--ink); border-radius: 4px; }
+html .retry-grid tr.matched td { background: var(--tint); font-weight: 600; }
+html .toast { border: 2px solid var(--ink); border-radius: 4px; }
+
+/* Bars and meters: flat grey fills, darker for more. */
+html .progress, html .meter, html .bk-mini-bar, html .bk-bar, html .lane-bar {
+  background: var(--tint); border: 1px solid var(--rule); border-radius: 2px;
+}
+html .progress-fill { background: var(--ink-2); }
+html .lane-fill { background: var(--ink-2); }
+html .meter-fill { background: var(--grey-mid); border-radius: 0; }
+html .meter.mid .meter-fill { background: var(--grey-dark); }
+html .meter.high .meter-fill { background: var(--ink); }
+html .health .dot, html .server-now .dot { background: var(--ink); }
+
+/* The timeline's dots: black for failures, dark for reverts and retries, light for the rest. */
+html .kind-bad    { --dot: var(--ink); }
+html .kind-revert { --dot: var(--grey-dark); }
+html .kind-warn   { --dot: var(--grey-dark); }
+html .kind-good   { --dot: var(--grey-mid); }
+html .kind-effect { --dot: var(--rule-soft); }
+html .kind-info   { --dot: var(--grey-light); }
+
+/* Charts: an ink line on paper, the second series dotted. */
+html .chart .line { stroke: var(--ink); stroke-width: 1.4; }
+html .chart .line.faint { stroke: var(--rule); }
+html .chart .area { fill: none; }
+
+/* Drop zone and icons. */
+html .bk-drop { background: var(--sheet); border: 2px dashed var(--ink-2); border-radius: 4px; }
+html .bk-drop:hover, html .bk-drop.dragging { background: var(--tint); border-color: var(--ink); }
+html .bk-drop-icon, html .bk-icon, html .bk-icon.ok { background: var(--tint); color: var(--ink); border-radius: 4px; }
+html .bk-file-icon { color: var(--ink); }
+
+/* The console stays a terminal, in E Ink's dark mode: light greys on near black. A failed
+   command is bold white; job ids are underlined. */
+html .console { background: #1A1A1A; color: #EBEBEB; border: 1px solid var(--ink); border-radius: 4px; }
+html .console-sign { color: #FFFFFF; }
+html .console-line, html .console-welcome strong { color: #FFFFFF; }
+html .console-welcome, html .console-busy, html .console-note, html .console-hint { color: #B0B0B0; }
+html .console-output { color: #EBEBEB; }
+html .console-output.failed { color: #FFFFFF; font-weight: 700; }
+html .console-id { color: #FFFFFF; text-decoration: underline; }
+html .console-prompt { border-top-color: #4A4A4A; }
+
+/* Segmented filters: the chosen one is solid ink. */
+html .segmented { border: 1px solid var(--ink); border-radius: 4px; }
+html .seg { background: var(--sheet); color: var(--ink); border-right: 1px solid var(--ink); }
+html .segmented .seg { border-color: var(--ink); }
+html .seg.on { background: var(--ink); color: var(--sheet); }
+
+/* Focus: one solid ink ring for everything that can be reached with Tab. Inside the dark
+   console it is light; on segmented buttons it sits inside, so it is not cut off. */
+html :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+html .seg:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+html .top nav a:focus-visible { outline-offset: -2px; }
+html .console :focus-visible { outline-color: #EBEBEB; }
+html .console-input:focus, html .console-input:focus-visible { outline: none; border: 0; }
+html .console-input::placeholder { color: #9A9A9A; }
+html .page:focus { outline: none; }
+
+/* Disabled buttons: grey, but still readable. */
+html .button:disabled, html .button.primary:disabled, html .button.danger:disabled {
+  opacity: 1; color: #5E5E5E; background: var(--tint); border-color: var(--rule);
+}
+
+/* Notices, toasts, loading and error states. */
+html .message.ok { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }
+html .toast.ok { background: var(--ink); color: var(--sheet); }
+html .toast.error { background: var(--sheet); color: var(--ink); border-left-width: 6px; }
+html .offline-banner { background: var(--tint); color: var(--ink); border-bottom: 2px solid var(--ink); }
+html .skeleton { background: var(--tint); border: 1px dashed var(--rule); border-radius: 4px; }
+html .error-state { background: var(--sheet); border: 1px solid var(--ink); border-left-width: 5px; border-radius: 4px; }
+html .error-state .error-title { color: var(--ink); }
+html .rule-row { border-color: var(--rule); border-radius: 4px; background: var(--sheet); }
+
+/* Workers and import. */
+html .runtime { background: var(--sheet); border: 1px solid var(--ink); border-radius: 3px; }
+html .runtime.missing { border: 1px dashed var(--rule); color: var(--ink-2); }
+html .worker-open { color: var(--ink); }
+html .worker-open:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+html .code-box { background: var(--sheet); border: 1px solid var(--ink); color: var(--ink); }
+html .use-it { background: var(--sheet); border: 1px solid var(--ink); border-radius: 4px; color: var(--ink); }
+html .notice { border: 1px solid var(--rule); }
+html .import-summary { border-left: 3px solid var(--ink); padding-left: 10px; }
+html .bk-stat { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; }
+
+/* Move jobs in from Sidekiq or Bull. */
+html .migrate-source { color: var(--ink); }
+html .migrate-source.selected { border: 2px solid var(--ink) !important; background: var(--tint) !important; }
+html .migrate-page .bk-done { background: var(--sheet); border: 2px solid var(--ink); }
+html .migrate-state input { accent-color: var(--ink); }
+html .migrate-help { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }
+
+/* Meaning colors. The only color in this theme, and each one means something: green
+   succeeded, red failed, blue running, teal scheduled, ochre waiting. Kept muted so a color
+   E Ink panel shows them, and on top of the shapes above so a grey panel still tells them
+   apart. */
+html:root {
+  --e-red: #A3352B;    --e-red-bg: #EBD3CD;
+  --e-green: #2E6B34;  --e-green-bg: #D4E3CF;
+  --e-blue: #2D4F86;   --e-blue-bg: #D3DBE8;
+  --e-teal: #23646B;   --e-teal-bg: #CFE0E0;
+  --e-ochre: #7A5A12;  --e-ochre-bg: #EADFC3;
+  --e-violet: #5B4789; --e-violet-bg: #DCD6E8;
+  --e-brown: #7A4A22;  --e-brown-bg: #E6D9CB;
+}
+html .button.danger { background: var(--e-red); border-color: var(--e-red); color: #FFF; }
+html .button.danger-outline { background: var(--sheet); color: var(--e-red); border-color: var(--e-red); }
+html .button.danger-outline:hover { background: var(--e-red-bg); }
 html .status-scheduled   { --status-color: var(--e-teal);   --status-bg: var(--e-teal-bg); }
 html .status-waiting     { --status-color: var(--e-ochre);  --status-bg: var(--e-ochre-bg); }
 html .status-enqueued    { --status-color: var(--e-brown);  --status-bg: var(--e-brown-bg); }
@@ -120,17 +286,8 @@ html .status-interrupted { --status-color: var(--e-violet); --status-bg: var(--e
 html .status-cancelled   { --status-color: #4A4A48;         --status-bg: #DEDCD5; }
 html .status-dropped     { --status-color: #2E2E2C;         --status-bg: #D3D0C7; }
 html .undo-undofailed    { --status-color: var(--e-red);    --status-bg: var(--e-red-bg); }
-html [class*="status-"] { border-radius: 3px; }
-
-/* Pills, badges and tints: paper tones, not pink. */
-html .pill, html .kv, html .pj-badge.plain, html .bk-step-n {
-  background: var(--tint); color: var(--ink); border: 1px solid var(--rule-soft); border-radius: 3px;
-}
-html .pj-badge { background: var(--ink); color: var(--sheet); border-radius: 3px; }
 html .bk-diff.up { background: var(--e-green-bg); color: var(--e-green); border-radius: 3px; }
 html .bk-diff.down { background: var(--e-red-bg); color: var(--e-red); border-radius: 3px; }
-
-/* Notices and messages. */
 html .message.error, html .notice.bad, html .bk-callout.error {
   background: var(--e-red-bg); color: var(--e-red); border: 1px solid var(--e-red);
 }
@@ -138,84 +295,20 @@ html .bk-callout.warn { background: var(--e-ochre-bg); color: #3D2C06; border: 1
 html .bk-callout.warn svg { color: var(--e-ochre); }
 html .bk-done { background: var(--e-green-bg); border: 1px solid var(--e-green); }
 html .retry-grid tr.matched td { background: var(--e-ochre-bg); }
-html .toast { border: 2px solid var(--ink); border-radius: 4px; }
-
-/* Bars and meters: flat ink fills. */
-html .progress, html .meter, html .bk-mini-bar, html .bk-bar, html .lane-bar {
-  background: var(--tint); border: 1px solid var(--rule); border-radius: 2px;
-}
 html .progress-fill { background: var(--e-blue); }
-html .lane-fill { background: var(--ink-2); }
 html .meter-fill { background: var(--e-green); border-radius: 0; }
 html .meter.mid .meter-fill { background: var(--e-ochre); }
 html .meter.high .meter-fill { background: var(--e-red); }
-
-/* Charts: an ink line on paper, the second series dotted. */
-html .chart .line { stroke: var(--ink); stroke-width: 1.4; }
-html .chart .line.faint { stroke: var(--rule); }
-html .chart .area { fill: rgba(20, 20, 20, 0.06); }
-
-/* Drop zone and icons. */
-html .bk-drop { background: var(--sheet); border: 2px dashed var(--ink-2); border-radius: 4px; }
-html .bk-drop:hover, html .bk-drop.dragging { background: var(--tint); border-color: var(--ink); }
-html .bk-drop-icon, html .bk-icon { background: var(--tint); color: var(--ink); border-radius: 4px; }
-
-/* The console stays a terminal, in E Ink's dark mode: light ink on near black. */
-html .console { background: #1A1A19; color: #ECEAE3; border: 1px solid var(--ink); border-radius: 4px; }
-
-/* Segmented filters: the chosen one is solid ink. */
-html .segmented { border: 1px solid var(--ink); border-radius: 4px; }
-html .seg { background: var(--sheet); color: var(--ink); border-right: 1px solid var(--ink); }
-html .seg.on { background: var(--ink); color: var(--sheet); }
-html .chart .area { fill: none; }
-
-/* Focus: one solid ink ring for everything that can be reached with Tab. Inside the dark
-   console it is light; on segmented buttons it sits inside, so it is not cut off. */
-html :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-html .seg:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
-html .top nav a:focus-visible { outline-offset: -2px; }
-html .console :focus-visible { outline-color: #ECEAE3; }
-html .console-input:focus, html .console-input:focus-visible { outline: none; border: 0; }
-html .console-input::placeholder { color: #9A958C; }
-
-/* Disabled buttons: grey, but still readable. */
-html .button:disabled, html .button.primary:disabled, html .button.danger:disabled {
-  opacity: 1; color: #5E5C57; background: var(--tint); border-color: var(--rule);
-}
-
-/* Notices, toasts, loading and error states. */
 html .message.ok { background: var(--e-green-bg); color: var(--e-green); border: 1px solid var(--e-green); }
 html .toast.ok { background: var(--e-green); color: var(--sheet); }
 html .toast.error { background: var(--e-red); color: #FFF; }
 html .offline-banner { background: var(--e-ochre-bg); color: #3D2C06; border-bottom: 2px solid var(--e-ochre); }
-html .skeleton { background: var(--tint); border: 1px dashed var(--rule); border-radius: 4px; }
 html .error-state { background: var(--sheet); border: 1px solid var(--e-red); border-left-width: 4px; border-radius: 4px; }
 html .error-state .error-title { color: var(--e-red); }
-html .rule-row { border-color: var(--rule); border-radius: 4px; background: var(--sheet); }
 html .undo-notneeded { --status-color: #4A4A48; --status-bg: #DEDCD5; }
 html .undo-undone { --status-color: var(--e-violet); --status-bg: var(--e-violet-bg); }
-
-/* Workers and import. */
-html .runtime { background: var(--sheet); border: 1px solid var(--ink); border-radius: 3px; }
-html .runtime.missing { border: 1px dashed var(--rule); color: var(--ink-2); }
-html .lang-badge { border-radius: 3px; background: var(--tint); color: var(--ink); }
 html .lang-javascript { background: var(--e-ochre-bg); color: var(--e-ochre); }
 html .lang-python { background: var(--e-blue-bg); color: var(--e-blue); }
 html .lang-ruby { background: var(--e-red-bg); color: var(--e-red); }
-html .worker-open { color: var(--ink); }
-html .worker-open:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-html .code-box { background: var(--sheet); border: 1px solid var(--ink); color: var(--ink); }
 html .use-it { background: var(--e-green-bg); border: 1px solid var(--e-green); border-radius: 4px; color: var(--ink); }
-html .notice { border: 1px solid var(--rule); border-radius: 4px; }
 html .notice.bad { border-color: var(--e-red); }
-html .import-summary { border-left: 3px solid var(--ink); padding-left: 10px; }
-html .bk-stat { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; }
-
-/* Move jobs in from Sidekiq or Bull: black and white only. */
-html .migrate-source { color: var(--ink); }
-html .migrate-source.selected { border: 2px solid var(--ink) !important; background: var(--tint) !important; box-shadow: none; }
-html .migrate-page .bk-callout.warn { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }
-html .migrate-page .bk-done { background: var(--sheet); border: 2px solid var(--ink); }
-html .migrate-page .message.error { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }
-html .migrate-state input { accent-color: var(--ink); }
-html .migrate-help { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }
