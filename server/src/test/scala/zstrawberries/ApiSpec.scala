@@ -77,6 +77,21 @@ object ApiSpec extends ZIOSpecDefault:
         )
       }.provide(Server.defaultWith(_.port(0)), Client.default)
     },
+    test("a body sent as a form (curl -d without a Content-Type) gets a plain JSON message") {
+      ZIO.scoped {
+        for
+          engine <- TestKit.engine(setup)
+          port   <- Server.install(ApiRoutes.routes(engine))
+          answer <- ZIO.serviceWithZIO[Client](c => ZIO.scoped(c.batched(
+                      Request.post(s"http://127.0.0.1:$port/jobs", Body.fromString("""{"queue":"q","handler":"wait"}"""))
+                        .addHeader(Header.ContentType(MediaType.application.`x-www-form-urlencoded`)))
+                      .flatMap(r => r.body.asString.map(r.status.code -> _))))
+        yield assertTrue(
+          answer._1 == 400,
+          answer._2 == """{"message":"send the body as JSON with Content-Type: application/json"}"""
+        )
+      }.provide(Server.defaultWith(_.port(0)), Client.default)
+    },
     test("enqueue answers with the stored job; deleting it while it runs is a 409") {
       for
         engine          <- TestKit.engine(setup)
@@ -115,6 +130,67 @@ object ApiSpec extends ZIOSpecDefault:
         info.waiting == 2,
         info.running == 1,
         info.counts == Map("Running" -> 1, "Enqueued" -> 2)
+      )
+    },
+    test("a request that can not be read answers the documented JSON error, not an HTML page") {
+      for
+        engine <- TestKit.engine(setup)
+        routes  = ApiRoutes.routes(engine)
+        asked   = List(
+                    post("/jobs", "{bad"),
+                    post("/jobs", """{"queue":"q"}"""),
+                    post("/jobs", """{"queue":"q","handler":"wait","payload":{"n":5}}"""),
+                    post("/jobs", """{"queue":"q","handler":"wait","delaySeconds":"soon"}"""),
+                    post("/jobs/retry", """{"statuses":["Bogus"]}"""),
+                    Request.get(URL.decode("/usage?limit=abc").toOption.get),
+                    Request.get(URL.decode("/usage?running=maybe").toOption.get)
+                  )
+        answers <- ZIO.foreach(asked)(call(routes, _))
+        messages = answers.map(_.body.fromJson[Map[String, String]].toOption.flatMap(_.get("message")))
+        script  <- call(routes, post("/scripts", """{"name":"x1","language":"python","code":"print(1)"}"""))
+      yield assertTrue(
+        answers.forall(_.code == 400),
+        messages.forall(_.isDefined),
+        messages(0).exists(_.startsWith("the body is not valid JSON")),
+        messages(1).contains("handler is missing"),
+        messages(2).contains("payload values are strings: 'n' is not (put numbers, true and false in quotes)"),
+        messages(3).contains("delaySeconds must be a whole number"),
+        messages(5).contains("limit must be a whole number, not 'abc'"),
+        messages(6).contains("running must be true or false, not 'maybe'"),
+        // the language is read in any case: here scripts are off, so 409 (not a 400 about the body)
+        script.code == 409
+      )
+    },
+    test("unknown filter values are errors, not an empty list") {
+      for
+        engine  <- TestKit.engine(setup)
+        routes   = ApiRoutes.routes(engine)
+        status  <- call(routes, Request.get(URL.decode("/jobs?status=Bogus").toOption.get))
+        queue   <- call(routes, Request.get(URL.decode("/jobs?queue=nope").toOption.get))
+        usageQ  <- call(routes, Request.get(URL.decode("/usage?queue=nope").toOption.get))
+        zero    <- call(routes, Request.get(URL.decode("/usage?limit=0").toOption.get))
+        good    <- call(routes, Request.get(URL.decode("/jobs?status=running&queue=q").toOption.get))
+      yield assertTrue(
+        status.code == 400, status.body.contains("unknown status 'Bogus' (Scheduled, Waiting, Enqueued"),
+        queue.code == 404, queue.body.contains("no queue named 'nope'"),
+        usageQ.code == 404,
+        zero.code == 400, zero.body.contains("limit must be at least 1"),
+        good.code == 200
+      )
+    },
+    test("GET /jobs pages with offset and finds jobs with q") {
+      for
+        engine <- TestKit.engine(Setup(List(queue("q")), List(JobHandler("noop", _ => ZIO.unit)), Nil))
+        routes  = ApiRoutes.routes(engine)
+        _      <- engine.jobs.enqueueMany(BulkEnqueue("q", "noop", (1 to 30).toList.map(i => Map("row" -> s"r$i"))))
+                    .mapError(e => RuntimeException(e.message))
+        all    <- call(routes, Request.get(URL.decode("/jobs?limit=100").toOption.get)).map(_.body.fromJson[List[Job]].toOption.get)
+        page2  <- call(routes, Request.get(URL.decode("/jobs?limit=10&offset=10").toOption.get)).map(_.body.fromJson[List[Job]].toOption.get)
+        found  <- call(routes, Request.get(URL.decode("/jobs?q=R17").toOption.get)).map(_.body.fromJson[List[Job]].toOption.get)
+      yield assertTrue(
+        all.size == 30,
+        page2.map(_.id) == all.slice(10, 20).map(_.id),
+        found.map(_.payload("row")) == List("r17")
       )
     },
     test("the OpenAPI document lists the endpoints") {

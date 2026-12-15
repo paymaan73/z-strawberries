@@ -13,6 +13,15 @@ object ProgressBar:
       strong(s"$percent%")
     )
 
+  /** The big bar, following the percent in place (a live page keeps its focus). */
+  def view(percent: Signal[Int]): HtmlElement =
+    div(
+      cls := "progress-row",
+      span(cls := "muted", "Progress"),
+      div(cls := "progress", div(cls := "progress-fill", width <-- percent.map(p => s"$p%"))),
+      strong(text <-- percent.map(p => s"$p%"))
+    )
+
   /** A thin bar for a table cell. */
   def small(percent: Int): HtmlElement =
     div(

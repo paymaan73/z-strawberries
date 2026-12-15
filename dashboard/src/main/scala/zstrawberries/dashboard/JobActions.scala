@@ -20,9 +20,11 @@ object JobActions:
     div(
       div(
         cls := "actions",
-        children <-- details.combineWith(busy.signal).map {
-          case (None, _)          => Nil
-          case (Some(d), working) => schedule(d.job, editing, changed) ++ buttons(d, working, clicks.writer)
+        // The buttons are drawn again only when other buttons apply (the status changed), not
+        // on every reload or while one works: a focused button keeps its focus.
+        children <-- details.distinctBy(_.map(d => (d.job.status, d.job.isRecurring))).map {
+          case None    => Nil
+          case Some(d) => schedule(d.job, details, editing, changed) ++ buttons(d, details, busy.signal, clicks.writer)
         }
       ),
       child <-- editing.signal.map(_.fold(emptyNode)(job =>
@@ -41,35 +43,42 @@ object JobActions:
       }
     )
 
-  // A scheduled job: give it a new time, or run it now.
-  private def schedule(job: Job, editing: Var[Option[Job]], changed: () => Unit): List[HtmlElement] =
-    if job.status != JobStatus.Scheduled then Nil
+  // A scheduled job: give it a new time, or run it now (the job as it is at the click).
+  private def schedule(first: Job, details: Signal[Option[JobDetails]], editing: Var[Option[Job]],
+      changed: () => Unit): List[HtmlElement] =
+    val job = details.map(_.map(_.job))
+    if first.status != JobStatus.Scheduled then Nil
     else
       List(
-        button(cls := "button primary", "Reschedule", onClick --> (_ => editing.set(Some(job)))),
-        button(cls := "button", "Run now", onClick --> (_ => RescheduleForm.runNow(job, _ => changed())))
+        button(cls := "button primary", "Reschedule",
+          onClick.compose(_.sample(job)) --> (j => editing.set(j))),
+        button(cls := "button", "Run now",
+          onClick.compose(_.sample(job)) --> (_.foreach(j => RescheduleForm.runNow(j, _ => changed()))))
       )
 
-  private def buttons(d: JobDetails, working: Boolean, clicks: Observer[Action]): List[HtmlElement] =
-    val running = d.job.status == JobStatus.Running
-    val effects = Format.plural(d.sideEffects.size, "side effect")
-    if running then
-      List(
-        button(cls := "button danger", disabled := working, onClick.mapTo(Action.Stop) --> clicks,
-          if working then "Working..." else "Stop and revert"),
-        button(cls := "button", disabled := working, onClick.mapTo(Action.Interrupt) --> clicks, "Interrupt"),
-        span(cls := "muted small hint",
-          s"Stop undoes its $effects, newest first. Interrupt keeps them.")
-      )
-    else
-      val again = JobsPage.retryable.contains(d.job.status) && !d.job.isRecurring
-      Option.when(again)(
-        button(cls := "button primary", disabled := working, onClick.mapTo(Action.RunAgain) --> clicks,
-          if working then "Working..." else "Run again")
-      ).toList ++ List(
-        button(cls := "button danger-outline", disabled := working, onClick.mapTo(Action.Delete) --> clicks,
-          if d.job.status == JobStatus.Scheduled then "Cancel and delete" else "Delete")
-      )
+  // `d` is the job when its status changed: it decides which buttons there are.
+  private def buttons(d: JobDetails, details: Signal[Option[JobDetails]], working: Signal[Boolean],
+      clicks: Observer[Action]): List[HtmlElement] =
+    {
+      val running = d.job.status == JobStatus.Running
+      if running then
+        List(
+          button(cls := "button danger", disabled <-- working, onClick.mapTo(Action.Stop) --> clicks,
+            child.text <-- working.map(if _ then "Working..." else "Stop and revert")),
+          button(cls := "button", disabled <-- working, onClick.mapTo(Action.Interrupt) --> clicks, "Interrupt"),
+          span(cls := "muted small hint", child.text <-- details.map(_.fold("")(x =>
+            s"Stop undoes its ${Format.plural(x.sideEffects.size, "side effect")}, newest first. Interrupt keeps them.")))
+        )
+      else
+        val again = JobsPage.retryable.contains(d.job.status) && !d.job.isRecurring
+        Option.when(again)(
+          button(cls := "button primary", disabled <-- working, onClick.mapTo(Action.RunAgain) --> clicks,
+            child.text <-- working.map(if _ then "Working..." else "Run again"))
+        ).toList ++ List(
+          button(cls := "button danger-outline", disabled <-- working, onClick.mapTo(Action.Delete) --> clicks,
+            if d.job.status == JobStatus.Scheduled then "Cancel and delete" else "Delete")
+        )
+    }
 
   private def question(action: Action, jobId: String): String =
     val id = Format.shortId(jobId)

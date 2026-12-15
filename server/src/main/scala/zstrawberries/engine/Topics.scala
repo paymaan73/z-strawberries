@@ -130,7 +130,8 @@ final class Topics private (
     for
       _ <- validName("subscriber", s.name)
       _ <- ZIO.when(queues.config(s.queue).isEmpty)(ZIO.fail(ApiError.NotFound(s"no queue named '${s.queue}'")))
-      _ <- ZIO.unless(handlerNames()(s.handler))(ZIO.fail(ApiError.NotFound(s"no handler named '${s.handler}'")))
+      // The same answers as POST /jobs: 404 for an unknown queue, 400 for an unknown handler.
+      _ <- ZIO.unless(handlerNames()(s.handler))(ZIO.fail(ApiError.BadRequest(s"no handler named '${s.handler}'")))
     yield ()
 
   private def unique(subs: List[SubscriberInfo]): IO[ApiError, Unit] =

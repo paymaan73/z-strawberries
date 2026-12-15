@@ -25,7 +25,8 @@ curl -s -X POST localhost:8080/jobs -H 'Content-Type: application/json' \
   -d '{"queue":"imports","handler":"import_users","payload":{"count":"8","delay_ms":"400"}}'
 ```
 
-Stop it while it runs. The rows it already wrote are deleted again:
+Stop it while it runs. The rows it already wrote are deleted again (and if you run it again,
+it writes every row again, because the steps of the stopped run were undone):
 
 ```bash
 curl -s -X POST localhost:8080/jobs/<id>/stop
@@ -152,8 +153,9 @@ z-strawberries enqueue emails send-welcome name=Sara email=sara@example.com
 The script gets the payload as JSON on stdin (and in `$ZS_PAYLOAD`), with `$ZS_JOB_ID`,
 `$ZS_QUEUE`, `$ZS_ATTEMPT` and `$ZS_CHECKPOINTS`, and the server's own environment (for API
 keys). It talks back with lines on stdout: `progress: N`, `checkpoint: key=value` (a retry
-gets them back) and `error_code: CODE`; every other line goes to the job's timeline. Exit
-code 0 is success. Stopping the job, or its timeout, kills the process. Scripts are stored in
+gets them back) and `error_code: CODE`; every other line goes to the job's timeline. Python
+and Ruby scripts run unbuffered, so progress shows while the script runs; in JavaScript use
+`console.log`, which writes at once. Exit code 0 is success. Stopping the job, or its timeout, kills the process. Scripts are stored in
 the project's log, replicated in a cluster and part of a backup.
 
 Scripts run code that API callers send, so the server runs them only with
@@ -204,9 +206,11 @@ z-strawberries batch retry batch-3f9a1c2e              # the 12 run again
 z-strawberries retry --queue campaign --code smtp_down  # counts them; add --yes to run them
 ```
 
-- **Rate limit.** `rateLimit: {"jobs": 100, "perSeconds": 60}` on a queue. A token bucket
-  shared by the queue's lanes: up to `jobs` start at once, then they start evenly. The limit
-  is on starts, not on how long jobs run.
+- **Rate limit.** `rateLimit: {"jobs": 100, "perSeconds": 60}` on a queue, shared by the
+  queue's lanes: in any 60 seconds, wherever the window starts, at most 100 jobs start. Up to
+  100 start at once; the next one waits until the first of them is 60 seconds old. The limit
+  is on starts, not on how long jobs run; a retry is a start too. Jobs held back count as waiting, and the queue
+  card (and `heldByRate` in `GET /queues`) says how many the limit holds.
 - **Memory.** `maxPayloadKb` refuses a bigger payload (`400`, before anything is stored).
   `memoryMb` is a budget for the payloads of the waiting jobs, measured as the size of their
   JSON. When it is used up, the queue's strategy decides: `BackPressure` makes the caller
@@ -221,7 +225,8 @@ z-strawberries retry --queue campaign --code smtp_down  # counts them; add --yes
   same batch.
 - **Running jobs again.** `POST /jobs/{id}/retry`, `POST /jobs/retry` with filters and
   `dryRun`, or `POST /batches/{id}/retry`. A job runs from its first attempt again and keeps
-  its saved steps. Recurring jobs are skipped: they run again by their schedule.
+  its saved steps, except a stopped job: stopping undid its side effects, so it does those
+  steps again. Recurring jobs are skipped: they run again by their schedule.
 
 ## Copying jobs in from Sidekiq, Bull or another system
 

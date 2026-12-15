@@ -14,48 +14,64 @@ object Endpoints:
   private val conflict   = HttpCodec.error[Conflict](Status.Conflict)
   private val rejected   = HttpCodec.error[Rejected](Status.TooManyRequests)
 
+  // A request the API can not read (bad JSON, a missing field, a number where text goes, a
+  // query value of the wrong type) gets the same JSON error as any other mistake, 400
+  // {"message": ...}, instead of zio-http's HTML page. Every endpoint is made with
+  // `endpoint`, so they all answer this way.
+  private val unreadable: HttpCodec[HttpCodecType.ResponseType, HttpCodecError] =
+    HttpCodec.error[BadRequest](Status.BadRequest)
+      .transform[HttpCodecError](b => HttpCodecError.CustomError("BadRequest", b.message))(e =>
+        BadRequest(RequestErrors.explain(e)))
+
+  private def endpoint[A](route: RoutePattern[A]) = Endpoint(route).outCodecError(unreadable)
+
   val enqueue =
-    Endpoint(Method.POST / "jobs")
+    endpoint(Method.POST / "jobs")
       .in[EnqueueRequest]
       .out[Job]
       .outErrors[ApiError](notFound, badRequest, rejected)
       ?? Doc.p("Enqueue a job (or schedule it with delaySeconds, runAt, everySeconds, cron).")
 
   val listJobs =
-    Endpoint(Method.GET / "jobs")
+    endpoint(Method.GET / "jobs")
       .query(HttpCodec.query[String]("queue").optional)
       .query(HttpCodec.query[String]("status").optional)
       .query(HttpCodec.query[Int]("limit").optional)
       .query(HttpCodec.query[String]("batch").optional)
+      .query(HttpCodec.query[Int]("offset").optional)
+      .query(HttpCodec.query[String]("q").optional)
       .out[List[Job]]
-      ?? Doc.p("Newest jobs first. Filters: queue, status (e.g. Running), batch (a batch id), limit (default 100).")
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("Newest jobs first. Filters: queue, status (e.g. Running), batch (a batch id), q (text in the " +
+        "id, handler, key, payload or error). limit (default 100) and offset (default 0) page through " +
+        "the list. 400 for an unknown status, 404 for an unknown queue.")
 
   val getJob =
-    Endpoint(Method.GET / "jobs" / string("id"))
+    endpoint(Method.GET / "jobs" / string("id"))
       .out[JobDetails]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("One job with its timeline, side effects and children.")
 
   val deleteJob =
-    Endpoint(Method.DELETE / "jobs" / string("id"))
+    endpoint(Method.DELETE / "jobs" / string("id"))
       .out[Ack]
       .outErrors[ApiError](notFound, conflict)
       ?? Doc.p("Delete a job. A RUNNING job can not be deleted: 409 Conflict.")
 
   val stopJob =
-    Endpoint(Method.POST / "jobs" / string("id") / "stop")
+    endpoint(Method.POST / "jobs" / string("id") / "stop")
       .out[Job]
       .outErrors[ApiError](notFound, conflict)
       ?? Doc.p("Stop a running job and REVERT its side effects (newest first).")
 
   val interruptJob =
-    Endpoint(Method.POST / "jobs" / string("id") / "interrupt")
+    endpoint(Method.POST / "jobs" / string("id") / "interrupt")
       .out[Job]
       .outErrors[ApiError](notFound, conflict)
       ?? Doc.p("Interrupt a running job. Its side effects are kept.")
 
   val rescheduleJob =
-    Endpoint(Method.POST / "jobs" / string("id") / "reschedule")
+    endpoint(Method.POST / "jobs" / string("id") / "reschedule")
       .in[RescheduleRequest]
       .out[Job]
       .outErrors[ApiError](notFound, badRequest, conflict)
@@ -64,14 +80,14 @@ object Endpoints:
         "the old one. delaySeconds 0 runs it now. 409 when the job is no longer scheduled.")
 
   val runNow =
-    Endpoint(Method.POST / "jobs" / string("id") / "run-now")
+    endpoint(Method.POST / "jobs" / string("id") / "run-now")
       .out[Job]
       .outErrors[ApiError](notFound, conflict)
       ?? Doc.p("Run a scheduled job now. A job that runs once runs now instead of later; a " +
         "recurring job gets one extra run now (returned) and keeps its schedule.")
 
   val retryJob =
-    Endpoint(Method.POST / "jobs" / string("id") / "retry")
+    endpoint(Method.POST / "jobs" / string("id") / "retry")
       .out[Job]
       .outErrors[ApiError](notFound, conflict)
       ?? Doc.p("Run an ended job again (Failed, Stopped, Interrupted, Cancelled or Dropped) from its " +
@@ -79,7 +95,7 @@ object Endpoints:
         "that has not ended, succeeded, or is recurring.")
 
   val retryJobs =
-    Endpoint(Method.POST / "jobs" / "retry")
+    endpoint(Method.POST / "jobs" / "retry")
       .in[RetryJobs]
       .out[RetryResult]
       .outErrors[ApiError](badRequest, notFound)
@@ -88,44 +104,47 @@ object Endpoints:
         "count is returned. Recurring jobs are skipped.")
 
   val topUsage =
-    Endpoint(Method.GET / "usage")
+    endpoint(Method.GET / "usage")
       .query(HttpCodec.query[Int]("limit").optional)
       .query(HttpCodec.query[Boolean]("running").optional)
       .query(HttpCodec.query[String]("queue").optional)
       .out[TopUsage]
-      ?? Doc.p("The jobs that used the most CPU and the most memory, biggest first (limit, " +
-        "default 10). Running jobs show what they used so far; running=true shows only them. " +
-        "For a Scala handler memory is what it allocated in the server's JVM; for a script " +
-        "worker it is the highest resident memory of its process and the programs it started.")
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("The jobs that used the most CPU, the most memory and allocated the most, biggest " +
+        "first (limit 1 to 1000, default 10). Running jobs show what they used so far; running=true " +
+        "shows only them. `memory` ranks script workers by the highest resident memory of their " +
+        "process (and the programs it started); `allocated` ranks Scala handlers by the bytes they " +
+        "allocated in the server's JVM (freed again by the garbage collector), so like is compared " +
+        "with like. 404 for an unknown queue.")
 
   val listBatches =
-    Endpoint(Method.GET / "batches")
+    endpoint(Method.GET / "batches")
       .out[List[BatchInfo]]
       ?? Doc.p("Every batch (the jobs of one bulk enqueue) with its progress, newest first.")
 
   val getBatch =
-    Endpoint(Method.GET / "batches" / string("id"))
+    endpoint(Method.GET / "batches" / string("id"))
       .out[BatchInfo]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("One batch with its progress: its jobs by status, and its callback job once it is done.")
 
   val retryBatch =
-    Endpoint(Method.POST / "batches" / string("id") / "retry")
+    endpoint(Method.POST / "batches" / string("id") / "retry")
       .out[RetryResult]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("Run the jobs of a batch that ended without success again. Its callback was " +
         "enqueued once already; it is not enqueued a second time.")
 
   val listQueues =
-    Endpoint(Method.GET / "queues").out[List[QueueInfo]] ?? Doc.p("Queues with their sizes.")
+    endpoint(Method.GET / "queues").out[List[QueueInfo]] ?? Doc.p("Queues with their sizes.")
 
   val system =
-    Endpoint(Method.GET / "system").out[SystemInfo] ??
+    endpoint(Method.GET / "system").out[SystemInfo] ??
       Doc.p("This server's version, uptime and resource usage (CPU, memory, threads, disk), " +
         "with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers.")
 
   val backup =
-    Endpoint(Method.GET / "backup")
+    endpoint(Method.GET / "backup")
       .query(HttpCodec.query[String]("queue").optional)
       .out[Backup]
       .outErrors[ApiError](notFound, badRequest)
@@ -135,7 +154,7 @@ object Endpoints:
         "the answer as a file; POST /restore brings the state back.")
 
   val restore =
-    Endpoint(Method.POST / "restore")
+    endpoint(Method.POST / "restore")
       .query(HttpCodec.query[String]("queue").optional)
       .in[Backup]
       .out[RestoreResult]
@@ -149,7 +168,7 @@ object Endpoints:
         "of queues or handlers this server does not have; then nothing changes.")
 
   val console =
-    Endpoint(Method.POST / "console")
+    endpoint(Method.POST / "console")
       .in[ConsoleRequest]
       .out[ConsoleResponse]
       ?? Doc.p("Run one command of the command line tool on this server, like the dashboard's " +
@@ -158,73 +177,73 @@ object Endpoints:
         "`watch` is not available here (use GET /events).")
 
   val listHandlers =
-    Endpoint(Method.GET / "handlers").out[List[String]] ?? Doc.p("Names of all job handlers.")
+    endpoint(Method.GET / "handlers").out[List[String]] ?? Doc.p("Names of all job handlers.")
 
   val listTopics =
-    Endpoint(Method.GET / "topics").out[List[TopicInfo]] ?? Doc.p("Hub topics and subscribers.")
+    endpoint(Method.GET / "topics").out[List[TopicInfo]] ?? Doc.p("Hub topics and subscribers.")
 
   val getTopic =
-    Endpoint(Method.GET / "topics" / string("name"))
+    endpoint(Method.GET / "topics" / string("name"))
       .out[TopicDetails]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("One topic with its subscribers and the newest jobs its events created.")
 
   val createTopic =
-    Endpoint(Method.POST / "topics")
+    endpoint(Method.POST / "topics")
       .in[TopicRequest]
       .out[TopicInfo]
       .outErrors[ApiError](notFound, badRequest, conflict)
       ?? Doc.p("Create a topic, with or without subscribers. Every queue and handler must exist; 409 if the name is taken.")
 
   val updateTopic =
-    Endpoint(Method.PUT / "topics" / string("name"))
+    endpoint(Method.PUT / "topics" / string("name"))
       .in[TopicUpdate]
       .out[TopicInfo]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("Change a topic's description.")
 
   val deleteTopic =
-    Endpoint(Method.DELETE / "topics" / string("name"))
+    endpoint(Method.DELETE / "topics" / string("name"))
       .out[Ack]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("Delete a topic and its subscribers. Jobs its events already created are kept.")
 
   val addSubscriber =
-    Endpoint(Method.POST / "topics" / string("name") / "subscribers")
+    endpoint(Method.POST / "topics" / string("name") / "subscribers")
       .in[SubscriberInfo]
       .out[TopicInfo]
       .outErrors[ApiError](notFound, badRequest, conflict)
       ?? Doc.p("Add a subscriber: from now on every event of the topic also becomes a job in its queue.")
 
   val updateSubscriber =
-    Endpoint(Method.PUT / "topics" / string("name") / "subscribers" / string("subscriber"))
+    endpoint(Method.PUT / "topics" / string("name") / "subscribers" / string("subscriber"))
       .in[SubscriberInfo]
       .out[TopicInfo]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("Change a subscriber's queue, handler or extra values. The name in the path wins over the body's.")
 
   val removeSubscriber =
-    Endpoint(Method.DELETE / "topics" / string("name") / "subscribers" / string("subscriber"))
+    endpoint(Method.DELETE / "topics" / string("name") / "subscribers" / string("subscriber"))
       .out[TopicInfo]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("Remove a subscriber. Jobs it already created are kept.")
 
   val publish =
-    Endpoint(Method.POST / "topics" / string("name") / "publish")
+    endpoint(Method.POST / "topics" / string("name") / "publish")
       .in[PublishRequest]
       .out[PublishResponse]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("Publish an event: every subscriber of the topic enqueues its own job.")
 
   val race =
-    Endpoint(Method.POST / "races")
+    endpoint(Method.POST / "races")
       .in[RaceRequest]
       .out[RaceResponse]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("Race two jobs: the first to succeed wins, the loser is cancelled and reverted.")
 
   val flow =
-    Endpoint(Method.POST / "flows")
+    endpoint(Method.POST / "flows")
       .in[FlowRequest]
       .out[FlowResponse]
       .outErrors[ApiError](notFound, badRequest)
@@ -232,19 +251,19 @@ object Endpoints:
 
   // The organization and its projects. These calls are not sent to a project: they manage them.
   val getOrg =
-    Endpoint(Method.GET / "org")
+    endpoint(Method.GET / "org")
       .out[OrgInfo]
       ?? Doc.p("This server's organization (set when it was built or started, ZSTRAWBERRIES_ORG) with " +
         "every project, its queues and job counts, and in a cluster the node that leads it now.")
 
   val listProjects =
-    Endpoint(Method.GET / "projects")
+    endpoint(Method.GET / "projects")
       .out[List[ProjectInfo]]
       ?? Doc.p("Every project of the organization. `default` is the built-in project, whose queues " +
         "come from the server's code.")
 
   val createProject =
-    Endpoint(Method.POST / "projects")
+    endpoint(Method.POST / "projects")
       .in[NewProject]
       .out[ProjectInfo]
       .outErrors[ApiError](badRequest, conflict)
@@ -253,13 +272,13 @@ object Endpoints:
         "handler of the server (GET /handlers). The name is 1 to 40 lowercase letters, digits and '-'.")
 
   val getProject =
-    Endpoint(Method.GET / "projects" / string("project"))
+    endpoint(Method.GET / "projects" / string("project"))
       .out[ProjectInfo]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("One project with its queues and job counts.")
 
   val updateProject =
-    Endpoint(Method.PUT / "projects" / string("project"))
+    endpoint(Method.PUT / "projects" / string("project"))
       .in[ProjectChange]
       .out[ProjectInfo]
       .outErrors[ApiError](notFound, badRequest, conflict)
@@ -268,7 +287,7 @@ object Endpoints:
         "steps. A queue that still has unfinished jobs can not be removed (409).")
 
   val deleteProject =
-    Endpoint(Method.DELETE / "projects" / string("project"))
+    endpoint(Method.DELETE / "projects" / string("project"))
       .query(HttpCodec.query[String]("confirm"))
       .out[Ack]
       .outErrors[ApiError](notFound, badRequest, conflict)
@@ -276,64 +295,64 @@ object Endpoints:
         "name again, so a typo removes nothing.")
 
   val enqueueMany =
-    Endpoint(Method.POST / "jobs" / "bulk")
+    endpoint(Method.POST / "jobs" / "bulk")
       .in[BulkEnqueue]
       .out[BulkResult]
       .outErrors[ApiError](notFound, badRequest, rejected)
       ?? Doc.p("Enqueue one job per payload (for example the rows of a CSV file), now, at a time, or spread over a period. Everything is checked first: a bad request enqueues nothing.")
 
   val listScripts =
-    Endpoint(Method.GET / "scripts")
+    endpoint(Method.GET / "scripts")
       .out[ScriptsInfo]
       ?? Doc.p("The project's script workers, whether this server runs scripts (ZSTRAWBERRIES_SCRIPTS) and which languages it has.")
 
   val getScript =
-    Endpoint(Method.GET / "scripts" / string("script"))
+    endpoint(Method.GET / "scripts" / string("script"))
       .out[ScriptWorker]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("One script worker with its code.")
 
   val createScript =
-    Endpoint(Method.POST / "scripts")
+    endpoint(Method.POST / "scripts")
       .in[NewScriptWorker]
       .out[ScriptWorker]
       .outErrors[ApiError](badRequest, conflict)
       ?? Doc.p("Create a script worker. Jobs can name it as their handler at once. 409 if the name is taken or is a handler in the server's code; also 409 if the server does not run scripts.")
 
   val updateScript =
-    Endpoint(Method.PUT / "scripts" / string("script"))
+    endpoint(Method.PUT / "scripts" / string("script"))
       .in[ScriptWorkerChange]
       .out[ScriptWorker]
       .outErrors[ApiError](notFound, badRequest, conflict)
       ?? Doc.p("Change a script worker's code, language, description or timeout. Jobs that start after the change run the new code.")
 
   val deleteScript =
-    Endpoint(Method.DELETE / "scripts" / string("script"))
+    endpoint(Method.DELETE / "scripts" / string("script"))
       .out[Ack]
       .outErrors[ApiError](notFound, conflict)
       ?? Doc.p("Remove a script worker. Refused (409) while unfinished jobs would run it.")
 
   val testScript =
-    Endpoint(Method.POST / "scripts" / string("script") / "test")
+    endpoint(Method.POST / "scripts" / string("script") / "test")
       .in[ScriptTest]
       .out[ScriptTestResult]
       .outErrors[ApiError](notFound, badRequest, conflict)
       ?? Doc.p("Run a script once with a payload and see its output, outside any job: nothing is stored. Give code and language to test code that is not saved yet.")
 
   val migrationLayouts =
-    Endpoint(Method.GET / "migrate" / "layouts")
+    endpoint(Method.GET / "migrate" / "layouts")
       .out[List[RedisLayout]]
       ?? Doc.p("Layouts that come with the server (Sidekiq, Bull/BullMQ, Resque): where each keeps its jobs in Redis. Start from one to write the layout of any other job system.")
 
   val scanMigration =
-    Endpoint(Method.POST / "migrate" / "scan")
+    endpoint(Method.POST / "migrate" / "scan")
       .in[MigrationConnect]
       .out[MigrationScan]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("Read the jobs in a Redis with a layout and say what copying them would do: what each source holds, queues and handlers with their match here, counts by state, a few sample jobs. Redis is only read.")
 
   val migrate =
-    Endpoint(Method.POST / "migrate")
+    endpoint(Method.POST / "migrate")
       .in[MigrationRequest]
       .out[MigrationResult]
       .outErrors[ApiError](notFound, badRequest, rejected)
