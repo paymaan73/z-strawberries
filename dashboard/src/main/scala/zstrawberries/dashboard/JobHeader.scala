@@ -33,6 +33,7 @@ object JobHeader:
       fact("created", Format.stamp(job.createdAt)),
       fact("updated", Format.stamp(job.updatedAt)),
       fact("repeats", Format.repeats(job)),
+      job.usage.filter(_.nonEmpty).map(u => fact("used", usage(u))),
       fact("payload", payload(job.payload))
     )
 
@@ -54,6 +55,11 @@ object JobHeader:
       case JobStatus.Interrupted => s"Interrupted by a person; its $effects were kept."
       case JobStatus.Cancelled   => "Cancelled before it finished."
       case JobStatus.Dropped     => "Dropped because its queue was full."
+
+  /** "CPU 1.2 s, memory 140 MB (allocated)": what the job used while it ran. */
+  def usage(u: JobUsage): String =
+    val kind = if u.peakRssBytes > 0 then "peak" else "allocated"
+    s"CPU ${Format.cpu(u.cpuMillis)}, memory ${Format.memory(u.memoryBytes)} ($kind)"
 
   private def copyButton(text: String): HtmlElement =
     button(
