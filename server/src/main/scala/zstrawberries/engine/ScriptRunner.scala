@@ -77,7 +77,8 @@ object ScriptRunner:
         process <- ZIO.acquireRelease(ZIO.attemptBlocking(start(config.command(language), file, env)))(kill)
         errors  <- Ref.make(Vector.empty[String])
         over    <- Ref.make(false)
-        _       <- ZIO.foreachDiscard(memoryMb)(mb => guard(process, mb, over).forkScoped)
+        job     <- ResourceUse.currentJob.get
+        _       <- ZIO.when(memoryMb.isDefined || job.isDefined)(watch(process, memoryMb, job, over).forkScoped)
         _       <- ZIO.attemptBlocking {
                      val in = process.getOutputStream
                      try in.write(stdin.getBytes(UTF_8)) finally in.close()
@@ -102,32 +103,57 @@ object ScriptRunner:
 
   // Looks at the memory the script (with the programs it started) uses, five times a second,
   // and kills it when it is over the limit. This works the same on Linux and macOS, and for
-  // every language, where an OS limit (ulimit) would not.
-  private def guard(p: Process, mb: Int, over: Ref[Boolean]): UIO[Unit] =
-    (residentKb(p).flatMap {
-      case Some(kb) if kb > mb.toLong * 1024 => over.set(true) *> kill(p)
-      case _                                 => ZIO.unit
+  // every language, where an OS limit (ulimit) would not. For a job it also writes down the
+  // process's CPU time and highest memory (see ResourceUse).
+  private def watch(p: Process, memoryMb: Option[Int], job: Option[String], over: Ref[Boolean]): UIO[Unit] =
+    (sample(p).flatMap { case Sample(kb, cpu) =>
+      ZIO.foreachDiscard(job)(id => ResourceUse.process(id, cpu, kb.getOrElse(0L) * 1024)) *>
+        ZIO.when(kb.zip(memoryMb).exists((k, mb) => k > mb.toLong * 1024))(over.set(true) *> kill(p))
     } *> ZIO.sleep(200.millis)).repeatWhileZIO(_ => over.get.map(o => !o && p.isAlive))
 
+  /** Resident memory in KB (None if unknown) and CPU time in nanos of a process tree. */
+  final case class Sample(residentKb: Option[Long], cpuNanos: Long)
+
   /** The resident memory of the process and its children, in KB (None if unknown). */
-  def residentKb(p: Process): UIO[Option[Long]] =
+  def residentKb(p: Process): UIO[Option[Long]] = sample(p).map(_.residentKb)
+
+  // Linux: /proc/<pid>/status (VmRSS) and /proc/<pid>/stat (utime and stime, in ticks of
+  // 1/100 s). Elsewhere (macOS): one `ps` for all the processes.
+  def sample(p: Process): UIO[Sample] =
     ZIO.attemptBlocking {
       val pids = p.pid() :: p.descendants().toList.asScala.map(_.pid()).toList
       val proc = java.nio.file.Paths.get("/proc")
       if Files.isDirectory(proc) then
-        Some(pids.flatMap { pid =>
+        val rss = pids.flatMap { pid =>
           val status = proc.resolve(pid.toString).resolve("status")
-          if !Files.exists(status) then None
-          else Files.readAllLines(status).asScala.find(_.startsWith("VmRSS:"))
-            .flatMap(_.split("\\s+").lift(1)).flatMap(_.toLongOption)
-        }.sum)
+          scala.util.Try(Files.readAllLines(status).asScala.find(_.startsWith("VmRSS:"))
+            .flatMap(_.split("\\s+").lift(1)).flatMap(_.toLongOption)).toOption.flatten
+        }
+        val ticks = pids.flatMap { pid =>
+          scala.util.Try {
+            val stat = Files.readString(proc.resolve(pid.toString).resolve("stat"))
+            val f    = stat.substring(stat.lastIndexOf(')') + 2).split(" ")
+            f(11).toLong + f(12).toLong // utime and stime: fields 14 and 15 of the line
+          }.toOption
+        }
+        Sample(Option.when(rss.nonEmpty)(rss.sum), ticks.sum * 10000000L)
       else
-        val ps = ProcessBuilder("ps", "-o", "rss=", "-p", pids.mkString(",")).redirectErrorStream(true).start()
+        val ps = ProcessBuilder("ps", "-o", "rss=,time=", "-p", pids.mkString(",")).redirectErrorStream(true).start()
         val text = String(ps.getInputStream.readAllBytes(), UTF_8)
         ps.waitFor()
-        val kbs = text.linesIterator.map(_.trim).flatMap(_.toLongOption).toList
-        Option.when(kbs.nonEmpty)(kbs.sum)
-    }.orElseSucceed(None)
+        val rows = text.linesIterator.map(_.trim.split("\\s+")).filter(_.length == 2).toList
+        val kbs  = rows.flatMap(_(0).toLongOption)
+        Sample(Option.when(kbs.nonEmpty)(kbs.sum), rows.map(r => cpuTime(r(1))).sum)
+    }.orElseSucceed(Sample(None, 0))
+
+  /** ps's CPU time, "[[dd-]hh:]mm:ss[.ss]", in nanos (0 if it can not be read). */
+  def cpuTime(text: String): Long =
+    val (days, rest) = text.split("-", 2) match
+      case Array(d, r) => (d.toLongOption.getOrElse(0L), r)
+      case _           => (0L, text)
+    val parts   = rest.split(":").map(_.toDoubleOption.getOrElse(0.0)).reverse
+    val seconds = parts.zipWithIndex.map((v, i) => v * math.pow(60, i)).sum + days * 86400
+    (seconds * 1e9).toLong
 
   private def kill(p: Process): UIO[Unit] =
     ZIO.succeed {

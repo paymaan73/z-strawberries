@@ -80,6 +80,13 @@ object ServerApi:
   /** Runs the jobs of the batch that ended without success again. */
   def retryBatch(id: String): EventStream[Reply[RetryResult]] = Http.post(s"${batchUrl(id)}/retry", "")
 
+  /** The jobs that used the most CPU and the most memory, biggest first. Running jobs show
+    * what they used so far; `running` shows only them. */
+  def usage(limit: Int, running: Boolean, queue: Option[String]): EventStream[Reply[TopUsage]] =
+    val query = List(Some("limit" -> limit.toString), Option.when(running)("running" -> "true"),
+      queue.map("queue" -> _)).flatten.map((k, v) => s"$k=${encodeURIComponent(v)}").mkString("&")
+    Http.get(s"/usage?$query")
+
   def enqueue(request: EnqueueRequest): EventStream[Reply[Job]] =
     Http.post("/jobs", request.toJson)
 
