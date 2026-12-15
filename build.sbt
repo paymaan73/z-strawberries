@@ -40,6 +40,8 @@ lazy val server = project
       // H2 only stands for "your app's database" in the ctx.sql demos.
       "com.h2database"      % "h2"                                % "2.3.232",
       "com.cronutils"       % "cron-utils"                        % "9.2.1",
+      // Moving jobs in from Sidekiq and Bull/BullMQ: read their Redis keys.
+      "redis.clients"       % "jedis"                             % "5.1.0",
       // Cluster mode: Raft (leader election + replicated log) from Apache Ratis.
       "org.apache.ratis"    % "ratis-server"                      % ratisVersion,
       "org.apache.ratis"    % "ratis-grpc"                        % ratisVersion,

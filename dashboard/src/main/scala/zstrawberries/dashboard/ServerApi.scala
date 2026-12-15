@@ -109,3 +109,13 @@ object ServerApi:
 
   /** One job per payload (the rows of a CSV or JSON file). */
   def bulkEnqueue(req: BulkEnqueue): EventStream[Reply[BulkResult]] = Http.post("/jobs/bulk", req.toJson)
+
+  /** The layouts that come with the server (Sidekiq, Bull/BullMQ, Resque). */
+  def migrationLayouts: EventStream[Reply[List[RedisLayout]]] = Http.get("/migrate/layouts")
+
+  /** Reads what the layout finds in the old system's Redis; changes nothing there. */
+  def scanMigration(req: MigrationConnect): EventStream[Reply[MigrationScan]] =
+    Http.post("/migrate/scan", req.toJson)
+
+  /** Copies the jobs in, or with dryRun says how many would be copied. */
+  def migrate(req: MigrationRequest): EventStream[Reply[MigrationResult]] = Http.post("/migrate", req.toJson)

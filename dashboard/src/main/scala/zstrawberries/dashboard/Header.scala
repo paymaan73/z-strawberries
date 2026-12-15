@@ -64,5 +64,5 @@ object Header:
     page match
       case Page.JobDetail(_) | Page.Jobs(_, _) => Page.Jobs()
       case Page.TopicDetail(_)                 => Page.Topics
-      case Page.Import(_, _)                   => Page.Enqueue
+      case Page.Import(_, _) | Page.Migrate    => Page.Enqueue
       case other                               => other

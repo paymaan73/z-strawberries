@@ -273,11 +273,32 @@ object Endpoints:
       .outErrors[ApiError](notFound, badRequest, conflict)
       ?? Doc.p("Run a script once with a payload and see its output, outside any job: nothing is stored. Give code and language to test code that is not saved yet.")
 
+  val migrationLayouts =
+    Endpoint(Method.GET / "migrate" / "layouts")
+      .out[List[RedisLayout]]
+      ?? Doc.p("Layouts that come with the server (Sidekiq, Bull/BullMQ, Resque): where each keeps its jobs in Redis. Start from one to write the layout of any other job system.")
+
+  val scanMigration =
+    Endpoint(Method.POST / "migrate" / "scan")
+      .in[MigrationConnect]
+      .out[MigrationScan]
+      .outErrors[ApiError](notFound, badRequest)
+      ?? Doc.p("Read the jobs in a Redis with a layout and say what copying them would do: what each source holds, queues and handlers with their match here, counts by state, a few sample jobs. Redis is only read.")
+
+  val migrate =
+    Endpoint(Method.POST / "migrate")
+      .in[MigrationRequest]
+      .out[MigrationResult]
+      .outErrors[ApiError](notFound, badRequest, rejected)
+      ?? Doc.p("Copy the chosen jobs of a Redis, read with a layout, into this project. Each job keeps its payload and run time and gets the idempotency key <layout>:<queue>:<id>, so copying again adds only new jobs. With dryRun only counts. Redis is only read.")
+
+  val migration = List(migrationLayouts, scanMigration, migrate)
+
   val scripts = List(listScripts, getScript, createScript, updateScript, deleteScript, testScript)
 
   val projects = List(getOrg, listProjects, createProject, getProject, updateProject, deleteProject)
 
-  val all = projects ++ scripts ++ List(
+  val all = projects ++ scripts ++ migration ++ List(
     system, console, backup, restore,
     enqueue, enqueueMany, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
     listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,

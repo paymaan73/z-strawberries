@@ -21,6 +21,8 @@ enum Page:
   /** Many jobs from a CSV or JSON file. The handler (and queue) can be chosen in advance:
     * #/import?handler=send_welcome */
   case Import(handler: String = "", queue: String = "")
+  /** Copy jobs in from Sidekiq, Bull, Resque or any job system that keeps them in Redis. */
+  case Migrate
 
 object Page:
   /** "#/jobs/abc" becomes JobDetail("abc"). An unknown address shows the overview. */
@@ -43,6 +45,7 @@ object Page:
       case List("projects")  => Projects
       case List("enqueue")   => Enqueue
       case List("workers")   => Workers
+      case List("migrate")   => Migrate
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
       case _                 => Overview
 
@@ -62,6 +65,7 @@ object Page:
       case Backups          => "#/backup"
       case Projects         => "#/projects"
       case Workers          => "#/workers"
+      case Migrate          => "#/migrate"
       case Import(h, q)     =>
         val query = List("handler" -> h, "queue" -> q).filter(_._2.nonEmpty)
           .map((k, v) => s"$k=${encodeURIComponent(v)}")

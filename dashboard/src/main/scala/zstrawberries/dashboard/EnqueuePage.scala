@@ -60,7 +60,9 @@ object EnqueuePage:
     div(
       h1("New job"),
       p(cls := "lead", "Puts a job in a queue, like your app does with POST /jobs."),
-      p(cls := "enqueue-alt", Router.link(Page.Import(), cls := "button", "Many jobs from a CSV or JSON file")),
+      p(cls := "enqueue-alt",
+        Router.link(Page.Import(), cls := "button", "Many jobs from a CSV or JSON file"),
+        Router.link(Page.Migrate, cls := "button", "Copy jobs from Sidekiq, Bull or another system")),
       form(
         cls := "card form",
         onSubmit.preventDefault.mapToUnit --> sends,

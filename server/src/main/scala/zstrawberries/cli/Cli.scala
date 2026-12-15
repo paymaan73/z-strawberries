@@ -72,6 +72,14 @@ object Cli:
       |                                              shows an overview of the file; with --yes
       |                                              enqueues one job per row
       |
+      |Copy jobs in from another job system that keeps them in Redis (Redis is only read)
+      |  migrate layouts                             layouts that come with the server
+      |  migrate layout NAME                         one as JSON, to start your own from
+      |  migrate REDIS_URL --from sidekiq|bull|resque|LAYOUT.json [--queues old=new,...]
+      |          [--handlers old=new,...] [--states waiting,scheduled,retry,active] [--yes]
+      |                                              shows what is there and what would be
+      |                                              copied; with --yes copies (again: only new)
+      |
       |Backup
       |  backup [--queue Q] [--out FILE]             save everything (or one queue) to a file
       |  restore FILE [--queue Q] --yes              make the server (or one queue) exactly as
@@ -335,6 +343,29 @@ object Cli:
                      else raw(api.post("/jobs/bulk", req.toJson))(t =>
                        api.as[BulkResult](t).map(r => s"$view\n\n${View.bulkResult(r, queue)}"))
         yield out
+      case "migrate" :: "layouts" :: Nil =>
+        raw(api.get("/migrate/layouts"))(t => api.as[List[RedisLayout]](t).map(View.layouts))
+      case "migrate" :: "layout" :: name :: Nil =>
+        api.get("/migrate/layouts").flatMap(api.as[List[RedisLayout]]).flatMap(all =>
+          ZIO.fromOption(all.find(_.name == name)).orElseFail(CliError(
+            s"no layout named $name; there are ${all.map(_.name).mkString(", ")}", 2)).map(_.toJsonPretty))
+      case "migrate" :: url :: Nil =>
+        for
+          from   <- ZIO.fromOption(o.get("from")).orElseFail(CliError(
+                      "give the job system with --from sidekiq, bull, resque or a layout file (.json)", 2))
+          layout <- layoutOf(api, from)
+          queues <- pairsOf(o.get("queues"), "--queues")
+          names  <- pairsOf(o.get("handlers"), "--handlers")
+          states <- ZIO.foreach(o.get("states").toList.flatMap(_.split(",").map(_.trim).filter(_.nonEmpty)))(s =>
+                      ZIO.fromOption(SourceState.values.find(_.toString.equalsIgnoreCase(s)))
+                        .orElseFail(CliError(s"--states takes waiting, scheduled, retry, active; not '$s'", 2)))
+          scan   <- api.post("/migrate/scan", MigrationConnect(url, layout).toJson).flatMap(api.as[MigrationScan])
+          req     = MigrationRequest(url, layout, queues, names,
+                      if states.isEmpty then MigrationRequest(url, layout).states else states, dryRun = !flags("yes"))
+          result <- api.post("/migrate", req.toJson).flatMap(api.as[MigrationResult])
+        yield
+          if json then result.toJson
+          else View.migration(scan, req, result) + (if req.dryRun then "\nAdd --yes to copy them." else "")
       case "backup" :: Nil =>
         val query = o.get("queue").fold("")(q => s"?queue=${enc(q)}")
         for
@@ -445,6 +476,23 @@ object Cli:
 
   private def number(o: Map[String, String], name: String): IO[CliError, Option[Long]] =
     ZIO.foreach(o.get(name))(v => ZIO.fromOption(v.toLongOption).orElseFail(CliError(s"--$name needs a number", 2)))
+
+  /** A layout that comes with the server, by name, or one in a .json file. */
+  private def layoutOf(api: CliApi, from: String): IO[CliError, RedisLayout] =
+    if from.endsWith(".json") then
+      readFile(from).flatMap(t => ZIO.fromEither(t.fromJson[RedisLayout]).mapError(e => CliError(s"$from is not a layout: $e", 2)))
+    else
+      api.get("/migrate/layouts").flatMap(api.as[List[RedisLayout]]).flatMap(all =>
+        ZIO.fromOption(all.find(_.name == from)).orElseFail(CliError(
+          s"no layout named $from; there are ${all.map(_.name).mkString(", ")}, or give a .json file", 2)))
+
+  /** "old=new,old2=new2" as a map. */
+  private def pairsOf(text: Option[String], flag: String): IO[CliError, Map[String, String]] =
+    ZIO.foreach(text.toList.flatMap(_.split(",").map(_.trim).filter(_.nonEmpty)))(p =>
+      p.split("=", 2) match
+        case Array(a, b) if a.trim.nonEmpty && b.trim.nonEmpty => ZIO.succeed(a.trim -> b.trim)
+        case _ => ZIO.fail(CliError(s"$flag takes old=new pairs separated by commas, not '$p'", 2))
+    ).map(_.toMap)
 
   private def readFile(file: String): IO[CliError, String] =
     ZIO.attemptBlocking(java.nio.file.Files.readString(java.nio.file.Path.of(file)))
