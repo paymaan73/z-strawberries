@@ -6,6 +6,35 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+### Added
+- Rate limits per queue: at most N jobs start in any M seconds, over all lanes
+  (`rateLimit`, `queue add --rate 100/60`, a field in the dashboard's queue editor). Jobs
+  wait their turn; nothing is dropped.
+- Memory limits. Per queue, a largest payload (`maxPayloadKb`, refused with 400) and a
+  memory budget for the payloads of the waiting jobs (`memoryMb`), kept with the queue's
+  BackPressure, Dropping or Sliding strategy; the use is shown in `GET /queues`
+  (`waitingBytes`), the dashboard, the CLI and the metric `zstrawberries_queue_waiting_bytes`.
+  Per script worker, `memoryMb`: a run that uses more memory is stopped with the error code
+  `memory_limit`.
+- Batches: every bulk enqueue and import is a batch with its progress as a whole, a
+  callback job enqueued once when every job has ended (`onComplete`), and its unsuccessful
+  jobs run again with one call. Dashboard (Batches page), CLI (`batches`, `batch ID`,
+  `batch retry ID`, `import --name --on-complete`) and API (`/batches`, `GET /jobs?batch=`).
+- Running jobs again: one ended job (`POST /jobs/{id}/retry`, `retry ID`, a button on the job
+  page), or many at once by queue, handler, error code, status or batch, with a count first
+  (`POST /jobs/retry` with `dryRun`, `retry --queue Q --code C [--yes]`, a button on the Jobs
+  page). Saved steps are kept, so each job goes on where it stopped.
+- The metric `zstrawberries_jobs_retried_total`.
+
+### Changed
+- Messages say "1 job" and "2 jobs" instead of "job(s)".
+- The worker editor has its own address (`#/workers/NAME`, `#/workers/new`) and keeps unsaved
+  code when you leave it.
+- A dashboard whose project no longer exists opens the default project instead of showing
+  itself as offline.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
