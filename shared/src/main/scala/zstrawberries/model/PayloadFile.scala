@@ -114,11 +114,11 @@ object PayloadFile:
     }
     val duplicates = rows.size - rows.distinct.size
     val problems =
-      columns.filter(c => c.filled < rows.size).map(c => s"${rows.size - c.filled} row(s) have no ${c.name}") ++
-        Option.when(duplicates > 0)(s"$duplicates row(s) are the same as an earlier row") ++
+      columns.filter(c => c.filled < rows.size).map(c => s"${Words.count(rows.size - c.filled, "row")} ${Words.verb(rows.size - c.filled, "has", "have")} no ${c.name}") ++
+        Option.when(duplicates > 0)(s"${Words.count(duplicates, "row")} ${Words.verb(duplicates, "is", "are")} the same as an earlier row") ++
         columns.filter(c => looksLikeEmail(c.name)).flatMap { c =>
           val bad = rows.map(_.getOrElse(c.name, "")).count(v => v.nonEmpty && !v.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+"))
-          Option.when(bad > 0)(s"$bad value(s) in ${c.name} do not look like an email address")
+          Option.when(bad > 0)(s"${Words.count(bad, "value")} in ${c.name} ${Words.verb(bad, "does", "do")} not look like an email address")
         }
     PayloadOverview(format, rows.size, columns, duplicates, problems)
 

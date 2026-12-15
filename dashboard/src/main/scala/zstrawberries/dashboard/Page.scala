@@ -18,6 +18,8 @@ enum Page:
   case Projects
   /** Script workers: job handlers written in JavaScript, Python or Ruby. */
   case Workers
+  /** One script worker in the editor: #/workers/send-welcome, or #/workers/new. */
+  case Worker(name: String)
   /** Many jobs from a CSV or JSON file. The handler (and queue) can be chosen in advance:
     * #/import?handler=send_welcome */
   case Import(handler: String = "", queue: String = "")
@@ -45,6 +47,8 @@ object Page:
       case List("projects")  => Projects
       case List("enqueue")   => Enqueue
       case List("workers")   => Workers
+      case List("workers", "new") => Worker("")
+      case List("workers", n) => Worker(decodeURIComponent(n))
       case List("migrate")   => Migrate
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
       case _                 => Overview
@@ -65,6 +69,8 @@ object Page:
       case Backups          => "#/backup"
       case Projects         => "#/projects"
       case Workers          => "#/workers"
+      case Worker("")       => "#/workers/new"
+      case Worker(n)        => s"#/workers/${encodeURIComponent(n)}"
       case Migrate          => "#/migrate"
       case Import(h, q)     =>
         val query = List("handler" -> h, "queue" -> q).filter(_._2.nonEmpty)
