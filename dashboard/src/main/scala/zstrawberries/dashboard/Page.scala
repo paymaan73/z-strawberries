@@ -32,14 +32,17 @@ enum Page:
   case Batch(id: String)
   /** The jobs that used the most CPU and memory. */
   case Usage
+  /** An address the dashboard does not know (a typo, an old bookmark). */
+  case NotFound(address: String)
 
 object Page:
-  /** "#/jobs/abc" becomes JobDetail("abc"). An unknown address shows the overview. */
+  /** "#/jobs/abc" becomes JobDetail("abc"). "#/" and "" are the overview; any other
+    * unknown address is NotFound, so a typo does not look like a working link. */
   def fromHash(hash: String): Page =
     val (path, query) = hash.stripPrefix("#").stripPrefix("/").span(_ != '?')
     val params = query.stripPrefix("?").split("&").toList.flatMap { pair =>
       pair.split("=", 2) match
-        case Array(k, v) => Some(k -> decodeURIComponent(v))
+        case Array(k, v) => Some(k -> Project.decode(v))
         case _           => None
     }.toMap
     path.split("/").toList match
@@ -62,7 +65,8 @@ object Page:
       case List("batches", id) => Batch(decodeURIComponent(id))
       case List("usage")     => Usage
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
-      case _                 => Overview
+      case Nil | List("")    => Overview
+      case _                 => NotFound(path)
 
   def toHash(page: Page): String =
     page match
@@ -86,7 +90,21 @@ object Page:
       case Batches          => "#/batches"
       case Batch(id)        => s"#/batches/${encodeURIComponent(id)}"
       case Usage            => "#/usage"
+      case NotFound(path)   => s"#/$path"
       case Import(h, q)     =>
         val query = List("handler" -> h, "queue" -> q).filter(_._2.nonEmpty)
           .map((k, v) => s"$k=${encodeURIComponent(v)}")
         "#/import" + (if query.isEmpty then "" else query.mkString("?", "&", ""))
+
+  /** The project named in an address (`project=shop` in its query), if any. */
+  def projectOf(hash: String): Option[String] =
+    hash.dropWhile(_ != '?').stripPrefix("?").split("&").toList.collectFirst {
+      case pair if pair.startsWith("project=") => Project.decode(pair.drop("project=".length)).trim
+    }.filter(_.nonEmpty)
+
+  /** The address of a page in a project: the project is in it (except the built-in one), so
+    * a copied link opens the same job in a browser that shows another project. */
+  def address(page: Page, project: String): String =
+    val hash = toHash(page)
+    if project == Project.builtIn then hash
+    else hash + (if hash.contains('?') then "&" else "?") + s"project=${encodeURIComponent(project)}"

@@ -21,6 +21,9 @@ final class JobContext(
     saved: Ref[Map[String, String]], // checkpoints, also stored on the job
     attemptRef: Ref[Int]
 ):
+  // The saved progress when this run started: a stop goes back to it (see forgetThisRun).
+  private val savedBefore: Map[String, String] = job.checkpoints
+
   /** Fails this attempt with an error code that retry rules can match. */
   def fail(code: String, message: String): Task[Nothing] = ZIO.fail(JobError(code, message))
 
@@ -101,8 +104,9 @@ final class JobContext(
       value  <- ZIO.done(result)
     yield value
 
-  /** Runs every undo, newest first (Saga style), and records how each one went. */
-  def revert: UIO[Unit] =
+  /** Runs every undo, newest first (Saga style), and records how each one went. Returns
+    * how many undos ran. */
+  def revert: UIO[Int] =
     for
       stack <- undos.getAndSet(Nil)
       _     <- ZIO.when(stack.nonEmpty)(
@@ -117,13 +121,30 @@ final class JobContext(
                        s"undo #${undo.effect.seq} ${undo.effect.name}: $status")
                  }
                }
-    yield ()
+    yield stack.size
+
+  /** After a revert: the steps this run saved are forgotten, because their side effects were
+    * undone. A run again then does them again instead of skipping them. Progress saved by
+    * earlier runs (whose side effects were kept) stays. */
+  private[engine] def forgetThisRun: UIO[Unit] =
+    saved.getAndSet(savedBefore).flatMap { now =>
+      val changed = now.keySet.count(k => savedBefore.get(k) != now.get(k))
+      ZIO.when(changed > 0)(
+        store.get(job.id).flatMap(ZIO.foreachDiscard(_)(j => store.update(j.copy(checkpoints = savedBefore)))) *>
+          recorder.event(job.id, EventKind.Checkpoint,
+            s"saved progress of this run cleared (${Words.count(changed.toLong, "value")}): its side effects " +
+              "were undone, so a run again does those steps again")
+      ).unit
+    }
 
 object JobContext:
   def make(job: Job, tools: Tools, recorder: Recorder, store: JobStore): UIO[JobContext] =
     for
       undos   <- Ref.make(List.empty[Undo])
-      counter <- Ref.make(0)
+      // Side effects are numbered per job, not per run: a run again goes on after the
+      // numbers of the earlier runs, so their records (and undo states) are kept.
+      last    <- store.sideEffects(job.id).map(_.map(_.seq).maxOption.getOrElse(0))
+      counter <- Ref.make(last)
       saved   <- Ref.make(job.checkpoints)
       attempt <- Ref.make(0)
     yield JobContext(job, tools, recorder, store, undos, counter, saved, attempt)

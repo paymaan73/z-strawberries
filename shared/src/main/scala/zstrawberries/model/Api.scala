@@ -44,7 +44,8 @@ final case class QueueInfo(
     running: Int,
     lanes: List[Int] = Nil,             // waiting jobs per lane (partition)
     counts: Map[String, Int] = Map.empty, // remembered jobs of this queue by status
-    waitingBytes: Long = 0              // memory the payloads of the waiting jobs use
+    waitingBytes: Long = 0,             // memory the payloads of the waiting jobs use
+    heldByRate: Int = 0                 // of `waiting`: taken from a lane, held by the rate limit
 ) derives JsonCodec, Schema
 
 /** A subscriber turns every event of its topic into a job in its own queue. `extra` is
@@ -195,8 +196,19 @@ final case class ProjectChange(title: Option[String] = None, queues: Option[List
     derives JsonCodec, Schema
 
 /** The language a script worker is written in. */
-enum ScriptLanguage derives JsonCodec, Schema:
+enum ScriptLanguage:
   case JavaScript, Python, Ruby
+
+object ScriptLanguage:
+  /** "python", "Python" and "PYTHON" are the same language (the command line sends lower case). */
+  def named(text: String): Option[ScriptLanguage] = values.find(_.toString.equalsIgnoreCase(text.trim))
+
+  private def read(text: String): Either[String, ScriptLanguage] =
+    named(text).toRight(s"unknown language '$text' (use ${values.mkString(", ")})")
+
+  // Written as "Python" as before; read in any case.
+  given JsonCodec[ScriptLanguage] = JsonCodec.string.transformOrFail(read, _.toString)
+  given Schema[ScriptLanguage]    = Schema[String].transformOrFail(read, l => Right(l.toString))
 
 /** A job handler written as a script in the dashboard, the command line or the API. Jobs
   * name it as their handler like any handler in the server's code. */
@@ -247,8 +259,10 @@ final case class ScriptTestResult(
     millis: Long,
     output: List[String],  // stdout and stderr lines, in order
     progress: Option[Int],
-    errorCode: Option[String],
-    error: Option[String]
+    errorCode: Option[String], // as a job would get: memory_limit, timeout, the printed code or script_failed
+    error: Option[String],
+    peakRssBytes: Long = 0,    // the highest memory of the script's process and its children
+    cpuMillis: Long = 0        // the CPU time they used
 ) derives JsonCodec, Schema
 
 /** Many jobs at once, one per payload (for example the rows of a CSV file). */
@@ -418,15 +432,18 @@ final case class JobUsageRow(
     cpuMillis: Long,
     allocatedBytes: Long,  // allocated by a Scala handler in the server's JVM
     peakRssBytes: Long,    // highest resident memory of a script worker's process
-    memoryBytes: Long,     // what the memory list sorts by: the peak if any, else allocated
+    memoryBytes: Long,     // the peak if any, else allocated (kept for older clients)
     updatedAt: Long
 ) derives JsonCodec, Schema
 
-/** The jobs that used the most CPU, and the ones that used the most memory. */
+/** The jobs that used the most CPU, the script workers that held the most memory, and the
+  * Scala handlers that allocated the most. Memory and allocation are different measures
+  * (a peak versus a running total), so each has its own list. */
 final case class TopUsage(
     cpu: List[JobUsageRow],
-    memory: List[JobUsageRow],
+    memory: List[JobUsageRow],  // script workers, by peakRssBytes
     running: Int,          // jobs being measured right now
     measured: Int,         // jobs looked at (running and ended)
-    jvmMeasured: Boolean   // false when this JVM can not measure threads (only scripts are)
+    jvmMeasured: Boolean,  // false when this JVM can not measure threads (only scripts are)
+    allocated: List[JobUsageRow] = Nil // Scala handlers, by allocatedBytes
 ) derives JsonCodec, Schema

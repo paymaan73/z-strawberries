@@ -12,7 +12,8 @@ final class JobQueue(
     val lanes: Vector[Queue[Job]],
     next: Ref[Int],
     val gate: Option[RateGate],
-    val budget: Option[ByteBudget]
+    val budget: Option[ByteBudget],
+    heldRef: Ref[Int] // jobs a worker took from a lane and holds until the rate limit lets them start
 ):
   /** Same key -> same lane (so in order). No key -> the next lane, round robin. */
   def laneFor(job: Job): UIO[Queue[Job]] =
@@ -23,7 +24,14 @@ final class JobQueue(
   // Queue.size is negative while a worker waits in `take`, so count at least 0 per lane.
   def laneSizes: UIO[List[Int]] = ZIO.foreach(lanes.toList)(_.size).map(_.map(_.max(0)))
 
-  def waiting: UIO[Int] = laneSizes.map(_.sum)
+  /** Jobs taken from their lane that wait for the rate limit: still waiting, not running. */
+  def held: UIO[Int] = heldRef.get
+
+  def waiting: UIO[Int] = laneSizes.map(_.sum).zipWith(held)(_ + _)
+
+  /** Waits for the rate limit (if any) while the job counts as held. */
+  def passGate: UIO[Unit] =
+    ZIO.foreachDiscard(gate)(g => ZIO.acquireReleaseWith(heldRef.update(_ + 1))(_ => heldRef.update(_ - 1))(_ => g.pass))
 
   def waitingBytes: UIO[Long] = budget.fold(ZIO.succeed(0L))(_.used)
 
@@ -34,7 +42,8 @@ object JobQueue:
       next   <- Ref.make(0)
       gate   <- ZIO.foreach(config.rateLimit)(RateGate.make)
       budget <- ZIO.foreach(config.memoryMb)(mb => ByteBudget.make(mb.toLong * 1024 * 1024))
-    yield JobQueue(config, lanes, next, gate, budget)
+      held   <- Ref.make(0)
+    yield JobQueue(config, lanes, next, gate, budget, held)
 
   // Unbounded, or bounded with one of the three ZIO strategies for a full queue.
   // The capacity is shared by the lanes: each lane gets its part.
@@ -48,25 +57,27 @@ object JobQueue:
           case FullStrategy.Dropping     => Queue.dropping[Job](perLane.max(1))
           case FullStrategy.Sliding      => Queue.sliding[Job](perLane.max(1))
 
-/** A token bucket: `jobs` tokens, refilled evenly over `perSeconds`. A worker takes a token
-  * before its job starts. When none is left it reserves the next one and sleeps until then,
-  * so the workers of all lanes together keep to the limit and wait their turn in order. */
-final class RateGate(limit: RateLimit, state: Ref[(Double, Long)]):
-  private val perNano = limit.jobs.toDouble / (limit.perSeconds.toDouble * 1e9)
+/** At most `jobs` starts in any `perSeconds` seconds, as a sliding window: up to `jobs` start
+  * at once, and each start after that waits until the start `jobs` places before it is
+  * `perSeconds` old. A worker reserves its start time before its job starts, so the workers
+  * of all lanes together keep to the limit and wait their turn in order. (A token bucket
+  * would let up to twice the limit start in one window: a full bucket plus its refill.) */
+final class RateGate(limit: RateLimit, starts: Ref[Vector[Long]]): // the latest start times, oldest first
+  private val window = limit.perSeconds * 1000000000L
+  private val most   = limit.jobs.max(1)
 
   def pass: UIO[Unit] =
     Clock.nanoTime.flatMap { now =>
-      state.modify { case (tokens, last) =>
-        val filled = (tokens + (now - last) * perNano).min(limit.jobs.toDouble)
-        val left   = filled - 1
-        val wait   = if left >= 0 then 0L else math.ceil(-left / perNano).toLong
-        (wait, (left, now))
+      starts.modify { times =>
+        if times.size < most then (0L, times :+ now)
+        else
+          val at = (times.head + window).max(now)
+          (at - now, times.tail :+ at)
       }
     }.flatMap(wait => ZIO.sleep(Duration.fromNanos(wait)).when(wait > 0).unit)
 
 object RateGate:
-  def make(limit: RateLimit): UIO[RateGate] =
-    Clock.nanoTime.flatMap(now => Ref.make((limit.jobs.toDouble, now))).map(RateGate(limit, _))
+  def make(limit: RateLimit): UIO[RateGate] = Ref.make(Vector.empty[Long]).map(RateGate(limit, _))
 
 /** The memory a queue's waiting jobs may use, in bytes. A job takes its payload's size when
   * it goes into a lane and gives it back when a worker takes it out (or it is dropped). */

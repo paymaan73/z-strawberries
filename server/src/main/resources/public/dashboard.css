@@ -840,26 +840,42 @@ td.nowrap, td .kind-tag { white-space: nowrap; overflow-wrap: normal; }
 .rate-cell input { width: 70px; min-width: 0; }
 .pj-qtable tr:first-child td:first-child { width: 30%; }
 /* The limits of a queue, on their own line under its main settings. */
-.pj-qtable tbody.pj-queue + tbody.pj-queue tr:first-child td { border-top: 1px solid var(--rule-soft, #ddd); }
+.pj-qtable tbody.pj-queue-rows + tbody.pj-queue-rows tr:first-child td { border-top: 1px solid var(--rule-soft, #ddd); }
 .pj-qtable tr.pj-limits td { padding-top: 0; padding-bottom: 10px; }
 .pj-limit-row { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
 .pj-qtable .pj-limit { display: flex; align-items: center; gap: 6px; font-weight: normal; margin: 0; }
 .pj-limit-name { font-size: 0.85rem; color: var(--muted, #555); white-space: nowrap; }
 .pj-qtable .pj-limit input { width: 90px; flex: none; }
+/* On a phone the limits wrap: each limit's name on its own line, its boxes share the width. */
+@media (max-width: 640px) {
+  .pj-limit-row { gap: 8px; }
+  .pj-qtable .pj-limit { flex-wrap: wrap; flex: 1 1 100%; }
+  .pj-qtable .pj-limit-name { flex-basis: 100%; white-space: normal; }
+  .pj-qtable .pj-limit input { flex: 1 1 60px; width: auto; min-width: 0; }
+  .pj-form, .pj-qtable { min-width: 0; max-width: 100%; }
+}
 
 /* Usage: the jobs that used the most CPU and memory, two lists side by side. */
 .notice.warn { background: #FFF6E0; border-color: #F3DDA4; color: #6B4A00; }
 .usage-toggle { display: flex; align-items: center; gap: 8px; height: 36px; margin-bottom: 14px; cursor: pointer;
   font-weight: 600; font-size: 13px; }
 .usage-toggle input { min-width: 0; width: 18px; height: 18px; margin: 0; }
-.usage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
 .usage-grid > * { min-width: 0; }
 .usage-panel h2 { margin: 0; }
 .usage-panel .usage-none { margin: 10px 0 0; }
 .usage-table td .clip { max-width: 140px; }
-.usage-cell { min-width: 120px; }
+/* The value column has its own width, so every bar has the same track and the fills compare. */
+.usage-cell { min-width: 120px; width: 34%; }
 .usage-value { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .usage-bar.progress { height: 6px; width: 100%; margin-top: 4px; }
 .usage-live { font-size: 11px; font-weight: 600; color: var(--status-color, #2F64C8); border: 1px solid currentColor;
   border-radius: 999px; padding: 0 6px; }
 @media (max-width: 1000px) { .usage-grid { grid-template-columns: 1fr; } }
+/* On a phone a usage row is a card: id and status, the handler, then the value and its bar
+   across the whole card. */
+@media (max-width: 640px) {
+  .usage-table td:nth-child(3) { order: 3; flex-basis: 100%; color: var(--muted); }
+  .usage-table td:nth-child(3) .clip { max-width: none; }
+  .usage-table td.usage-cell { order: 4; flex-basis: 100%; width: auto; }
+}

@@ -152,6 +152,9 @@ object WorkersPage:
       for
         _ <- Either.cond(name.now().trim.nonEmpty, (), "name" -> "Type a name for the worker.")
         _ <- Either.cond(!name.now().trim.exists(_.isWhitespace), (), "name" -> "A name has no spaces; use _ or - instead.")
+        // The server's rule (ScriptWorkers.checkName), checked before Save.
+        _ <- Either.cond(name.now().trim.matches("[a-z0-9][a-z0-9_-]{0,63}"), (),
+               "name" -> "Use lowercase letters, digits, _ and -, starting with a letter or digit.")
         _ <- Either.cond(found.contains(language.now()), (), "language" -> "This language's program was not found on the server.")
         t <- timeout.now().trim.toLongOption.filter(_ > 0).toRight("timeout" -> "Type a number of seconds above 0.")
         m <- if memory.now().trim.isEmpty then Right(None)
@@ -167,7 +170,7 @@ object WorkersPage:
       language.set(l)
       if untouched then code.set(ScriptTemplates.forLanguage(l).head.code)
 
-    val nameBox = Field("Name", "the handler name jobs use; letters, digits, _ . -",
+    val nameBox = Field("Name", "the handler name jobs use; lowercase letters, digits, _ and -",
       input(typ := "text", placeholder := "for example send_welcome",
         disabled <-- saved.signal.map(_.isDefined || !editable),
         controlled(value <-- name.signal, onInput.mapToValue --> name), invalid("name"))).amend(errorFor("name"))
@@ -302,7 +305,7 @@ object WorkersPage:
       child.maybe <-- saved.signal.combineWith(justSaved.signal).map((s, fresh) => s.map(w => useIt(w, fresh))),
       div(
         cls := "worker-below",
-        if editable then testPanel(saved.signal.map(_.map(_.name)), language, code)
+        if editable then testPanel(saved.signal.map(_.map(_.name)), language, code, start.map(_.name))
         else div(cls := "card", h2("Test run"), p(cls := "muted small", "Tests need a server that runs scripts.")),
         protocolHelp
       )
@@ -356,10 +359,24 @@ object WorkersPage:
 
   // ---- Test run ------------------------------------------------------------------------
 
-  private def testPanel(savedName: Signal[Option[String]], language: Var[ScriptLanguage], code: Var[String]): HtmlElement =
+  // The last test payload of a worker is kept in this browser, so the next test starts from it.
+  private def payloadKey(worker: String): String = s"zs-test-payload:${Project.current}:$worker"
+
+  // A saved worker starts from the payload of its last test (or empty); a new worker starts
+  // from the template's example payload, which goes with its template code.
+  private def firstPayload(worker: Option[String]): List[(String, String)] =
+    worker match
+      case None => ScriptTemplates.samplePayload
+      case Some(n) =>
+        Option(dom.window.localStorage.getItem(payloadKey(n))).flatMap(parseJson(_).toOption)
+          .map(_.toList.sortBy(_._1)).getOrElse(Nil)
+
+  private def testPanel(savedName: Signal[Option[String]], language: Var[ScriptLanguage], code: Var[String],
+      startName: Option[String]): HtmlElement =
+    val start   = firstPayload(startName)
     val asJson  = Var(false)
-    val fields  = KeyValues.Editor(ScriptTemplates.samplePayload, "Test payload field")
-    val json    = Var(toJson(ScriptTemplates.samplePayload.toMap))
+    val fields  = KeyValues.Editor(start, "Test payload field")
+    val json    = Var(toJson(start.toMap))
     val runs    = EventBus[Unit]()
     val running = Var(false)
     val result  = Var(Option.empty[ScriptTestResult])
@@ -406,6 +423,7 @@ object WorkersPage:
           case Left(e) => EventStream.fromValue(Left(e))
           case Right(p) =>
             running.set(true); problem.set(None)
+            nameNow.foreach(n => dom.window.localStorage.setItem(payloadKey(n), toJson(p)))
             ServerApi.testScript(nameNow.getOrElse("draft"), ScriptTest(p, Some(code.now()), Some(language.now())))
               .map(_.left.map(e => s"The test did not run: $e"))
       } --> { reply =>
@@ -427,9 +445,16 @@ object WorkersPage:
         fact("Exit code", r.exitCode.fold("none")(_.toString)),
         fact("Time", Format.duration(r.millis)),
         fact("Progress", r.progress.fold("-")(p => s"$p%")),
-        fact("Error code", r.errorCode.fold[Modifier[HtmlElement]]("-")(c => code(c)))),
+        fact("Error code", r.errorCode.fold[Modifier[HtmlElement]]("-")(c => code(c))),
+        // What the run used: next to the memory limit field, so the limit can be set from it.
+        fact("Peak memory", if r.peakRssBytes > 0 then Format.memory(r.peakRssBytes) else "-"),
+        fact("CPU", if r.cpuMillis > 0 then Format.cpu(r.cpuMillis) else "-")),
       r.error.map(e => p(cls := "message error block", e)),
-      Option.when(r.exitCode.isEmpty && !r.ok)(p(cls := "muted small", "No exit code: it was stopped (timeout) or did not start.")),
+      // Why there is no exit code, from the error code (the error itself says the limit).
+      Option.when(r.exitCode.isEmpty && !r.ok)(p(cls := "muted small", r.errorCode match
+        case Some("memory_limit") => "No exit code: it was stopped for using more memory than its limit."
+        case Some("timeout")      => "No exit code: it was stopped because it ran longer than its timeout."
+        case _                    => "No exit code: it was stopped or did not start.")),
       pre(cls := "console script-output", aria.label := "Output of the test run",
         if r.output.isEmpty then "(no output)" else r.output.mkString("\n"))
     )

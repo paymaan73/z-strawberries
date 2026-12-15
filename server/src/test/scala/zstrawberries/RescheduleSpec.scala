@@ -90,6 +90,26 @@ object RescheduleSpec extends ZIOSpecDefault:
         enqZone.left.exists(_.isInstanceOf[ApiError.BadRequest])
       )
     },
+    test("a time in the past is refused (a mistyped year), with a minute of grace") {
+      for
+        engine  <- TestKit.engine(setup)
+        now     <- Time.now // the TestClock: 1970-01-01 00:00 UTC
+        job     <- enqueue(engine, request("q", "noop").copy(delaySeconds = Some(3600)))
+        oldYear <- error(engine.jobs.enqueue(request("q", "noop").copy(runAt = Some(now - 86400000L * 365))))
+        local   <- error(engine.jobs.reschedule(job.id,
+                     RescheduleRequest(runAtLocal = Some("1969-06-01 10:00"), timeZone = Some("Europe/Berlin"))))
+        bulk    <- error(engine.jobs.enqueueMany(BulkEnqueue("q", "noop", List(Map.empty), runAt = Some(now - 7200000))))
+        late    <- enqueue(engine, request("q", "noop").copy(runAt = Some(now - 30000))) // within the grace
+        still   <- engine.store.get(job.id)
+      yield assertTrue(
+        oldYear.isInstanceOf[ApiError.BadRequest],
+        oldYear.message.contains("is in the past"),
+        local.message == "the time 1969-06-01 10:00 Europe/Berlin is in the past; to run the job now, use delaySeconds 0 (run-now)",
+        bulk.message.contains("is in the past"),
+        late.status == JobStatus.Scheduled,
+        still.exists(_.runAt.contains(now + 3600000)) // the refused reschedule changed nothing
+      )
+    },
     test("jobs stored before time zones existed still load") {
       val old = """{"id":"a","queue":"q","handler":"noop","payload":{},"key":null,"status":"Scheduled","attempts":0,"progress":0,"parentId":null,"runAt":5,"everySeconds":null,"cron":"0 9 * * *","error":null,"createdAt":1,"updatedAt":1}"""
       assertTrue(old.fromJson[Job].exists(_.timeZone.isEmpty))

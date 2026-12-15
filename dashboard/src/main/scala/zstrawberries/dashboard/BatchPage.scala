@@ -15,7 +15,13 @@ object BatchPage:
     div(
       cls := "batch-page",
       p(cls := "crumbs", Router.link(Page.Batches, "Batches"), " / ", code(id)),
-      child <-- batch.map {
+      // Built once and then updated in place while the batch runs (live events reload it
+      // every second): a focused link keeps its focus.
+      child <-- batch.distinctBy {
+        case None              => "loading"
+        case Some(Left(error)) => s"error: $error"
+        case Some(Right(_))    => "data"
+      }.map {
         case None              => Loaded.placeholder(160)
         case Some(Left(error)) =>
           Loaded.problem(error,
@@ -23,37 +29,41 @@ object BatchPage:
             note = "The address may be mistyped, or the batch belongs to another project.",
             back = Some(Page.Batches -> "Back to batches"),
             retry = () => reloads.emit(()))
-        case Some(Right(b))    => body(b)
+        case Some(Right(b))    => body(loaded.map(_.getOrElse(b)))
       },
       // The buttons stay on the page while the parts above are redrawn by live events, so
       // the answer of a slow call is not lost.
       actions(id, loaded, reloads.writer)
     )
 
-  private def body(b: BatchInfo): HtmlElement =
+  private def body(b: Signal[BatchInfo]): HtmlElement =
     div(
       div(cls := "job-header",
-        h1(nameOf(b), " ", state(b)),
-        p(cls := "lead", explain(b))),
-      ProgressBar.view(percent(b)),
+        h1(text <-- b.map(nameOf), " ", child <-- b.distinctBy(x => (x.done, x.failed)).map(state)),
+        p(cls := "lead", text <-- b.map(explain))),
+      ProgressBar.view(b.map(percent).distinct),
       dl(
         cls := "card job-facts",
-        fact("id", code(b.id)),
-        fact("queue", Router.link(Page.Jobs(queue = b.queue), b.queue)),
-        fact("handler", b.handler),
-        fact("jobs", b.total.toString),
-        fact("created", Format.stamp(b.createdAt)),
-        fact("ended", b.endedAt.fold[Node](span(cls := "muted", "not yet"))(t => Format.stamp(t))),
-        fact("when all are done", callback(b))
+        fact("id", code(text <-- b.map(_.id))),
+        fact("queue", child <-- b.map(_.queue).distinct.map(q => Router.link(Page.Jobs(queue = q), q))),
+        fact("handler", text <-- b.map(_.handler)),
+        fact("jobs", text <-- b.map(_.total.toString)),
+        fact("created", text <-- b.map(x => Format.stamp(x.createdAt))),
+        fact("ended", child <-- b.map(_.endedAt).distinct.map(
+          _.fold[Node](span(cls := "muted", "not yet"))(t => Format.stamp(t)))),
+        fact("when all are done", child <-- b.distinctBy(x => (x.onComplete, x.callbackJobId)).map(callback))
       ),
       sectionTag(
         h2("Jobs by status"),
-        if b.counts.isEmpty then p(cls := "muted small", "No jobs.")
-        else
-          div(cls := "counts",
-            JobStatus.values.toList.map(_.toString).filter(b.counts.contains).map(s =>
-              Router.link(Page.Jobs(status = s, batch = b.id), title := s"Show the ${s.toLowerCase} jobs of this batch",
-                Badge.named(s), " ", b.counts(s).toString)))
+        child.maybe <-- b.map(_.counts.isEmpty).distinct.map(none => Option.when(none)(p(cls := "muted small", "No jobs."))),
+        // One link per status, keyed by status: only its number changes.
+        div(cls := "counts",
+          children <-- b.map(x => JobStatus.values.toList.map(_.toString).filter(x.counts.contains).map(s => s -> x.counts(s)))
+            .split(_._1) { (s, _, count) =>
+              Router.link(Page.Jobs(status = s, batch = ""), title := s"Show the ${s.toLowerCase} jobs of this batch",
+                href <-- b.map(x => Page.address(Page.Jobs(status = s, batch = x.id), Project.current)),
+                Badge.named(s), " ", text <-- count.map(_._2.toString))
+            })
       )
     )
 
@@ -64,16 +74,17 @@ object BatchPage:
     val clicks = EventBus[BatchInfo]()
     div(
       cls := "actions",
-      children <-- batch.combineWith(busy.signal).map {
-        case (None, _)          => Nil
-        case (Some(b), working) =>
-          val n    = b.failed
-          val jobs = if n == 1 then "job" else "jobs"
+      // Drawn again only when the run-again button comes or goes, so a focused button stays.
+      children <-- batch.distinctBy(_.map(_.failed > 0)).map {
+        case None    => Nil
+        case Some(b) =>
           List(Router.link(Page.Jobs(batch = b.id), cls := "button", "See the jobs of this batch")) ++
-            Option.when(n > 0)(
-              button(cls := "button primary", typ := "button", disabled := working,
-                onClick.mapTo(b) --> clicks.writer,
-                if working then "Working..." else s"Run the $n unsuccessful $jobs again")).toList
+            Option.when(b.failed > 0)(
+              button(cls := "button primary", typ := "button", disabled <-- busy.signal,
+                onClick.compose(_.sample(batch).collect { case Some(now) => now }) --> clicks.writer,
+                child.text <-- busy.signal.combineWith(batch.map(_.fold(0)(_.failed))).map { (working, n) =>
+                  if working then "Working..." else s"Run the $n unsuccessful ${if n == 1 then "job" else "jobs"} again"
+                })).toList
       },
       clicks.events
         .filter(b => dom.window.confirm(

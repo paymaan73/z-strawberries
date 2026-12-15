@@ -55,8 +55,10 @@ object UsageSpec extends ZIOSpecDefault:
         usage("memory").allocatedBytes >= 150L * 1024 * 1024,
         usage("cpu").allocatedBytes < usage("memory").allocatedBytes / 4,
         top.cpu.map(_.handler).take(2).toSet == Set("cpu", "forks"),
-        top.memory.head.handler == "memory",
-        top.memory.head.memoryBytes == usage("memory").allocatedBytes,
+        // Scala handlers are ranked by what they allocated, apart from script workers' memory.
+        top.memory.isEmpty,
+        top.allocated.head.handler == "memory",
+        top.allocated.head.allocatedBytes == usage("memory").allocatedBytes,
         !top.cpu.exists(_.running)
       )
     },
@@ -92,9 +94,11 @@ object UsageSpec extends ZIOSpecDefault:
                                  timeoutSeconds = 30)))
                       job   <- enqueue(e, request("q", "crunch"))
                       done  <- waitForStatus(e, job.id, JobStatus.Succeeded)
-                    yield done.usage
+                      top   <- ResourceUse.top(e.store, e.running, 10, onlyRunning = false, queue = None)
+                    yield (done.usage, top)
                   )
-      yield assertTrue(result.forall(u =>
-        u.exists(x => x.peakRssBytes >= 100L * 1024 * 1024 && x.cpuMillis >= 300 && x.memoryBytes == x.peakRssBytes)))
+      yield assertTrue(result.forall((u, top) =>
+        u.exists(x => x.peakRssBytes >= 100L * 1024 * 1024 && x.cpuMillis >= 300 && x.memoryBytes == x.peakRssBytes) &&
+          top.memory.map(_.handler) == List("crunch") && top.allocated.isEmpty))
     }
   ) @@ TestKit.aspects @@ TestAspect.sequential

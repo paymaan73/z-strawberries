@@ -48,4 +48,37 @@ object CliSpec extends ZIOSpecDefault:
         pair._1 == 2
       )
     }
+,
+    test("a command with missing arguments shows its own usage; a typo in a filter is an error") {
+      for
+        engine  <- TestKit.engine(setup)
+        port    <- Server.install(ApiRoutes.routes(engine))
+        url      = s"http://localhost:$port"
+        short   <- cli(url, "enqueue", "q")
+        status  <- cli(url, "jobs", "--status", "Bogus")
+        queue   <- cli(url, "top", "--queue", "nope")
+        listed  <- cli(url, "jobs")
+      yield assertTrue(
+        short._1 == 2,
+        short._2.startsWith("enqueue: missing or extra arguments; usage:\n  enqueue QUEUE HANDLER"),
+        !short._2.contains("Organization and projects"), // not the whole help
+        status._1 == 1, status._2.contains("400: unknown status 'Bogus'"),
+        queue._1 == 1, queue._2.contains("404: no queue named 'nope'"),
+        listed._1 == 0
+      )
+    },
+    test("the job view: '-' without progress, kept side effects, saved steps in number order") {
+      val job = Job("j1", "q", "h", Map.empty, None, JobStatus.Interrupted, 1, 0, None, None, None, None, None, 1, 1,
+        checkpoints = Map("step:row 10" -> "10", "step:row 2" -> "2", "step:row 1" -> "1"))
+      val effect = SideEffect("j1", 1, "sql", "insert", 1, 2, true, None, UndoStatus.Pending)
+      val text = zstrawberries.cli.View.job(JobDetails(job, Nil, List(effect), Nil))
+      assertTrue(
+        !text.linesIterator.exists(_.startsWith("progress")), // none reported: the line is left out
+        text.contains("kept"),
+        !text.contains("Pending"),
+        text.indexOf("row 1 ") < text.indexOf("row 2 "),
+        text.indexOf("row 2 ") < text.indexOf("row 10"),
+        zstrawberries.cli.View.published(PublishResponse("t", Nil)).contains("no subscribers")
+      )
+    }
   ).provide(Server.defaultWith(_.onAnyOpenPort), Client.default, Scope.default) @@ TestKit.aspects
