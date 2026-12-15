@@ -42,7 +42,7 @@ object ScheduledPage:
     if jobs.isEmpty then p(cls := "muted", "None.")
     else
       table(
-        cls := "sched-table",
+        cls := "sched-table stack-table",
         thead(
           tr(th("Job"), th("Queue"), th(cls := "opt", "Handler"), th("Repeats"), th("Next run"),
             th(span(cls := "sr-only", "Actions")))
@@ -58,11 +58,11 @@ object ScheduledPage:
         cls := "clickable",
         onClick --> (_ => Router.go(Page.JobDetail(job.id))),
         td(Router.link(Page.JobDetail(job.id), code(Format.shortId(job.id)))),
-        td(job.queue),
-        td(cls := "opt", job.handler),
-        td(cls := "wrap", Format.repeats(job)),
+        td(dataAttr("label") := "Queue", job.queue),
+        td(cls := "opt", dataAttr("label") := "Handler", job.handler),
+        td(cls := "wrap", dataAttr("label") := "Repeats", Format.repeats(job)),
         td(
-          cls := "wrap",
+          cls := "wrap", dataAttr("label") := "Next run",
           Format.nextRun(job),
           " ",
           // Only this text changes, every second.

@@ -58,6 +58,7 @@ object TopicPage:
         if t.subscribers.isEmpty then p(cls := "empty", "No subscribers: published events create no jobs. Add one below.")
         else
           table(
+            cls := "stack-table subs-table",
             thead(tr(th("Name"), th("Queue"), th("Handler"), th("Extra values"), th(span(cls := "sr-only", "Actions")))),
             tbody(t.subscribers.map(s => SubscriberRow.view(s, ctx)))
           ),
@@ -124,9 +125,9 @@ object TopicPage:
           case false =>
             List(
               td(strong(s.name)),
-              td(Router.link(Page.Jobs(queue = s.queue), s.queue)),
-              td(s.handler),
-              td(cls := "wrap", if s.extra.isEmpty then span(cls := "muted", "-")
+              td(dataAttr("label") := "Queue", Router.link(Page.Jobs(queue = s.queue), s.queue)),
+              td(dataAttr("label") := "Handler", s.handler),
+              td(cls := "wrap", dataAttr("label") := "Extra values", if s.extra.isEmpty then span(cls := "muted", "-")
                 else span(cls := "payload", s.extra.toList.sortBy(_._1).map((k, v) => span(cls := "kv", code(k), " ", v)))),
               td(div(
                 cls := "row-actions",
@@ -145,9 +146,9 @@ object TopicPage:
             val extra   = KeyValues.Editor(s.extra.toList.sortBy(_._1), "Extra value")
             List(
               td(strong(s.name)),
-              td(Field.choice(queue, ctx.queues, "queue").amend(aria.label := "Queue")),
-              td(Field.choice(handler, ctx.handlers, "handler").amend(aria.label := "Handler")),
-              td(extra.view),
+              td(dataAttr("label") := "Queue", Field.choice(queue, ctx.queues, "queue").amend(aria.label := "Queue")),
+              td(dataAttr("label") := "Handler", Field.choice(handler, ctx.handlers, "handler").amend(aria.label := "Handler")),
+              td(dataAttr("label") := "Extra values", extra.view),
               td(div(
                 cls := "row-actions",
                 button(cls := "button tiny primary", typ := "button", "Save", onClick --> { _ =>
