@@ -24,6 +24,17 @@ final case class Job(
     errorCode: Option[String] = None, // the code of the last error, e.g. "user_not_found"
     checkpoints: Map[String, String] = Map.empty, // saved progress; a retry resumes from it
     retry: List[RetryRule] = Nil,     // this job's own retry rules (before its queue's)
-    idempotencyKey: Option[String] = None // a second enqueue with this key returns this job
+    idempotencyKey: Option[String] = None, // a second enqueue with this key returns this job
+    batch: Option[JobBatch] = None        // the batch it was enqueued in (with many others)
 ) derives JsonCodec, Schema:
   def isRecurring: Boolean = everySeconds.isDefined || cron.isDefined
+
+/** The jobs of one bulk enqueue (a file import, a migration) form a batch: its progress is
+  * followed as a whole, and `onComplete` is enqueued once when every job has ended. */
+final case class JobBatch(id: String, name: String = "", onComplete: Option[BatchCallback] = None)
+    derives JsonCodec, Schema
+
+/** The job enqueued when a batch is done. Its payload also gets batch_id, batch_total,
+  * batch_succeeded and batch_failed. */
+final case class BatchCallback(queue: String, handler: String, payload: Map[String, String] = Map.empty)
+    derives JsonCodec, Schema

@@ -9,6 +9,7 @@ object Header:
     Page.Overview  -> "Overview",
     Page.Jobs()    -> "Jobs",
     Page.Scheduled -> "Scheduled",
+    Page.Batches   -> "Batches",
     Page.Topics    -> "Topics",
     Page.Workers   -> "Workers",
     Page.Console   -> "Console",
@@ -66,7 +67,8 @@ object Header:
 
   private def menuOf(page: Page): Page =
     page match
-      case Page.JobDetail(_) | Page.Jobs(_, _) => Page.Jobs()
+      case Page.JobDetail(_) | Page.Jobs(_, _, _) => Page.Jobs()
+      case Page.Batch(_)                       => Page.Batches
       case Page.TopicDetail(_)                 => Page.Topics
       case Page.Worker(_)                      => Page.Workers
       case Page.Import(_, _) | Page.Migrate    => Page.Enqueue

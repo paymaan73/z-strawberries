@@ -97,7 +97,8 @@ object WorkersPage:
           onClick --> (_ => show((Some(w), i))))),
         languageBadge(w.language)),
       p(cls := "muted small", if w.description.isEmpty then "No description." else w.description),
-      p(cls := "muted small", s"Stopped after ${Format.seconds(w.timeoutSeconds)}. Changed ${Format.stamp(w.updatedAt)}."),
+      p(cls := "muted small", s"Stopped after ${Format.seconds(w.timeoutSeconds)}" +
+        w.memoryMb.fold("")(mb => s" or above $mb MB") + s". Changed ${Format.stamp(w.updatedAt)}."),
       div(cls := "row-actions worker-actions",
         button(typ := "button", cls := "button tiny", if i.enabled then "Edit" else "View code",
           aria.label := s"${if i.enabled then "Edit" else "View"} worker ${w.name}",
@@ -126,12 +127,13 @@ object WorkersPage:
     val language    = Var(firstLang)
     val description = Var(start.fold("")(_.description))
     val timeout     = Var(start.fold("300")(_.timeoutSeconds.toString))
+    val memory      = Var(start.flatMap(_.memoryMb).fold("")(_.toString)) // "" = no limit
     val storedCode  = start.fold(ScriptTemplates.forLanguage(firstLang).head.code)(_.code)
     val draft       = Option(dom.window.sessionStorage.getItem(draftKey(start))).filter(d => d.nonEmpty && d != storedCode)
     val code        = Var(draft.getOrElse(storedCode))
     val restored    = Var(draft.isDefined)
     val saves       = EventBus[Unit]()
-    // What is wrong, and the part it is about: "name", "language", "timeout", "code", or ""
+    // What is wrong, and the part it is about: "name", "language", "timeout", "memory", "code", or ""
     // for an answer of the server about nothing in particular.
     val error       = Var(Option.empty[(String, String)])
 
@@ -146,14 +148,17 @@ object WorkersPage:
         aria.describedBy <-- error.signal.map(e => if e.exists(_._1 == part) then s"worker-error-$part" else "")
       )
 
-    def check(): Either[(String, String), Long] =
+    def check(): Either[(String, String), (Long, Option[Int])] =
       for
         _ <- Either.cond(name.now().trim.nonEmpty, (), "name" -> "Type a name for the worker.")
         _ <- Either.cond(!name.now().trim.exists(_.isWhitespace), (), "name" -> "A name has no spaces; use _ or - instead.")
         _ <- Either.cond(found.contains(language.now()), (), "language" -> "This language's program was not found on the server.")
         t <- timeout.now().trim.toLongOption.filter(_ > 0).toRight("timeout" -> "Type a number of seconds above 0.")
+        m <- if memory.now().trim.isEmpty then Right(None)
+             else memory.now().trim.toIntOption.filter(_ > 0).map(Some(_))
+               .toRight("memory" -> "Type a number of megabytes above 0, or leave it empty.")
         _ <- Either.cond(code.now().trim.nonEmpty, (), "code" -> "Write the script, or start from a template.")
-      yield t
+      yield (t, m)
 
     // Switching the language swaps the code too, while it is still a template (or empty).
     def switchTo(l: ScriptLanguage): Unit =
@@ -187,6 +192,10 @@ object WorkersPage:
       input(typ := "number", minAttr := "1", placeholder := "300", disabled := !editable,
         controlled(value <-- timeout.signal, onInput.mapToValue --> timeout), invalid("timeout"))).amend(errorFor("timeout"))
 
+    val memoryBox = Field("Memory limit (MB, optional)", "one run is stopped when it uses more; empty is no limit",
+      input(typ := "number", minAttr := "1", placeholder := "no limit", disabled := !editable,
+        controlled(value <-- memory.signal, onInput.mapToValue --> memory), invalid("memory"))).amend(errorFor("memory"))
+
     val templateBox = Field("Start from a template", "replaces the code below with a working example",
       select(
         disabled := !editable,
@@ -215,7 +224,8 @@ object WorkersPage:
         else "Read only: this server does not run scripts."),
       errorFor("code")
     )
-    val boxes = Map("name" -> nameBox, "language" -> languageBox, "timeout" -> timeoutBox, "code" -> codeField)
+    val boxes = Map("name" -> nameBox, "language" -> languageBox, "timeout" -> timeoutBox, "memory" -> memoryBox,
+      "code" -> codeField)
 
     div(
       cls := "worker-editor",
@@ -238,7 +248,7 @@ object WorkersPage:
         onSubmit.preventDefault.mapToUnit --> saves,
         onInput --> (_ => error.set(None)),
         onChange --> (_ => error.set(None)),
-        div(cls := "worker-fields", nameBox, languageBox, timeoutBox, templateBox),
+        div(cls := "worker-fields", nameBox, languageBox, timeoutBox, memoryBox, templateBox),
         Field("Description (optional)", "what the worker does, for the list",
           input(typ := "text", placeholder := "for example sends the welcome email", disabled := !editable,
             controlled(value <-- description.signal, onInput.mapToValue --> description))),
@@ -263,14 +273,16 @@ object WorkersPage:
         saves.events.flatMapSwitch { _ =>
           check() match
             case Left(problem) => EventStream.fromValue(Left(problem))
-            case Right(seconds) =>
+            case Right((seconds, megabytes)) =>
               val call = saved.now() match
                 case None =>
                   ServerApi.createScript(NewScriptWorker(name.now().trim, language.now(), code.now(),
-                    description.now().trim, seconds))
+                    description.now().trim, seconds, megabytes))
                 case Some(w) =>
+                  // An empty box removes a limit the worker had: 0 says so to the server.
+                  val memoryChange = megabytes.orElse(Option.when(w.memoryMb.isDefined)(0))
                   ServerApi.changeScript(w.name, ScriptWorkerChange(Some(language.now()), Some(code.now()),
-                    Some(description.now().trim), Some(seconds)))
+                    Some(description.now().trim), Some(seconds), memoryChange))
               call.map(_.left.map(m => partOf(m) -> m))
         } --> {
           case Left((part, problem)) =>
@@ -300,6 +312,7 @@ object WorkersPage:
   private def partOf(message: String): String =
     val m = message.toLowerCase
     if m.contains("timeout") then "timeout"
+    else if m.contains("memory") then "memory"
     else if m.contains("language") || m.contains("runtime") then "language"
     else if m.contains("name") || m.contains("handler") then "name"
     else if m.contains("code") || m.contains("script is empty") then "code"

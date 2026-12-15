@@ -39,8 +39,10 @@ final class ScriptWorkers private (
         exists <- store.scripts.map(_.exists(_.name == name))
         _      <- ZIO.when(exists)(ZIO.fail(Conflict(s"script worker '$name' already exists")))
         _      <- checked(req.language, req.code, req.timeoutSeconds)
+        _      <- checkedMemory(req.memoryMb)
         now    <- Time.now
-        worker  = ScriptWorker(name, req.language, req.code, req.description.trim, req.timeoutSeconds, now, now)
+        worker  = ScriptWorker(name, req.language, req.code, req.description.trim, req.timeoutSeconds, now, now,
+                    req.memoryMb)
         _      <- save(worker)
       yield worker
     }
@@ -56,8 +58,10 @@ final class ScriptWorkers private (
                     code = change.code.getOrElse(old.code),
                     description = change.description.map(_.trim).getOrElse(old.description),
                     timeoutSeconds = change.timeoutSeconds.getOrElse(old.timeoutSeconds),
+                    memoryMb = change.memoryMb.fold(old.memoryMb)(mb => Option.when(mb > 0)(mb)),
                     updatedAt = now)
         _      <- checked(worker.language, worker.code, worker.timeoutSeconds)
+        _      <- checkedMemory(worker.memoryMb)
         _      <- save(worker)
       yield worker
     }
@@ -96,6 +100,7 @@ final class ScriptWorkers private (
       code     <- ZIO.fromOption(req.code.orElse(saved.map(_.code)))
                     .orElseFail(NotFound(s"no script worker named '$name'"))
       timeout   = saved.map(_.timeoutSeconds).getOrElse(60L).min(120L)
+      memory    = saved.flatMap(_.memoryMb)
       _        <- checked(language, code, timeout)
       output   <- Ref.make(Vector.empty[String])
       progress <- Ref.make(Option.empty[Int])
@@ -109,7 +114,7 @@ final class ScriptWorkers private (
                         case Some(ScriptRunner.Signal.ErrorCode(c)) => code2.set(Some(c)) *> keep(output, t)
                         case _                                      => keep(output, t)
                     case ScriptRunner.Line.Err(t) => keep(output, t)
-                  }).mapError(e => BadRequest(s"the script could not start: ${e.getMessage}"))
+                  }, memory).mapError(e => BadRequest(s"the script could not start: ${e.getMessage}"))
       end      <- Time.now
       lines    <- output.get
       p        <- progress.get
@@ -121,7 +126,7 @@ final class ScriptWorkers private (
       output = lines.toList,
       progress = p,
       errorCode = c,
-      error = failure(outcome, timeout)
+      error = failure(outcome, timeout, memory)
     )
 
   private def keep(output: Ref[Vector[String]], line: String): UIO[Unit] =
@@ -136,6 +141,9 @@ final class ScriptWorkers private (
       case Some(list) => ZIO.succeed(list)
       case None       => ScriptRunner.runtimes(config).tap(list => runtimes.set(Some(list)))
     }
+
+  private def checkedMemory(mb: Option[Int]): IO[ApiError, Unit] =
+    ZIO.when(mb.exists(m => m < 16 || m > 1024 * 1024))(ZIO.fail(BadRequest("memoryMb must be 16 to 1048576"))).unit
 
   private def checked(language: ScriptLanguage, code: String, timeout: Long): IO[ApiError, Unit] =
     for
@@ -171,8 +179,10 @@ object ScriptWorkers:
       _       <- workers.refresh
     yield workers
 
-  private def failure(outcome: ScriptRunner.Outcome, timeout: Long): Option[String] =
-    if outcome.timedOut then Some(s"the script ran longer than $timeout s and was stopped")
+  private def failure(outcome: ScriptRunner.Outcome, timeout: Long, memoryMb: Option[Int]): Option[String] =
+    if outcome.overMemory then
+      Some(s"the script used more than ${memoryMb.getOrElse(0)} MB of memory and was stopped")
+    else if outcome.timedOut then Some(s"the script ran longer than $timeout s and was stopped")
     else
       outcome.exitCode.filter(_ != 0).map { code =>
         val last = outcome.stderr.filter(_.trim.nonEmpty).takeRight(3).mkString(" | ")
@@ -204,11 +214,12 @@ object ScriptWorkers:
                             case Some(ScriptRunner.Signal.ErrorCode(c))     => code.set(Some(c))
                             case None                                       => log(t)
                         case ScriptRunner.Line.Err(t) => log(s"stderr: $t")
-                      })
+                      }, worker.memoryMb)
         errorCode <- code.get
         _         <- ZIO.unless(outcome.exitCode.contains(0))(
                        ctx.fail(
-                         if outcome.timedOut then "timeout" else errorCode.getOrElse("script_failed"),
-                         failure(outcome, worker.timeoutSeconds).getOrElse("the script failed")))
+                         if outcome.overMemory then "memory_limit"
+                         else if outcome.timedOut then "timeout" else errorCode.getOrElse("script_failed"),
+                         failure(outcome, worker.timeoutSeconds, worker.memoryMb).getOrElse("the script failed")))
       yield ()
     )

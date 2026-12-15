@@ -18,7 +18,8 @@ object Cli:
       |       z-strawberries            start the server
       |
       |Jobs
-      |  jobs [--queue Q] [--status S] [--limit N]   newest jobs first
+      |  jobs [--queue Q] [--status S] [--batch B] [--limit N]
+      |                                              newest jobs first
       |  job ID                                      details: side effects, timeline, children
       |  watch [ID]                                  live timeline of one job or of all jobs
       |  enqueue QUEUE HANDLER [k=v ...] [--key K] [--delay SEC] [--at "YYYY-MM-DD HH:MM"]
@@ -32,6 +33,14 @@ object Cli:
       |  stop ID                                     interrupt and revert its side effects
       |  interrupt ID                                interrupt and keep its side effects
       |  delete ID                                   delete a job that is not running
+      |  retry ID                                    run an ended job again (it keeps its saved
+      |                                              steps, so it goes on where it stopped)
+      |  retry [--queue Q] [--handler H] [--code C] [--batch B] [--status S,...] [--yes]
+      |                                              run many ended jobs again (Failed unless
+      |                                              --status); without --yes only counts them
+      |  batches                                     bulk enqueues (file imports) and their progress
+      |  batch ID                                    one batch: its jobs by status, its callback
+      |  batch retry ID                              run its unsuccessful jobs again
       |  scheduled                                   jobs waiting for their time
       |
       |Server
@@ -51,16 +60,21 @@ object Cli:
       |  project delete NAME --yes                   remove a project with its jobs
       |  queue add NAME [--partitions N] [--attempts N] [--backoff MS] [--timeout SEC]
       |          [--capacity N] [--strategy BackPressure|Dropping|Sliding] [--key-field F]
-      |                                              add a queue to the project of --project
+      |          [--rate JOBS/SEC] [--max-payload-kb N] [--memory-mb N]
+      |                                              add a queue to the project of --project;
+      |                                              --rate 100/60 starts at most 100 jobs a
+      |                                              minute, --memory-mb limits its waiting jobs
       |  queue remove NAME                           remove a queue without unfinished jobs
       |
       |Script workers (job handlers written in JavaScript, Python or Ruby)
       |  scripts                                     script workers and the languages found
       |  script NAME                                 one script worker with its code
       |  script create NAME --file FILE [--lang javascript|python|ruby]
-      |          [--description TEXT] [--timeout SEC]
-      |                                              create one; jobs can use NAME as handler
+      |          [--description TEXT] [--timeout SEC] [--memory-mb N]
+      |                                              create one; jobs can use NAME as handler;
+      |                                              a run over --memory-mb is stopped
       |  script update NAME [--file FILE] [--lang L] [--description TEXT] [--timeout SEC]
+      |          [--memory-mb N (0: no limit)]
       |                                              change its code or settings
       |  script delete NAME --yes                    remove it (not while jobs use it)
       |  script test NAME [k=v ...] [--file FILE [--lang L]]
@@ -68,9 +82,10 @@ object Cli:
       |
       |Import (one job per row of a CSV or JSON file)
       |  import FILE --queue Q --handler H [--key-field F] [--at "YYYY-MM-DD HH:MM" | --delay SEC]
-      |          [--spread SEC] [--once PREFIX] [--yes]
+      |          [--spread SEC] [--once PREFIX] [--name TEXT] [--on-complete QUEUE/HANDLER] [--yes]
       |                                              shows an overview of the file; with --yes
-      |                                              enqueues one job per row
+      |                                              enqueues one job per row, as one batch
+      |                                              (--on-complete runs once when all ended)
       |
       |Copy jobs in from another job system that keeps them in Redis (Redis is only read)
       |  migrate layouts                             layouts that come with the server
@@ -229,13 +244,29 @@ object Cli:
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>
-        val query = List("queue", "status", "limit").flatMap(k => o.get(k).map(v => s"$k=$v"))
+        val query = List("queue", "status", "limit", "batch").flatMap(k => o.get(k).map(v => s"$k=$v"))
         raw(api.get("/jobs" + query.mkString("?", "&", "").stripSuffix("?")))(t =>
           api.as[List[Job]](t).map(View.jobs))
       case "job" :: id :: Nil =>
         resolve(api, id).flatMap(full => raw(api.get(s"/jobs/$full"))(t => api.as[JobDetails](t).map(View.job)))
       case "stop" :: id :: Nil      => action(api, id, "stop", json)
       case "interrupt" :: id :: Nil => action(api, id, "interrupt", json)
+      case "retry" :: Nil =>
+        for
+          statuses <- ZIO.foreach(o.get("status").toList.flatMap(_.split(',').map(_.trim).filter(_.nonEmpty)))(s =>
+                        ZIO.fromOption(JobStatus.values.find(_.toString.equalsIgnoreCase(s)))
+                          .orElseFail(CliError(s"--status '$s' is not a job status", 2)))
+          req       = RetryJobs(o.get("queue"), o.get("handler"), o.get("code"), o.get("batch"), statuses,
+                        dryRun = !flags.contains("yes"))
+          out      <- raw(api.post("/jobs/retry", req.toJson))(t => api.as[RetryResult](t).map(View.retried))
+        yield out
+      case "retry" :: id :: Nil => action(api, id, "retry", json)
+      case "batches" :: Nil =>
+        raw(api.get("/batches"))(t => api.as[List[BatchInfo]](t).map(View.batches))
+      case "batch" :: "retry" :: id :: Nil =>
+        raw(api.post(s"/batches/${enc(id)}/retry"))(t => api.as[RetryResult](t).map(View.retried))
+      case "batch" :: id :: Nil =>
+        raw(api.get(s"/batches/${enc(id)}"))(t => api.as[BatchInfo](t).map(View.batch))
       case "delete" :: id :: Nil =>
         resolve(api, id).flatMap(full => raw(api.delete(s"/jobs/$full"))(t => api.as[Ack](t).map(_.message)))
       case "reschedule" :: id :: Nil =>
@@ -293,7 +324,9 @@ object Cli:
           code <- readFile(file)
           lang <- language(o.get("lang"), Some(file))
           time <- number(o, "timeout")
-          req   = NewScriptWorker(name, lang, code, o.getOrElse("description", ""), time.getOrElse(300L))
+          mem  <- number(o, "memory-mb")
+          req   = NewScriptWorker(name, lang, code, o.getOrElse("description", ""), time.getOrElse(300L),
+                    mem.map(_.toInt))
           out  <- raw(api.post("/scripts", req.toJson))(t => api.as[ScriptWorker](t).map(w =>
                     s"script worker ${w.name} created (${w.language})\n" +
                       s"try it:  z-strawberries script test ${w.name} key=value\n" +
@@ -304,8 +337,10 @@ object Cli:
           code <- ZIO.foreach(o.get("file"))(readFile)
           lang <- ZIO.foreach(o.get("lang"))(l => language(Some(l), None))
           time <- number(o, "timeout")
-          req   = ScriptWorkerChange(lang, code, o.get("description"), time)
-          _    <- ZIO.when(req == ScriptWorkerChange())(ZIO.fail(CliError("give --file, --lang, --description or --timeout", 2)))
+          mem  <- number(o, "memory-mb")
+          req   = ScriptWorkerChange(lang, code, o.get("description"), time, mem.map(_.toInt))
+          _    <- ZIO.when(req == ScriptWorkerChange())(
+                    ZIO.fail(CliError("give --file, --lang, --description, --timeout or --memory-mb", 2)))
           out  <- raw(api.put(s"/scripts/${enc(name)}", req.toJson))(t => api.as[ScriptWorker](t).map(w =>
                     s"script worker ${w.name} changed; jobs that start from now on run the new code"))
         yield out
@@ -337,7 +372,12 @@ object Cli:
                          .orElseFail(CliError(s"--at '$text' should look like 2026-12-31 09:30", 2)))
           _       <- ZIO.foreachDiscard(o.get("key-field"))(f =>
                        ZIO.when(!rows.exists(_.contains(f)))(ZIO.fail(CliError(s"$file has no column '$f'", 2))))
-          req      = BulkEnqueue(queue, handler, rows, o.get("key-field"), at, delay, spread, o.get("once"))
+          done    <- ZIO.foreach(o.get("on-complete"))(t => t.split('/') match
+                       case Array(q, h) if q.nonEmpty && h.nonEmpty => ZIO.succeed(BatchCallback(q, h))
+                       case _ => ZIO.fail(CliError(s"--on-complete '$t' should look like QUEUE/HANDLER", 2)))
+          req      = BulkEnqueue(queue, handler, rows, o.get("key-field"), at, delay, spread, o.get("once"),
+                       batchName = Some(o.getOrElse("name", java.nio.file.Paths.get(file).getFileName.toString)),
+                       onComplete = done)
           plan     = View.importPlan(req)
           out     <- if !flags.contains("yes") then ZIO.succeed(s"$view\n\n$plan\nAdd --yes to enqueue them.")
                      else raw(api.post("/jobs/bulk", req.toJson))(t =>
@@ -532,11 +572,17 @@ object Cli:
       backoff  <- number(o, "backoff", 1000)
       timeout  <- number(o, "timeout", 300)
       capacity <- o.get("capacity").fold(Right(None))(v => number(o, "capacity", 0).map(Some(_)))
+      rate     <- o.get("rate").fold(Right(None))(v => v.split('/') match
+                    case Array(j, s) if j.trim.toIntOption.isDefined && s.trim.toLongOption.isDefined =>
+                      Right(Some(RateLimit(j.trim.toInt, s.trim.toLong)))
+                    case _ => Left(CliError(s"--rate '$v' should look like JOBS/SECONDS, for example 100/60", 2)))
+      payload  <- o.get("max-payload-kb").fold(Right(None))(_ => number(o, "max-payload-kb", 0).map(n => Some(n.toInt)))
+      memory   <- o.get("memory-mb").fold(Right(None))(_ => number(o, "memory-mb", 0).map(n => Some(n.toInt)))
       strategy <- o.get("strategy").fold(Right(FullStrategy.BackPressure))(s =>
                     FullStrategy.values.find(_.toString.equalsIgnoreCase(s))
                       .toRight(CliError(s"--strategy is BackPressure, Dropping or Sliding, not '$s'", 2)))
     yield QueueConfig(name, capacity.map(_.toInt), strategy, lanes.toInt, attempts.toInt, backoff, timeout,
-      o.get("key-field"))
+      o.get("key-field"), rateLimit = rate, maxPayloadKb = payload, memoryMb = memory)
 
   /** "emails:4:3,billing:2" as queues: NAME[:LANES[:ATTEMPTS[:TIMEOUT_SEC]]]. */
   private def queueSpecs(text: String): Either[CliError, List[QueueConfig]] =

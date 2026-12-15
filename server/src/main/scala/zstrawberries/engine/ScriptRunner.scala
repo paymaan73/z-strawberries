@@ -35,7 +35,8 @@ object ScriptRunner:
     case Out(text: String)
     case Err(text: String)
 
-  final case class Outcome(exitCode: Option[Int], timedOut: Boolean, stderr: List[String])
+  final case class Outcome(exitCode: Option[Int], timedOut: Boolean, stderr: List[String],
+      overMemory: Boolean = false)
 
   private def extension(language: ScriptLanguage): String = language match
     case ScriptLanguage.JavaScript => ".js"
@@ -63,7 +64,8 @@ object ScriptRunner:
       timeoutSeconds: Long,
       env: Map[String, String],
       stdin: String,
-      onLine: Line => UIO[Unit]
+      onLine: Line => UIO[Unit],
+      memoryMb: Option[Int] = None
   ): Task[Outcome] =
     ZIO.scoped {
       for
@@ -74,6 +76,8 @@ object ScriptRunner:
                    })(f => ZIO.attemptBlocking(Files.deleteIfExists(f)).ignore)
         process <- ZIO.acquireRelease(ZIO.attemptBlocking(start(config.command(language), file, env)))(kill)
         errors  <- Ref.make(Vector.empty[String])
+        over    <- Ref.make(false)
+        _       <- ZIO.foreachDiscard(memoryMb)(mb => guard(process, mb, over).forkScoped)
         _       <- ZIO.attemptBlocking {
                      val in = process.getOutputStream
                      try in.write(stdin.getBytes(UTF_8)) finally in.close()
@@ -86,7 +90,8 @@ object ScriptRunner:
         _       <- ZIO.when(exit.isEmpty)(kill(process))
         _       <- out.join.ignore *> err.join.ignore
         stderr  <- errors.get
-      yield Outcome(exit, exit.isEmpty, stderr.toList)
+        killed  <- over.get
+      yield Outcome(if killed then None else exit, exit.isEmpty, stderr.toList, killed)
     }
 
   private def start(command: String, file: Path, env: Map[String, String]): Process =
@@ -94,6 +99,35 @@ object ScriptRunner:
     builder.environment().putAll(env.asJava)
     builder.directory(file.getParent.toFile)
     builder.start()
+
+  // Looks at the memory the script (with the programs it started) uses, five times a second,
+  // and kills it when it is over the limit. This works the same on Linux and macOS, and for
+  // every language, where an OS limit (ulimit) would not.
+  private def guard(p: Process, mb: Int, over: Ref[Boolean]): UIO[Unit] =
+    (residentKb(p).flatMap {
+      case Some(kb) if kb > mb.toLong * 1024 => over.set(true) *> kill(p)
+      case _                                 => ZIO.unit
+    } *> ZIO.sleep(200.millis)).repeatWhileZIO(_ => over.get.map(o => !o && p.isAlive))
+
+  /** The resident memory of the process and its children, in KB (None if unknown). */
+  def residentKb(p: Process): UIO[Option[Long]] =
+    ZIO.attemptBlocking {
+      val pids = p.pid() :: p.descendants().toList.asScala.map(_.pid()).toList
+      val proc = java.nio.file.Paths.get("/proc")
+      if Files.isDirectory(proc) then
+        Some(pids.flatMap { pid =>
+          val status = proc.resolve(pid.toString).resolve("status")
+          if !Files.exists(status) then None
+          else Files.readAllLines(status).asScala.find(_.startsWith("VmRSS:"))
+            .flatMap(_.split("\\s+").lift(1)).flatMap(_.toLongOption)
+        }.sum)
+      else
+        val ps = ProcessBuilder("ps", "-o", "rss=", "-p", pids.mkString(",")).redirectErrorStream(true).start()
+        val text = String(ps.getInputStream.readAllBytes(), UTF_8)
+        ps.waitFor()
+        val kbs = text.linesIterator.map(_.trim).flatMap(_.toLongOption).toList
+        Option.when(kbs.nonEmpty)(kbs.sum)
+    }.orElseSucceed(None)
 
   private def kill(p: Process): UIO[Unit] =
     ZIO.succeed {
