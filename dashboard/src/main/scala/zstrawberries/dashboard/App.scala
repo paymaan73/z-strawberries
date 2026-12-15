@@ -34,7 +34,7 @@ object App:
   private def render(page: Page): HtmlElement =
     page match
       case Page.Overview      => OverviewPage.view
-      case Page.Jobs(q, s)    => JobsPage.view(q, s)
+      case Page.Jobs(q, s, b) => JobsPage.view(q, s, b)
       case Page.JobDetail(id) => JobPage.view(id)
       case Page.Topics        => TopicsPage.view
       case Page.TopicDetail(n) => TopicPage.view(n)
@@ -47,11 +47,13 @@ object App:
       case Page.Worker(n)     => WorkersPage.view(Some(n))
       case Page.Import(h, q)  => ImportPage.view(h, q)
       case Page.Migrate       => MigratePage.view
+      case Page.Batches       => BatchesPage.view
+      case Page.Batch(id)     => BatchPage.view(id)
 
   private def title(page: Page): String =
     page match
       case Page.Overview       => "Overview"
-      case Page.Jobs(_, _)     => "Jobs"
+      case Page.Jobs(_, _, _)  => "Jobs"
       case Page.JobDetail(id)  => s"Job ${Format.shortId(id)}"
       case Page.Topics         => "Topics"
       case Page.TopicDetail(n) => s"Topic $n"
@@ -65,3 +67,5 @@ object App:
       case Page.Worker(n)      => s"Worker $n"
       case Page.Import(_, _)   => "Import jobs"
       case Page.Migrate        => "Copy jobs"
+      case Page.Batches        => "Batches"
+      case Page.Batch(id)      => s"Batch $id"

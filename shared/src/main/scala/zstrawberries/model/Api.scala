@@ -43,7 +43,8 @@ final case class QueueInfo(
     waiting: Int,
     running: Int,
     lanes: List[Int] = Nil,             // waiting jobs per lane (partition)
-    counts: Map[String, Int] = Map.empty // remembered jobs of this queue by status
+    counts: Map[String, Int] = Map.empty, // remembered jobs of this queue by status
+    waitingBytes: Long = 0              // memory the payloads of the waiting jobs use
 ) derives JsonCodec, Schema
 
 /** A subscriber turns every event of its topic into a job in its own queue. `extra` is
@@ -206,7 +207,8 @@ final case class ScriptWorker(
     description: String = "",
     timeoutSeconds: Long = 300, // one run is killed after this long
     createdAt: Long = 0,
-    updatedAt: Long = 0
+    updatedAt: Long = 0,
+    memoryMb: Option[Int] = None // one run is killed when it uses more memory than this
 ) derives JsonCodec, Schema
 
 final case class NewScriptWorker(
@@ -214,7 +216,8 @@ final case class NewScriptWorker(
     language: ScriptLanguage,
     code: String,
     description: String = "",
-    timeoutSeconds: Long = 300
+    timeoutSeconds: Long = 300,
+    memoryMb: Option[Int] = None
 ) derives JsonCodec, Schema
 
 /** Only the given fields change. */
@@ -222,7 +225,8 @@ final case class ScriptWorkerChange(
     language: Option[ScriptLanguage] = None,
     code: Option[String] = None,
     description: Option[String] = None,
-    timeoutSeconds: Option[Long] = None
+    timeoutSeconds: Option[Long] = None,
+    memoryMb: Option[Int] = None // 0 removes the limit
 ) derives JsonCodec, Schema
 
 /** A language's program on the server, and whether it was found. */
@@ -257,12 +261,49 @@ final case class BulkEnqueue(
     delaySeconds: Option[Long] = None,     // ...or this many seconds from now; else now
     spreadSeconds: Option[Long] = None,    // spread the jobs evenly over this many seconds
     idempotencyPrefix: Option[String] = None, // job i gets the key "<prefix>-<i>": a repeat enqueues nothing new
-    retry: List[RetryRule] = Nil
+    retry: List[RetryRule] = Nil,
+    batchName: Option[String] = None,      // shown with the batch; the file name, for example
+    onComplete: Option[BatchCallback] = None // enqueued once when every job of the batch has ended
 ) derives JsonCodec, Schema
 
 /** `enqueued` new jobs; `existing` rows whose idempotency key already had a job. */
 final case class BulkResult(enqueued: Int, existing: Int, firstId: Option[String], lastId: Option[String],
-    firstRunAt: Option[Long], lastRunAt: Option[Long]) derives JsonCodec, Schema
+    firstRunAt: Option[Long], lastRunAt: Option[Long], batchId: Option[String] = None) derives JsonCodec, Schema
+
+/** A batch and how far it is. `counts` are its jobs by status; it is done when every job
+  * has ended. */
+final case class BatchInfo(
+    id: String,
+    name: String,
+    queue: String,
+    handler: String,
+    total: Int,
+    finished: Int,
+    succeeded: Int,
+    failed: Int,              // ended without success: failed, stopped, dropped and so on
+    counts: Map[String, Int],
+    done: Boolean,
+    createdAt: Long,
+    endedAt: Option[Long],    // when the last job ended, once done
+    onComplete: Option[BatchCallback] = None,
+    callbackJobId: Option[String] = None
+) derives JsonCodec, Schema
+
+/** Which ended jobs to run again. Every filter given must match; `statuses` is Failed
+  * unless given. With dryRun only the count is returned. */
+final case class RetryJobs(
+    queue: Option[String] = None,
+    handler: Option[String] = None,
+    errorCode: Option[String] = None,
+    batch: Option[String] = None,
+    statuses: List[JobStatus] = Nil,
+    ids: List[String] = Nil,
+    dryRun: Boolean = false
+) derives JsonCodec, Schema
+
+/** `retried` jobs are back in their queues (`dropped` of them found a full queue). */
+final case class RetryResult(retried: Int, dropped: Int, skipped: Int, ids: List[String], dryRun: Boolean,
+    message: String) derives JsonCodec, Schema
 
 /** A job's state in the old system. */
 enum SourceState derives JsonCodec, Schema:

@@ -195,6 +195,10 @@ object Projects:
       else if q.backoffMillis < 0 then Left(s"queue $n: backoffMillis can not be negative")
       else if q.timeoutSeconds < 1 then Left(s"queue $n: timeoutSeconds must be at least 1")
       else if q.keyField.exists(_.trim.isEmpty) then Left(s"queue $n: keyField can not be empty")
+      else if q.rateLimit.exists(r => r.jobs < 1 || r.perSeconds < 1) then
+        Left(s"queue $n: a rate limit needs at least 1 job in at least 1 second")
+      else if q.maxPayloadKb.exists(kb => kb < 1 || kb > 1024 * 1024) then Left(s"queue $n: maxPayloadKb must be 1 to 1048576")
+      else if q.memoryMb.exists(mb => mb < 1 || mb > 1024 * 1024) then Left(s"queue $n: memoryMb must be 1 to 1048576")
       else RetryPolicy.check(q.retry, n, names.contains, _ => true)
     names.diff(names.distinct).headOption match
       case Some(twice) => Left(s"queue '$twice' is listed twice")

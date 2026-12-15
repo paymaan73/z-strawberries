@@ -139,6 +139,9 @@ object ImportPage:
     val after      = Var("")   // minutes
     val spread     = Var("")   // minutes
     val once       = Var("")
+    val batchName  = Var(f.name)
+    val thenQueue  = Var("")   // the job run when all are done: its queue...
+    val thenRun    = Var("")   // ...and its handler; both or neither
     val confirming = Var(false)
     val working    = Var(false)
     val sends      = EventBus[Unit]()
@@ -180,10 +183,15 @@ object ImportPage:
           if spread.now().trim.isEmpty then Right(None)
           else minutes(spread.now()).map(m => Some(m * 60)).toRight("spread" -> "Type a number of minutes above 0, or leave it empty.")
         _ <- Either.cond(!once.now().trim.exists(_.isWhitespace), (), "once" -> "The prefix has no spaces.")
+        _ <- Either.cond(thenQueue.now().nonEmpty || thenRun.now().isEmpty, (), "then" -> "Choose the queue of the job to run, or no handler.")
+        _ <- Either.cond(thenRun.now().nonEmpty || thenQueue.now().isEmpty, (), "then" -> "Choose the handler to run, or no queue.")
       yield BulkEnqueue(queue.now(), handler.now(), f.rows,
         keyField = Option(keyColumn.now()).filter(_.nonEmpty),
         runAt = timing._1, delaySeconds = timing._2, spreadSeconds = spreadSeconds,
-        idempotencyPrefix = Option(once.now().trim).filter(_.nonEmpty))
+        idempotencyPrefix = Option(once.now().trim).filter(_.nonEmpty),
+        batchName = Option(batchName.now().trim).filter(_.nonEmpty),
+        onComplete = Option.when(thenQueue.now().nonEmpty && thenRun.now().nonEmpty)(
+          BatchCallback(thenQueue.now(), thenRun.now())))
 
     val summary: Signal[String] =
       queue.signal.combineWith(handler.signal, start.signal, at.signal, after.signal, spread.signal).map {
@@ -237,7 +245,19 @@ object ImportPage:
       "a key prefix; row 1 gets the key <prefix>-1 and so on. Importing the same file again with the same prefix enqueues nothing new.",
       input(typ := "text", placeholder := s"for example ${f.name.takeWhile(_ != '.').filter(c => c.isLetterOrDigit || c == '-' || c == '_')}",
         invalid("once"), controlled(value <-- once.signal, onInput.mapToValue --> once))).amend(errorFor("once"))
-    val boxes = Map("queue" -> queueBox, "handler" -> handlerBox, "when" -> whenBox, "spread" -> spreadBox, "once" -> onceBox)
+    val batchBox   = Field("Batch name (optional)", "the jobs of this import form a batch; its progress is on the Batches page",
+      input(typ := "text", placeholder := f.name, controlled(value <-- batchName.signal, onInput.mapToValue --> batchName)))
+    val thenBox    = Field.group("When all are done, run (optional)",
+      cls("invalid") <-- error.signal.map(_.exists(_._1 == "then")),
+      div(cls := "two",
+        Field.choice(thenQueue, queueNames, "no queue").amend(aria.label := "Queue of the job to run when all are done",
+          invalid("then")),
+        Field.choice(thenRun, handlerNames, "no handler").amend(aria.label := "Handler to run when all are done",
+          invalid("then"))),
+      small("one job, once every job of the file has ended; its payload gets batch_id, batch_total, batch_succeeded and batch_failed"),
+      errorFor("then"))
+    val boxes = Map("queue" -> queueBox, "handler" -> handlerBox, "when" -> whenBox, "spread" -> spreadBox, "once" -> onceBox,
+      "then" -> thenBox)
 
     def focus(part: String): Unit =
       boxes.get(part).foreach(box => Option(box.ref.querySelector("input, select, textarea"))
@@ -264,6 +284,8 @@ object ImportPage:
         )),
       whenBox,
       div(cls := "two", spreadBox, onceBox),
+      batchBox,
+      thenBox,
       p(cls := "import-summary", role := "status", child.text <-- summary),
       child <-- confirming.signal.combineWith(working.signal).map { (sure, busy) =>
         if !sure then
@@ -314,6 +336,7 @@ object ImportPage:
           r.firstRunAt.map(t => stat(Format.stamp(t), "first runs at")),
           r.lastRunAt.map(t => stat(Format.stamp(t), "last runs at")))),
       div(cls := "actions",
+        r.batchId.map(id => Router.link(Page.Batch(id), cls := "button primary", "Follow the batch")),
         Router.link(Page.Jobs(queue = queue), cls := "button", s"See the jobs of $queue"),
         r.firstId.map(id => Router.link(Page.JobDetail(id), cls := "button", s"Open the first job (${Format.shortId(id)})")))
     )

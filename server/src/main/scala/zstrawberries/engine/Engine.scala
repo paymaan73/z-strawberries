@@ -19,9 +19,11 @@ final case class Engine(
     store: JobStore,
     handlers: Handlers,
     backups: Backups,
-    scripts: ScriptWorkers
+    scripts: ScriptWorkers,
+    batches: Batches
 ):
   def handlerNames: List[String] = handlers.names
+  def jobsRetryable: List[zstrawberries.model.JobStatus] = Jobs.retryable
 
 object Engine:
   def make(setup: Setup): ZIO[Scope & JobStore & Tools, Nothing, Engine] =
@@ -35,11 +37,12 @@ object Engine:
       completions <- Completions.make
       jobsLater   <- Promise.make[Nothing, Jobs]
       runner       = Runner(store, recorder, running, completions, handlers, tools, jobsLater)
-      queues      <- QueueManager.make(setup.queues, store, recorder, runner, running)
+      queues      <- QueueManager.make(setup.queues, store, recorder, runner, running, completions)
       scheduler   <- JobScheduler.make(store, recorder, queues)
       once        <- Semaphore.make(1)
       jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once)
       _           <- jobsLater.succeed(jobs)
+      batches     <- Batches.make(store, jobs, completions)
       _           <- ZIO.foreachDiscard(setup.queues)(q =>
                        ZIO.fromEither(RetryPolicy.check(q.retry, q.name, n => setup.queues.exists(_.name == n),
                          handlers.get(_).isDefined)).orDieWith(e => IllegalArgumentException(s"queue ${q.name}: $e")))
@@ -51,6 +54,6 @@ object Engine:
                        () => handlers.names.toSet, restoring, scripts)
       _           <- queues.startWorkers
       _           <- Recovery.run(store, queues, scheduler, flows, recorder)
-    yield Engine(jobs, queues, topics, races, flows, recorder, running, store, handlers, backups, scripts)
+    yield Engine(jobs, queues, topics, races, flows, recorder, running, store, handlers, backups, scripts, batches)
 
   def layer(setup: Setup): ZLayer[JobStore & Tools, Nothing, Engine] = ZLayer.scoped(make(setup))

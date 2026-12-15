@@ -1,5 +1,5 @@
 // z-strawberries build: `shared` (JVM + JS model), `server` (JVM engine + API), `dashboard` (JS UI).
-ThisBuild / version      := "0.2.0"
+ThisBuild / version      := "0.3.0"
 ThisBuild / scalaVersion := "3.3.7"
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature")
 

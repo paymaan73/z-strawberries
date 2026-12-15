@@ -38,9 +38,9 @@ The project `default` can not be changed or removed (`409`): its queues come fro
 | Method | Path | Description | Errors |
 |---|---|---|---|
 | GET | `/scripts` | Script workers, `enabled` (`ZSTRAWBERRIES_SCRIPTS`), and the languages the server found | |
-| POST | `/scripts` | Create: `{"name":"send-welcome","language":"Python","code":"...","description":"","timeoutSeconds":300}` | 400 bad name, empty code, language not found; 409 name taken, a handler in the code, or scripts off |
+| POST | `/scripts` | Create: `{"name":"send-welcome","language":"Python","code":"...","description":"","timeoutSeconds":300,"memoryMb":256}` | 400 bad name, empty code, language not found; 409 name taken, a handler in the code, or scripts off |
 | GET | `/scripts/{name}` | One script worker with its code | 404 |
-| PUT | `/scripts/{name}` | Change `language`, `code`, `description` or `timeoutSeconds` | 400, 404, 409 scripts off |
+| PUT | `/scripts/{name}` | Change `language`, `code`, `description`, `timeoutSeconds` or `memoryMb` (0: no limit) | 400, 404, 409 scripts off |
 | DELETE | `/scripts/{name}` | Remove it | 404, 409 while unfinished jobs use it |
 | POST | `/scripts/{name}/test` | Run once: `{"payload":{...}}`, or with `code` and `language` for unsaved code. Answers `ok`, `exitCode`, `millis`, `output`, `progress`, `errorCode`, `error` | 400, 404, 409 scripts off |
 | POST | `/jobs/bulk` | One job per payload: `{"queue":"emails","handler":"send-welcome","payloads":[{...}],"keyField":"app_id","runAt":1767171600000,"spreadSeconds":3600,"idempotencyPrefix":"welcome-dec"}`. Answers `enqueued`, `existing` (rows whose key already had a job), first and last id and run time. At most 100,000 | 400, 404 unknown queue |
@@ -50,6 +50,35 @@ A script reads the payload as JSON on stdin (also `$ZS_PAYLOAD`; and `$ZS_JOB_ID
 `progress: N`, `checkpoint: key=value`, `error_code: CODE`; other lines go to the timeline.
 Exit code 0 is success; any other ends the attempt with the error code (default
 `script_failed`) for the retry rules.
+
+## Batches and running jobs again
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/batches` | Every batch (the jobs of one bulk enqueue) with its progress, newest first | |
+| GET | `/batches/{id}` | One batch: `total`, `finished`, `succeeded`, `failed`, `counts` by status, `done`, `endedAt`, `onComplete` and `callbackJobId` | 404 |
+| POST | `/batches/{id}/retry` | Run the batch's jobs that ended without success again. The callback is not enqueued a second time | 404 |
+| POST | `/jobs/{id}/retry` | Run an ended job (`Failed`, `Stopped`, `Interrupted`, `Cancelled`, `Dropped`) again from its first attempt; its saved steps are kept | 404, 409 not ended, succeeded or recurring |
+| POST | `/jobs/retry` | Run many ended jobs again: `{"queue":"emails","handler":"send-welcome","errorCode":"smtp_down","batch":"batch-3f9a1c2e","statuses":["Failed"],"ids":[],"dryRun":true}`; every filter is optional and `statuses` is `Failed` unless given. Answers `retried`, `dropped` (found a full queue), `skipped` (recurring), the first 100 `ids` and a `message` | 400 a status that can not be run again |
+
+`POST /jobs/bulk` takes `batchName` and `onComplete` (`{"queue":"reports","handler":"campaign_report","payload":{}}`)
+and answers with `batchId`. The callback job gets `batch_id`, `batch_total`,
+`batch_succeeded` and `batch_failed` added to its payload and is enqueued once (idempotency
+key `batch:<id>:done`). `GET /jobs?batch=ID` lists the jobs of a batch.
+
+## Queue limits
+
+A queue (in a project's `queues`, or the server's setup) takes three optional limits:
+
+| Field | Example | Meaning |
+|---|---|---|
+| `rateLimit` | `{"jobs":100,"perSeconds":60}` | At most `jobs` jobs start in any `perSeconds` seconds, over all lanes; the others wait in the queue |
+| `maxPayloadKb` | `64` | A job whose payload JSON is bigger is refused with 400 (a bulk enqueue names the row) |
+| `memoryMb` | `256` | The payloads of the waiting jobs use at most this much. When it is used up the queue's `strategy` decides: wait (`BackPressure`), drop the new job with 429 (`Dropping`) or drop the oldest waiting jobs (`Sliding`) |
+
+`GET /queues` answers `waitingBytes` for each queue. A script worker takes `memoryMb` too
+(16 or more; in a change, 0 removes it): a run that uses more is stopped and the job fails
+with the error code `memory_limit`.
 
 ## Copying jobs in from another job system
 
@@ -66,7 +95,7 @@ The layout format is in [migration.md](migration.md).
 | Method | Path | Description | Errors |
 |---|---|---|---|
 | POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler or bad cron, 429 rejected by a full `Dropping` queue |
-| GET | `/jobs?queue=&status=&limit=` | Newest jobs first, optionally filtered | |
+| GET | `/jobs?queue=&status=&batch=&limit=` | Newest jobs first, optionally filtered | |
 | GET | `/jobs/{id}` | One job with its timeline, side effects and children | 404 |
 | DELETE | `/jobs/{id}` | Delete a job and cancel its schedule | 404, 409 if running |
 | POST | `/jobs/{id}/stop` | Stop a running job and revert its side effects | 404, 409 if not running |

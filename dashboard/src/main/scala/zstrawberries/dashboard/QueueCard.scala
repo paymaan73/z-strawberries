@@ -1,5 +1,6 @@
-// One queue as a card: its limits in plain words, running and waiting jobs, the depth of
-// every lane (partition), and how many of its jobs are in each status. Click: its jobs.
+// One queue as a card: its limits in plain words, running and waiting jobs, the memory its
+// waiting jobs use, the depth of every lane (partition), and how many of its jobs are in each
+// status. Click: its jobs.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
@@ -20,6 +21,7 @@ object QueueCard:
         div(strong(info.waiting.toString), span("waiting")),
         div(strong(info.config.partitions.toString), span(if config.partitions == 1 then "lane" else "lanes"))
       ),
+      config.memoryMb.map(mb => memory(info.waitingBytes, mb)),
       Option.when(config.partitions > 1 && info.waiting > 0)(lanes(info.lanes)),
       Option.when(config.retry.nonEmpty)(
         div(cls := "rules small", strong("Retry rules"), config.retry.map(r => div(RetryRule.describe(r))))),
@@ -41,8 +43,19 @@ object QueueCard:
       Option.when(config.capacity.isDefined)(whenFull(config.strategy)),
       Some(if config.maxAttempts == 1 then "no retries" else s"up to ${config.maxAttempts} attempts"),
       Some(s"timeout ${Format.seconds(config.timeoutSeconds.toLong)}"),
-      config.keyField.map(field => s"ordered by $field")
+      config.keyField.map(field => s"ordered by $field"),
+      config.rateLimit.map(r => s"at most ${r.describe}"),
+      config.maxPayloadKb.map(kb => s"payloads up to $kb KB")
     ).flatten.mkString(", ")
+
+  // The payloads of the waiting jobs, against the queue's memory limit.
+  private def memory(bytes: Long, mb: Int): HtmlElement =
+    val limit = mb.toLong * 1024 * 1024
+    div(
+      cls := "queue-memory",
+      p(cls := "small muted", s"memory: ${PayloadSize.describe(bytes)} of $mb MB"),
+      WorkersCard.meter(bytes, limit)
+    )
 
   // One bar per lane, only while jobs wait: it shows whether one key keeps a lane busy.
   private def lanes(depths: List[Int]): HtmlElement =
