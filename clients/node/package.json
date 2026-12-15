@@ -5,6 +5,7 @@
   "type": "module",
   "main": "z-strawberries.mjs",
   "exports": "./z-strawberries.mjs",
+  "license": "Apache-2.0",
   "engines": { "node": ">=18" },
   "private": true
 }

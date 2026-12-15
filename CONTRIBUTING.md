@@ -29,3 +29,8 @@ scripts/demo.sh           # exercise every feature against the running server (n
 2. Make your change with tests and docs.
 3. Update `CHANGELOG.md` under "Unreleased".
 4. Open a pull request and fill in the template.
+
+## License of contributions
+
+By sending a pull request you agree that your contribution is licensed under the
+[Apache License, Version 2.0](LICENSE), like the rest of the project.
