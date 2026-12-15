@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
 - Copy jobs in from another job system: point the server at the Redis of Sidekiq (with
   ActiveJob), Bull/BullMQ, Resque or any other system and copy its waiting, scheduled,
