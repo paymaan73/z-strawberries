@@ -36,7 +36,10 @@ object Header:
       switcher,
       navTag(menu.map((page, text) => menuLink(page, text))),
       a(cls := "docs", href := "/docs", target := "_blank", "API docs"),
-      Router.link(Page.Enqueue, cls := "button primary new-job", "New job"),
+      // New job, Import and Copy jobs belong to this button, so it shows where we are.
+      Router.link(Page.Enqueue, cls := "button primary new-job", "New job",
+        cls("active") <-- Router.page.map(current => menuOf(current) == Page.Enqueue),
+        aria.current <-- Router.page.map(current => if menuOf(current) == Page.Enqueue then "page" else "false")),
       Option.when(Auth.signedIn)(button(cls := "button signout", onClick --> (_ => Auth.signOut()), "Sign out"))
     )
 
@@ -58,7 +61,8 @@ object Header:
 
   // The link of the page we are on is highlighted. A job's page belongs to "Jobs".
   private def menuLink(page: Page, text: String): HtmlElement =
-    Router.link(page, text, cls("active") <-- Router.page.map(current => menuOf(current) == page))
+    Router.link(page, text, cls("active") <-- Router.page.map(current => menuOf(current) == page),
+      aria.current <-- Router.page.map(current => if menuOf(current) == page then "page" else "false"))
 
   private def menuOf(page: Page): Page =
     page match

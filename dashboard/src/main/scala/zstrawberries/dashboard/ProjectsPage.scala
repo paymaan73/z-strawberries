@@ -172,24 +172,33 @@ object QueueRow:
           strategy = FullStrategy.values.find(_.toString == r.strategy).getOrElse(FullStrategy.BackPressure))
     }
 
+  // What happens when a queue with a limit is full, in words (as on the queue cards).
+  private def whenFull(s: FullStrategy): String =
+    s match
+      case FullStrategy.BackPressure => "senders wait"
+      case FullStrategy.Dropping     => "drop new jobs"
+      case FullStrategy.Sliding      => "drop the oldest"
+
   def editor(rows: Var[List[QueueRow]]): HtmlElement =
-    def cell(r: QueueRow, get: QueueRow => String, set: (QueueRow, String) => QueueRow, hint: String, kind: String) =
-      td(input(typ := kind, placeholder := hint, aria.label := hint, value := get(r),
+    def cell(r: QueueRow, get: QueueRow => String, set: (QueueRow, String) => QueueRow, hint: String, kind: String,
+        caption: String) =
+      td(dataAttr("label") := caption, input(typ := kind, placeholder := hint, aria.label := hint, value := get(r),
         onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then set(x, v) else x)))))
     div(
       cls := "pj-qtable",
       table(
+        cls := "stack-table",
         thead(tr(th("Queue"), th("Lanes"), th("Attempts"), th("Timeout (s)"), th("Limit"), th("When full"), th(""))),
         tbody(
           children <-- rows.signal.split(_.key) { (_, r, _) =>
             tr(
-              cell(r, _.name, (x, v) => x.copy(name = v), "queue name", "text"),
-              cell(r, _.lanes, (x, v) => x.copy(lanes = v), "lanes", "number"),
-              cell(r, _.attempts, (x, v) => x.copy(attempts = v), "attempts", "number"),
-              cell(r, _.timeout, (x, v) => x.copy(timeout = v), "timeout in seconds", "number"),
-              cell(r, _.capacity, (x, v) => x.copy(capacity = v), "no limit", "number"),
-              td(select(aria.label := "When full",
-                FullStrategy.values.toList.map(s => option(value := s.toString, s.toString, selected := (s.toString == r.strategy))),
+              cell(r, _.name, (x, v) => x.copy(name = v), "queue name", "text", "Queue"),
+              cell(r, _.lanes, (x, v) => x.copy(lanes = v), "lanes", "number", "Lanes"),
+              cell(r, _.attempts, (x, v) => x.copy(attempts = v), "attempts", "number", "Attempts"),
+              cell(r, _.timeout, (x, v) => x.copy(timeout = v), "timeout in seconds", "number", "Timeout (s)"),
+              cell(r, _.capacity, (x, v) => x.copy(capacity = v), "no limit", "number", "Limit"),
+              td(dataAttr("label") := "When full", select(aria.label := "When full",
+                FullStrategy.values.toList.map(s => option(value := s.toString, whenFull(s), selected := (s.toString == r.strategy))),
                 onChange.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(strategy = v) else x))))),
               td(button(typ := "button", cls := "button link", "Remove",
                 onClick --> (_ => rows.update(_.filterNot(_.key == r.key)))))
