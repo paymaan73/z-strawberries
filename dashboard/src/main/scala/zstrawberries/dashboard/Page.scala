@@ -30,6 +30,8 @@ enum Page:
   case Batches
   /** One batch: #/batches/batch-1a2b3c4d. */
   case Batch(id: String)
+  /** The jobs that used the most CPU and memory. */
+  case Usage
 
 object Page:
   /** "#/jobs/abc" becomes JobDetail("abc"). An unknown address shows the overview. */
@@ -58,6 +60,7 @@ object Page:
       case List("migrate")   => Migrate
       case List("batches")   => Batches
       case List("batches", id) => Batch(decodeURIComponent(id))
+      case List("usage")     => Usage
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
       case _                 => Overview
 
@@ -82,6 +85,7 @@ object Page:
       case Migrate          => "#/migrate"
       case Batches          => "#/batches"
       case Batch(id)        => s"#/batches/${encodeURIComponent(id)}"
+      case Usage            => "#/usage"
       case Import(h, q)     =>
         val query = List("handler" -> h, "queue" -> q).filter(_._2.nonEmpty)
           .map((k, v) => s"$k=${encodeURIComponent(v)}")

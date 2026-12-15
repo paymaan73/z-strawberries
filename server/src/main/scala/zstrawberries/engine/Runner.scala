@@ -42,7 +42,7 @@ final class Runner(
       code     <- Ref.make(Option.empty[String])
       mode     <- Ref.make(Option.empty[StopMode])
       finished <- Promise.make[Nothing, Unit]
-      fiber    <- attempts(started, handler, ctx, config, tries, code).fork
+      fiber    <- ResourceUse.forJob(job.id)(attempts(started, handler, ctx, config, tries, code)).fork
       _        <- running.add(RunningJob(started, fiber, mode, finished))
       exit     <- fiber.await
       chosen   <- mode.get
@@ -133,7 +133,9 @@ final class Runner(
     for
       now    <- Time.now
       latest <- store.get(job.id).map(_.getOrElse(job))
-      done    = latest.copy(status = status, error = error, attempts = tries, updatedAt = now, errorCode = code)
+      usage  <- ResourceUse.finish(job.id)
+      done    = latest.copy(status = status, error = error, attempts = tries, updatedAt = now, errorCode = code,
+                  usage = usage.orElse(latest.usage))
       _      <- store.update(done)
       _      <- recorder.event(job.id, eventOf(status), error.getOrElse(s"after ${count(tries, "attempt")}"))
       _      <- completions.finished(done)

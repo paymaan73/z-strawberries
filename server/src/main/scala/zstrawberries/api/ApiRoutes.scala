@@ -4,7 +4,7 @@ package zstrawberries.api
 
 import zio.*
 import zio.http.*
-import zstrawberries.engine.{Engine, Migration}
+import zstrawberries.engine.{Engine, Migration, ResourceUse}
 import zstrawberries.model.*
 
 object ApiRoutes:
@@ -29,6 +29,9 @@ object ApiRoutes:
       },
       Endpoints.retryJob.implement(id => jobs.retry(id)),
       Endpoints.retryJobs.implement(req => jobs.retryMany(req)),
+      Endpoints.topUsage.implement { (limit, onlyRunning, queue) =>
+        ResourceUse.top(engine.store, engine.running, limit.getOrElse(10), onlyRunning.getOrElse(false), queue)
+      },
       Endpoints.listBatches.implement(_ => engine.batches.list),
       Endpoints.getBatch.implement(id => engine.batches.get(id)),
       Endpoints.retryBatch.implement(id =>

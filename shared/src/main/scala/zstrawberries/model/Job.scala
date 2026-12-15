@@ -25,7 +25,8 @@ final case class Job(
     checkpoints: Map[String, String] = Map.empty, // saved progress; a retry resumes from it
     retry: List[RetryRule] = Nil,     // this job's own retry rules (before its queue's)
     idempotencyKey: Option[String] = None, // a second enqueue with this key returns this job
-    batch: Option[JobBatch] = None        // the batch it was enqueued in (with many others)
+    batch: Option[JobBatch] = None,       // the batch it was enqueued in (with many others)
+    usage: Option[JobUsage] = None        // the CPU and memory it used, set when it ends
 ) derives JsonCodec, Schema:
   def isRecurring: Boolean = everySeconds.isDefined || cron.isDefined
 
@@ -38,3 +39,12 @@ final case class JobBatch(id: String, name: String = "", onComplete: Option[Batc
   * batch_succeeded and batch_failed. */
 final case class BatchCallback(queue: String, handler: String, payload: Map[String, String] = Map.empty)
     derives JsonCodec, Schema
+
+/** What a job used while it ran. `allocatedBytes` is the memory a Scala handler allocated in
+  * the server's JVM (the garbage collector frees it again); `peakRssBytes` is the highest
+  * resident memory of a script worker's process and its children. */
+final case class JobUsage(cpuMillis: Long, allocatedBytes: Long, peakRssBytes: Long = 0)
+    derives JsonCodec, Schema:
+  /** The memory number to compare jobs by: the script's peak, else what the handler allocated. */
+  def memoryBytes: Long = if peakRssBytes > 0 then peakRssBytes else allocatedBytes
+  def nonEmpty: Boolean = cpuMillis > 0 || allocatedBytes > 0 || peakRssBytes > 0
