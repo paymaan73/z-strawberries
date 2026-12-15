@@ -43,7 +43,7 @@ h3 { font-size: 14px; margin: 0 0 6px; }
 .top nav { display: flex; gap: 4px; flex: 1; }
 .top nav a { color: var(--text); padding: 6px 12px; border-radius: 8px; }
 .top nav a:hover { background: var(--cream); text-decoration: none; }
-.top nav a.active { background: var(--red); color: white; }
+.top nav a.active { background: var(--red-dark); color: white; }
 .docs { color: var(--muted); }
 
 .page { max-width: 1240px; margin: 0 auto; padding: 20px 32px 60px; }
@@ -124,16 +124,16 @@ tr.clickable:hover td { background: var(--cream); }
 input, select, textarea { font: inherit; padding: 7px 10px; border: 1px solid #E6D3CE;
   border-radius: 8px; background: white; color: var(--text); min-width: 200px; }
 textarea { font-family: ui-monospace, Menlo, monospace; font-size: 13px; resize: vertical; }
-input:focus, select:focus, textarea:focus { outline: 2px solid var(--pale);
-  border-color: var(--red); }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--red);
+  outline-offset: 0; border-color: var(--red-dark); }
 .form { max-width: 560px; }
 .publish { margin-top: 8px; }
 .button { font: inherit; font-weight: 600; padding: 7px 16px; border-radius: 8px;
   border: 1px solid #E6D3CE; background: white; color: var(--text); cursor: pointer; }
 .button:hover:not(:disabled) { background: var(--cream); }
-.button.primary, .button.danger { background: var(--red); border-color: var(--red);
+.button.primary, .button.danger { background: var(--red-dark); border-color: var(--red-dark);
   color: white; }
-.button.primary:hover, .button.danger:hover:not(:disabled) { background: var(--red-dark); }
+.button.primary:hover, .button.danger:hover:not(:disabled) { background: #B8243A; border-color: #B8243A; }
 .button:disabled { opacity: 0.4; cursor: not-allowed; }
 .button.tiny.danger-outline { font-weight: 500; }
 .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
@@ -201,6 +201,7 @@ a.tile:hover, a.card:hover { box-shadow: 0 4px 14px rgba(212, 47, 71, 0.12); tra
 .empty { background: var(--card); border: 1px dashed #E6D3CE; border-radius: 12px;
   padding: 28px; text-align: center; color: var(--muted); }
 .crumbs { color: var(--muted); margin: 0 0 4px; }
+.crumbs .button.link { padding-left: 0; padding-right: 0; }
 .count { margin: 0 0 8px; }
 .filters { align-items: flex-end; flex-wrap: wrap; }
 .filters input[type=search] { min-width: 280px; }
@@ -228,14 +229,14 @@ a.tile:hover, a.card:hover { box-shadow: 0 4px 14px rgba(212, 47, 71, 0.12); tra
 .form { max-width: 720px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .kv-editor { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.kv-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; width: 100%; }
+.kv-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; width: 100%; align-items: center; }
 .kv-row input { min-width: 0; }
 .segmented { display: inline-flex; border: 1px solid #E6D3CE; border-radius: 8px;
   overflow: hidden; margin-bottom: 6px; align-self: flex-start; }
 .seg { font: inherit; border: none; background: white; padding: 6px 14px; cursor: pointer;
   border-right: 1px solid #E6D3CE; }
 .seg:last-child { border-right: none; }
-.seg.on { background: var(--red); color: white; }
+.seg.on { background: var(--red-dark); color: white; }
 .field > div > small { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; }
 .form-end { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
 
@@ -243,6 +244,7 @@ a.tile:hover, a.card:hover { box-shadow: 0 4px 14px rgba(212, 47, 71, 0.12); tra
   .page { padding: 16px; }
   .tiles { grid-template-columns: repeat(3, 1fr); }
   .two, .job-facts { grid-template-columns: 1fr; }
+  .two { row-gap: 0; }
   .job-facts dd { margin-bottom: 6px; }
 }
 .filters input, .filters select { height: 36px; }
@@ -256,7 +258,7 @@ a.tile:hover, a.card:hover { box-shadow: 0 4px 14px rgba(212, 47, 71, 0.12); tra
 .inline-form.plain input { min-width: 420px; }
 .title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
-.button.tiny.primary { background: var(--red); border-color: var(--red); color: white; }
+.button.tiny.primary { background: var(--red-dark); border-color: var(--red-dark); color: white; }
 .three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
 .add-sub { margin-top: 14px; max-width: none; }
 .add-sub h2 { margin-bottom: 12px; }
@@ -603,11 +605,11 @@ td .clip { max-width: 240px; }
 @media (min-width: 861px) {
   .sched-table { table-layout: fixed; }
   .sched-table th:nth-child(1) { width: 10%; }
-  .sched-table th:nth-child(2) { width: 13%; }
-  .sched-table th:nth-child(3) { width: 15%; }
-  .sched-table th:nth-child(4) { width: 22%; }
-  .sched-table th:nth-child(5) { width: 24%; }
-  .sched-table th:nth-child(6) { width: 16%; }
+  .sched-table th:nth-child(2) { width: 12%; }
+  .sched-table th:nth-child(3) { width: 14%; }
+  .sched-table th:nth-child(4) { width: 16%; }
+  .sched-table th:nth-child(5) { width: 28%; }
+  .sched-table th:nth-child(6) { width: 20%; }
   .sched-table td { white-space: normal; overflow-wrap: anywhere; }
   .sched-table tr.edit-row td { overflow-wrap: normal; }
 }
@@ -774,4 +776,53 @@ h1 .lang-badge { font-size: 13px; font-family: -apple-system, BlinkMacSystemFont
   .migrate-fields { grid-template-columns: 1fr; }
   .migrate-head { flex-direction: column; }
   .migrate-table td select { min-width: 140px; }
+}
+
+/* Keyboard: a link to skip the header, shown only while it has the focus. */
+.skip-link { position: absolute; left: 12px; top: -60px; z-index: 20; padding: 8px 14px; background: var(--card);
+  color: var(--text); border: 2px solid var(--text); border-radius: 8px; font-weight: 600; }
+.skip-link:focus { top: 10px; }
+.page:focus { outline: none; }
+/* "New job" shows that its pages (New job, Import, Copy jobs) are open. */
+.top .new-job.active { outline: 2px solid var(--red-dark); outline-offset: 2px; }
+
+/* Short values that must stay on one line in a table. */
+td.nowrap, td .kind-tag { white-space: nowrap; overflow-wrap: normal; }
+
+/* Phones: a few more things so nothing is cut off or pushed off the screen. */
+@media (max-width: 640px) {
+  /* All the page links stay in view: they wrap to a second line instead of hiding to the right. */
+  .top nav { flex-wrap: wrap; overflow-x: visible; gap: 2px; }
+  .top nav a { padding: 5px 10px; }
+  /* A title and its button share the line while they fit; then the button goes below. */
+  .title-row { flex-wrap: wrap; }
+  /* Segmented choices wrap to a second row instead of squeezing their words or scrolling. */
+  .segmented { flex-wrap: wrap; max-width: 100%; overflow: hidden; }
+  .segmented .seg { flex: 1 1 auto; white-space: nowrap; border: 0 solid #E6D3CE;
+    border-left-width: 1px; border-top-width: 1px; margin: -1px 0 0 -1px; }
+  .small-seg { overflow-x: hidden; }
+  /* Filters and one-line forms: every field at full width, evenly spaced. */
+  .filters { gap: 0 12px; }
+  .filters .field, .inline-form:not(.plain) .field { flex: 1 1 100%; }
+  .filters input[type=search], .filters input, .filters select,
+  .inline-form:not(.plain) .field input, .inline-form:not(.plain) .field select { min-width: 0; width: 100%; }
+  .inline-form:not(.plain) { gap: 12px; }
+  .inline-form:not(.plain) > .button { margin-top: 0; }
+  .pj-form-row { grid-template-columns: 1fr; gap: 0; }
+  /* Tables that would squeeze their words: each row becomes a small block, each value
+     with its column's name in front. */
+  .stack-table thead { display: none; }
+  .stack-table, .stack-table tbody { display: block; }
+  .stack-table tr { display: block; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .stack-table tr:last-child { border-bottom: none; }
+  .stack-table td { display: block; padding: 2px 0; border: none; white-space: normal; overflow-wrap: break-word; }
+  .stack-table td.opt { display: block; }
+  .stack-table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
+  .stack-table td:has(> input, > select)[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; }
+  .stack-table td input, .stack-table td select { width: 100%; min-width: 0; }
+  .stack-table .row-actions { justify-content: flex-start; margin-top: 6px; }
+  .stack-table tr.edit-row { padding-top: 0; }
+  .table-scroll .stack-table td { white-space: normal; }
+  .pj-qtable .stack-table td:first-child { width: auto; }
+  .title-row { row-gap: 8px; margin-bottom: 8px; }
 }
