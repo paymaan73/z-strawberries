@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The README is shorter: what the project is, a quick start, the features and where to read
+  more. The guides moved to `docs/guide.md`, the command line to `docs/cli.md`, the clients
+  to `docs/clients.md`, and configuration, security, deployment and performance to
+  `docs/deployment.md`. Every screenshot was taken again, with the new Batches pages.
+- The queue editor shows a queue's limits (rate, largest payload, memory) on their own line.
+- The server's host name is `HOSTNAME` when it is set (a container's or pod's name).
+
+### Fixed
+- The Scheduled page shows every recurring job, also when many jobs run once later; it shows
+  the next 200 of those.
+- In the E Ink theme, Failed, Running and undone badges were light words on a light color.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

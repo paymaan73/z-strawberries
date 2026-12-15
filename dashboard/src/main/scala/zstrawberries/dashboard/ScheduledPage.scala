@@ -12,7 +12,7 @@ object ScheduledPage:
     val reloads = EventBus[Unit]()
     // While a new time is being typed the list stays still, so the form is not redrawn.
     val refresh = EventStream.merge(Refresh.onAnyChange.filter(_ => editing.now().isEmpty), reloads.events)
-    val jobs    = Refresh.load(refresh)(ServerApi.jobs(None, Some("Scheduled"), 500))
+    val jobs    = Refresh.load(refresh)(ServerApi.jobs(None, Some("Scheduled"), 100000))
     val ctx     = Ctx(editing, () => { editing.set(None); reloads.emit(()) })
     div(
       h1("Scheduled"),
@@ -31,10 +31,16 @@ object ScheduledPage:
         else
           div(
             sectionTag(h2(s"Recurring (${recurring.size})"), jobTable(recurring, ctx)),
-            sectionTag(h2(s"Delayed, run once (${once.size})"), jobTable(once, ctx))
+            sectionTag(h2(s"Delayed, run once (${once.size})"), jobTable(once.take(shown), ctx),
+              Option.when(once.size > shown)(p(cls := "muted",
+                s"The next $shown are shown; ${once.size - shown} more come after them. ",
+                Router.link(Page.Jobs(status = "Scheduled"), "See them all in Jobs"), ".")))
           )
       }
     )
+
+  // Every recurring job is shown; of the jobs that run once, the next ones.
+  private val shown = 200
 
   private final case class Ctx(editing: Var[Option[String]], changed: () => Unit)
 

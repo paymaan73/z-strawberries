@@ -22,7 +22,7 @@ SSCAN, HSCAN, HGETALL, GET, INFO), and the tests check that every key is the sam
    - A handler runs as the one with the same name in another spelling (`WelcomeMailerJob`
      runs as `welcome_mailer`, `welcome-mailer` or `welcome_mailer_job`).
    - Jobs whose queue or handler is not mapped stay where they are.
-   - A handler can also be a [script worker](../README.md#script-workers-and-importing-jobs)
+   - A handler can also be a [script worker](guide.md#script-workers-and-importing-jobs)
      written for the purpose.
 3. Copy. Each job gets the idempotency key `<layout>:<queue>:<id>`, so copying again adds
    only the jobs that are new since the last time.
