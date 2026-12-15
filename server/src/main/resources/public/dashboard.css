@@ -732,3 +732,46 @@ h1 .lang-badge { font-size: 13px; font-family: -apple-system, BlinkMacSystemFont
 /* A file input kept in the page (so .click() opens the chooser) but not shown. */
 .file-input-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; opacity: 0; min-width: 0; }
+
+/* Move jobs in from Sidekiq or Bull */
+.enqueue-alt { display: flex; flex-wrap: wrap; gap: 8px; }
+.migrate-page .import-form { max-width: 980px; }
+.migrate-page h3 { margin: 18px 0 6px; }
+.migrate-sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.migrate-source { padding: 14px 16px; }
+.migrate-source strong { font-size: 16px; }
+.migrate-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+.migrate-head h2 { margin: 0; }
+.migrate-head p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.migrate-scan > section, .migrate-scan > form, .migrate-scan > div { margin-bottom: 18px; }
+.migrate-table td select { min-width: 160px; width: auto; }
+.migrate-write { display: block; margin-top: 4px; }
+.migrate-states { margin-top: 18px; }
+.migrate-state { align-items: flex-start; margin: 6px 0; }
+.migrate-page .migrate-state input[type=checkbox] { width: 18px; min-width: 0; height: 18px; margin: 2px 0 0; flex: none; }
+.migrate-state > span { display: flex; flex-direction: column; min-width: 0; }
+.migrate-state-hint { font-weight: 400; }
+.migrate-samples td .kv { display: inline-block; margin: 1px 4px 1px 0; }
+.migrate-layout { margin: 0 0 16px; }
+.migrate-page .table-scroll { position: relative; }
+.migrate-layout-short { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.migrate-layout-short p { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.migrate-layout-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.migrate-layout-head h3 { margin: 8px 0 6px; }
+.migrate-name { max-width: 380px; }
+.migrate-sources-table td { padding: 6px; vertical-align: top; }
+.migrate-sources-table td input { min-width: 150px; width: 100%; }
+.migrate-sources-table td select { min-width: 100px; }
+.migrate-add { margin: 8px 0 4px; }
+.migrate-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 16px; }
+.migrate-help { margin: 12px 0 0; padding: 12px 16px; }
+.migrate-help p { margin: 8px 0 0; }
+.migrate-help code { font-size: 12px; }
+.migrate-url { margin-top: 4px; max-width: 620px; }
+@media (max-width: 900px) { .migrate-fields { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 640px) {
+  .migrate-sources { grid-template-columns: 1fr; }
+  .migrate-fields { grid-template-columns: 1fr; }
+  .migrate-head { flex-direction: column; }
+  .migrate-table td select { min-width: 140px; }
+}

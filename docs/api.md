@@ -51,6 +51,16 @@ A script reads the payload as JSON on stdin (also `$ZS_PAYLOAD`; and `$ZS_JOB_ID
 Exit code 0 is success; any other ends the attempt with the error code (default
 `script_failed`) for the retry rules.
 
+## Copying jobs in from another job system
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/migrate/layouts` | Layouts that come with the server: sidekiq, bull, resque | |
+| POST | `/migrate/scan` | `{"redisUrl":"redis://host:6379/0","layout":{...}}`: what each source holds, queues and handlers with their match here, samples, notes. Redis is only read | 400 bad URL, bad layout, cannot connect |
+| POST | `/migrate` | `{"redisUrl":"...","layout":{...},"queues":{"old":"new"},"handlers":{"OldJob":"new_handler"},"states":["Waiting","Scheduled","Retry"],"dryRun":false}`: copies the jobs (idempotency key `<layout>:<queue>:<id>`). Answers `imported`, `existing`, `skipped`, `skippedWhy` | 400, 404 unknown queue |
+
+The layout format is in [migration.md](migration.md).
+
 ## Endpoints
 
 | Method | Path | Description | Errors |

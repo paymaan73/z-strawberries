@@ -210,3 +210,12 @@ html .notice { border: 1px solid var(--rule); border-radius: 4px; }
 html .notice.bad { border-color: var(--e-red); }
 html .import-summary { border-left: 3px solid var(--ink); padding-left: 10px; }
 html .bk-stat { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; }
+
+/* Move jobs in from Sidekiq or Bull: black and white only. */
+html .migrate-source { color: var(--ink); }
+html .migrate-source.selected { border: 2px solid var(--ink) !important; background: var(--tint) !important; box-shadow: none; }
+html .migrate-page .bk-callout.warn { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }
+html .migrate-page .bk-done { background: var(--sheet); border: 2px solid var(--ink); }
+html .migrate-page .message.error { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }
+html .migrate-state input { accent-color: var(--ink); }
+html .migrate-help { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); }

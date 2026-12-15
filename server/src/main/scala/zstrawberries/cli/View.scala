@@ -220,6 +220,26 @@ object View:
     val problems = if o.problems.isEmpty then "no problems found" else o.problems.map("warning: " + _).mkString("\n")
     s"$head\n\n$cols\n\n$problems"
 
+  def layouts(all: List[RedisLayout]): String =
+    render(List("LAYOUT", "SOURCES", "DESCRIPTION"),
+      all.map(l => List(l.name, l.sources.map(_.key).mkString(" "), l.description)))
+
+  def migration(s: MigrationScan, req: MigrationRequest, r: MigrationResult): String =
+    val sources = render(List("SOURCE", "TYPE", "STATE", "KEYS", "JOBS", "NOT JOBS"),
+      s.sources.zip(req.layout.sources).map((f, src) =>
+        List(f.key, src.kind, f.state.toString, f.keys.toString, f.jobs.toString, f.unreadable.toString)))
+    val queues = render(List("QUEUE", "WAITING", "SCHEDULED", "RETRY", "ACTIVE", "GOES TO"),
+      s.queues.map(q => List(q.name) ++ SourceState.values.toList.map(k => q.counts.getOrElse(k.toString, 0).toString) ++
+        List(req.queues.get(q.name).orElse(q.target).getOrElse("(not here: map it with --queues)"))))
+    val handlers = render(List("HANDLER", "JOBS", "RUNS AS"),
+      s.handlers.map(h => List(h.name, h.jobs.toString,
+        req.handlers.get(h.name).orElse(h.target).getOrElse("(not here: map it with --handlers)"))))
+    val skipped = r.skippedWhy.toList.sortBy(-_._2).map((why, n) => s"  $n: $why")
+    List(s"${s.layout} layout at ${s.server}: ${s.total} job(s)", sources, queues, handlers).mkString("\n\n") +
+      s.notes.map("\nnote: " + _).mkString +
+      (if skipped.nonEmpty then "\n\nskipped:\n" + skipped.mkString("\n") else "") +
+      "\n\n" + r.message
+
   def importPlan(r: BulkEnqueue): String =
     val start = r.runAt.map(t => s"at ${date(t)}").orElse(r.delaySeconds.map(d => s"in $d s")).getOrElse("now")
     val spread = r.spreadSeconds.filter(_ > 0).fold("")(s =>
