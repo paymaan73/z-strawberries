@@ -211,10 +211,18 @@ object QueueRow:
       cls := "pj-qtable",
       table(
         cls := "stack-table",
-        thead(tr(th("Queue"), th("Lanes"), th("Attempts"), th("Timeout (s)"), th("Limit"), th("When full"),
-          th("Rate limit"), th("Max payload (KB)"), th("Memory (MB)"), th(""))),
-        tbody(
-          children <-- rows.signal.split(_.key) { (_, r, _) =>
+        thead(tr(th("Queue"), th("Lanes"), th("Attempts"), th("Timeout (s)"), th("Limit"), th("When full"), th(""))),
+        // One body per queue: its main settings, and under them its limits.
+        children <-- rows.signal.split(_.key) { (_, r, _) =>
+          def limit(get: QueueRow => String, set: (QueueRow, String) => QueueRow, caption: String, hint: String,
+              unit: String) =
+            label(cls := "pj-limit",
+              span(cls := "pj-limit-name", caption),
+              input(typ := "number", minAttr := "1", placeholder := hint, value := get(r),
+                onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then set(x, v) else x)))),
+              span(cls := "muted small", unit))
+          tbody(
+            cls := "pj-queue",
             tr(
               cell(r, _.name, (x, v) => x.copy(name = v), "queue name", "text", "Queue"),
               cell(r, _.lanes, (x, v) => x.copy(lanes = v), "lanes", "number", "Lanes"),
@@ -224,23 +232,28 @@ object QueueRow:
               td(dataAttr("label") := "When full", select(aria.label := "When full",
                 FullStrategy.values.toList.map(s => option(value := s.toString, whenFull(s), selected := (s.toString == r.strategy))),
                 onChange.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(strategy = v) else x))))),
-              td(dataAttr("label") := "Rate limit",
-                div(cls := "rate-cell", role := "group", aria.label := "Rate limit: at most so many jobs start in so many seconds",
-                  input(typ := "number", minAttr := "1", placeholder := "jobs", aria.label := "rate limit: jobs",
-                    value := r.rateJobs,
-                    onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(rateJobs = v) else x)))),
-                  span(cls := "muted small", "per"),
-                  input(typ := "number", minAttr := "1", placeholder := "s", aria.label := "rate limit: seconds",
-                    value := r.ratePer,
-                    onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(ratePer = v) else x)))),
-                  span(cls := "muted small", "s"))),
-              cell(r, _.maxKb, (x, v) => x.copy(maxKb = v), "any size", "number", "Max payload (KB)"),
-              cell(r, _.memoryMb, (x, v) => x.copy(memoryMb = v), "no limit", "number", "Memory (MB)"),
               td(button(typ := "button", cls := "button link", "Remove",
                 onClick --> (_ => rows.update(_.filterNot(_.key == r.key)))))
+            ),
+            tr(
+              cls := "pj-limits",
+              td(colSpan := 7, dataAttr("label") := "Limits (optional)",
+                div(cls := "pj-limit-row",
+                  label(cls := "pj-limit", role := "group",
+                    span(cls := "pj-limit-name", "Rate limit"),
+                    input(typ := "number", minAttr := "1", placeholder := "jobs", aria.label := "Rate limit: jobs",
+                      value := r.rateJobs,
+                      onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(rateJobs = v) else x)))),
+                    span(cls := "muted small", "jobs per"),
+                    input(typ := "number", minAttr := "1", placeholder := "seconds", aria.label := "Rate limit: seconds",
+                      value := r.ratePer,
+                      onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(ratePer = v) else x)))),
+                    span(cls := "muted small", "s")),
+                  limit(_.maxKb, (x, v) => x.copy(maxKb = v), "Max payload", "any size", "KB"),
+                  limit(_.memoryMb, (x, v) => x.copy(memoryMb = v), "Memory for waiting jobs", "no limit", "MB")))
             )
-          }
-        )
+          )
+        }
       ),
       button(typ := "button", cls := "button", "Add a queue", onClick --> (_ => rows.update(_ :+ blank())))
     )

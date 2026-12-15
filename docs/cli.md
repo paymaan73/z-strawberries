@@ -1,0 +1,46 @@
+# Command line
+
+The server binary is also the command line tool. Without arguments (or with `serve`) it
+starts the server; with a command it calls the HTTP API.
+
+```bash
+z-strawberries jobs --status Running        # newest jobs, filtered
+z-strawberries job 1cf0d6ef                 # one job: side effects, timeline, children
+z-strawberries watch 1cf0d6ef               # live timeline (Ctrl+C to stop); no id = all jobs
+z-strawberries enqueue reports slow_report --cron "0 9 * * 1" --tz Asia/Tehran
+z-strawberries reschedule 3f2a --at "2026-12-31 18:00" --tz Europe/Berlin
+z-strawberries run-now 3f2a                 # a recurring job keeps its schedule
+z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
+z-strawberries interrupt 1cf0d6ef           # interrupt and keep its side effects
+z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
+z-strawberries retry 1cf0d6ef               # run an ended job again
+z-strawberries retry --queue emails --code smtp_down --yes   # many at once (without --yes: count)
+z-strawberries batches                      # imports and bulk enqueues with their progress
+z-strawberries queues                       # lanes, running, waiting, counts
+z-strawberries system                       # uptime, workers, CPU, memory, threads, disk
+z-strawberries topic create order_paid --description "An order was paid"
+z-strawberries subscribe order_paid receipt emails send_email template=receipt
+z-strawberries publish order_paid order=1001 email=a@b.c
+z-strawberries scheduled
+z-strawberries help                         # every command and option
+```
+
+```
+$ z-strawberries watch
+watching all jobs (Ctrl+C to stop)
+14:06:23.740  35f94a98  Enqueued           queue emails, key 7
+14:06:23.741  35f94a98  Started            send_email in emails
+14:06:23.746  35f94a98  SideEffectStarted  #1 http SMTP send to a@b.c
+14:06:23.859  35f94a98  SideEffectFinished #1 http SMTP send to a@b.c: ok in 113 ms
+14:06:23.860  35f94a98  Succeeded          after 1 attempt
+```
+
+- A job id can be shortened to its first characters, as `jobs` shows them.
+- `--json` prints the server's raw answer for scripts. Exit codes are 0 (ok), 1 (the server
+  refused, e.g. 404 or 409) and 2 (bad command line).
+- The server is `ZSTRAWBERRIES_URL` (default `http://localhost:8080`, or `--url`), the key
+  `ZSTRAWBERRIES_API_KEY`. On the server itself the tool picks up the server's own API key,
+  so `docker exec zs z-strawberries jobs` works as is.
+- `--project NAME` (or `ZSTRAWBERRIES_PROJECT`) picks the project.
+- `z-strawberries help` prints the full reference, including projects, script workers,
+  import, migrate, backup and topics.
