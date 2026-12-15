@@ -8,6 +8,7 @@
 // copying again adds only the jobs that are new since the last time.
 package zstrawberries.engine
 
+import zstrawberries.model.Words.{count, verb}
 import java.net.URI
 import java.security.MessageDigest
 import java.util.regex.Pattern
@@ -111,9 +112,9 @@ object Migration:
                  }
       busy       = jobs.count(_.state == Active)
       unreadable = found.map(_.unreadable).sum
-      notes = Option.when(busy > 0)(s"$busy job(s) are running in the old system right now; copying them runs " +
+      notes = Option.when(busy > 0)(s"${count(busy, "job")} ${verb(busy, "is", "are")} running in the old system right now; copying runs " +
                   "them again here, so stop its workers first or leave Active out").toList ++
-                Option.when(unreadable > 0)(s"$unreadable item(s) are not jobs of this layout and are left out (" +
+                Option.when(unreadable > 0)(s"${count(unreadable, "item")} ${verb(unreadable, "is not a job", "are not jobs")} of this layout and left out (" +
                   found.flatMap(f => f.problem.map(p => s"${f.key}: $p")).headOption.getOrElse("") + ")").toList ++
                 Option.when(jobs.isEmpty && found.forall(_.keys == 0))(
                   "no key matches this layout: check the URL, the database (/0, /1...) and the keys' prefix").toList
@@ -136,12 +137,12 @@ object Migration:
                else ZIO.foreachPar(chosen)(j => engine.jobs.enqueue(request(engine, req, j, now))).withParallelism(64)
       old    = done.count(_.createdAt < now)
       states = chosen.groupBy(_.state.toString).view.mapValues(_.size).toMap
-      count  = if req.dryRun then chosen.size else done.size - old
+      added  = if req.dryRun then chosen.size else done.size - old
       skip   = plan.size - chosen.size
-      _     <- ZIO.unless(req.dryRun)(ZIO.logInfo(s"copied $count job(s) in with layout ${req.layout.name}"))
-    yield MigrationResult(count, old, skip, states, skips, req.dryRun,
-      if req.dryRun then s"${chosen.size} job(s) would be copied in; $skip skipped"
-      else s"$count job(s) copied in" + (if old > 0 then s"; $old were copied before" else "") +
+      _     <- ZIO.unless(req.dryRun)(ZIO.logInfo(s"copied ${count(added, "job")} in with layout ${req.layout.name}"))
+    yield MigrationResult(added, old, skip, states, skips, req.dryRun,
+      if req.dryRun then s"${count(chosen.size, "job")} would be copied in; $skip skipped"
+      else s"${count(added, "job")} copied in" + (if old > 0 then s"; $old ${verb(old, "was", "were")} copied before" else "") +
         (if skip > 0 then s"; $skip skipped" else ""))
 
   private def why(engine: Engine, req: MigrationRequest, j: SourceJob): Option[String] =

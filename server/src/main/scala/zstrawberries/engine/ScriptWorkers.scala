@@ -4,6 +4,7 @@
 // name them like the handlers in the server's code.
 package zstrawberries.engine
 
+import zstrawberries.model.Words.{count, verb}
 import zio.*
 import zio.json.*
 import zstrawberries.model.*
@@ -68,7 +69,7 @@ final class ScriptWorkers private (
         _       <- get(name)
         waiting <- store.unfinished.map(_.count(_.handler == name))
         _       <- ZIO.when(waiting > 0)(ZIO.fail(Conflict(
-                     s"$waiting unfinished job(s) use '$name'; stop or delete them first")))
+                     s"${count(waiting, "unfinished job")} ${verb(waiting, "uses", "use")} '$name'; stop or delete them first")))
         _       <- store.deleteScript(name).mapError(e => Conflict(s"could not store the change: ${e.getMessage}"))
         _       <- refresh
       yield Ack(s"script worker '$name' removed")

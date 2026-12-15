@@ -264,7 +264,7 @@ object MigrationSpec extends ZIOSpecDefault:
           s.total == 3,
           pending.keys == 1, pending.jobs == 2, pending.unreadable == 1, pending.otherType == 1,
           pending.problem.exists(_.contains("acme:job:gone")),
-          s.notes.exists(_.contains("not jobs of this layout")),
+          s.notes.exists(_.contains("of this layout")),
           r.imported == 3,
           a.queue == "media", a.handler == "resize_image", a.payload == Map("file" -> "a.png", "w" -> "640"),
           a.runAt.contains(now + 120000), a.idempotencyKey.contains("acme:media:j1"),
