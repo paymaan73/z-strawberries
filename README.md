@@ -15,6 +15,7 @@
   <img alt="Scala 3.3 LTS" src="https://img.shields.io/badge/Scala-3.3_LTS-DC322F">
   <img alt="ZIO 2.1" src="https://img.shields.io/badge/ZIO-2.1-0A6FC2">
   <img alt="Java 21" src="https://img.shields.io/badge/Java-21-5382A1">
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache_2.0-blue"></a>
 </p>
 
 <p align="center">
@@ -219,3 +220,8 @@ scripts/demo.sh           # walk through every feature against a running server 
 Built with Scala 3.3 LTS, ZIO 2.1, zio-http, Laminar 17 and Apache Ratis, on Java 21.
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues as
 described in [SECURITY.md](SECURITY.md).
+
+## License
+
+z-strawberries is licensed under the [Apache License, Version 2.0](LICENSE). You may use,
+change and distribute it, also in commercial products, as that license says.

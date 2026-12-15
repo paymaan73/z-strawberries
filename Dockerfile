@@ -6,6 +6,9 @@
 # The organization is fixed per image (or per container with -e ZSTRAWBERRIES_ORG=...):
 #   docker build --build-arg ZSTRAWBERRIES_ORG=acme --build-arg ZSTRAWBERRIES_ORG_TITLE="Acme Inc" .
 FROM eclipse-temurin:21-jre
+LABEL org.opencontainers.image.title="z-strawberries" \
+      org.opencontainers.image.source="https://github.com/paymaan73/z-strawberries" \
+      org.opencontainers.image.licenses="Apache-2.0"
 ARG ZSTRAWBERRIES_ORG=default
 ARG ZSTRAWBERRIES_ORG_TITLE=
 WORKDIR /app

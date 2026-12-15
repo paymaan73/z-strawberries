@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The project is licensed under the Apache License, Version 2.0 (`LICENSE`), also stated in
+  the build, the Node.js client package and the Docker image labels.
+
 ### Changed
 - The README is shorter: what the project is, a quick start, the features and where to read
   more. The guides moved to `docs/guide.md`, the command line to `docs/cli.md`, the clients
