@@ -40,17 +40,22 @@ object ServerApi:
 
   def topics: EventStream[Reply[List[TopicInfo]]] = Http.get("/topics")
 
-  /** Newest jobs first. None means "no filter". */
-  def jobs(queue: Option[String], status: Option[String], limit: Int, batch: Option[String] = None)
-      : EventStream[Reply[List[Job]]] =
+  /** Newest jobs first. None means "no filter"; `search` is text found by the server in the
+    * id, handler, key, payload or error of every job. */
+  def jobs(queue: Option[String], status: Option[String], limit: Int, batch: Option[String] = None,
+      search: Option[String] = None): EventStream[Reply[List[Job]]] =
     val filters = queue.map("queue" -> _).toList ++ status.map("status" -> _).toList ++
-      batch.map("batch" -> _).toList
+      batch.map("batch" -> _).toList ++ search.map("q" -> _).toList
     val query   = (filters :+ ("limit" -> limit.toString))
       .map((name, value) => s"$name=${encodeURIComponent(value)}")
       .mkString("&")
     Http.get(s"/jobs?$query")
 
   def job(id: String): EventStream[Reply[JobDetails]] = Http.get(s"/jobs/$id")
+
+  /** A job of another project (to find where a shared link belongs). */
+  def jobIn(project: String, id: String): EventStream[Reply[JobDetails]] =
+    Http.get(s"/projects/${encodeURIComponent(project)}/jobs/$id")
 
   def stop(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/stop", "")
 
@@ -80,8 +85,8 @@ object ServerApi:
   /** Runs the jobs of the batch that ended without success again. */
   def retryBatch(id: String): EventStream[Reply[RetryResult]] = Http.post(s"${batchUrl(id)}/retry", "")
 
-  /** The jobs that used the most CPU and the most memory, biggest first. Running jobs show
-    * what they used so far; `running` shows only them. */
+  /** The jobs that used the most CPU, memory (script workers) and allocation (Scala
+    * handlers), biggest first. Running jobs show what they used so far; `running` shows only them. */
   def usage(limit: Int, running: Boolean, queue: Option[String]): EventStream[Reply[TopUsage]] =
     val query = List(Some("limit" -> limit.toString), Option.when(running)("running" -> "true"),
       queue.map("queue" -> _)).flatten.map((k, v) => s"$k=${encodeURIComponent(v)}").mkString("&")

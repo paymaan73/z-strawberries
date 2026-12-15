@@ -13,6 +13,13 @@ object Refresh:
   /** Reload whenever any job changes. */
   def onAnyChange: EventStream[Unit] = onEvents(LiveEvents.all, 1000)
 
+  /** Calls the server with the current parameters (filters) on every refresh. When the
+    * parameters change, the last answer stays until the new one arrives, so the page does not
+    * shrink to a placeholder and jump. None until the first answer. */
+  def keep[P, A](params: Signal[P], refresh: () => EventStream[Unit])(call: P => EventStream[Reply[A]])
+      : Signal[Option[Reply[A]]] =
+    params.flatMapSwitch(p => refresh().flatMapSwitch(_ => call(p))).map(Some(_)).startWith(None)
+
   /** Calls the server on every refresh. None until the first answer arrives. */
   def load[A](refresh: EventStream[Unit])(call: => EventStream[Reply[A]])
       : Signal[Option[Reply[A]]] =

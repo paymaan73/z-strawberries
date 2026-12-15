@@ -7,26 +7,35 @@ import com.raquo.laminar.api.L.*
 import zstrawberries.model.*
 
 object QueueCard:
-  def view(info: QueueInfo): HtmlElement =
-    val config = info.config
+  /** The card (a link) stays while its content follows the queue, so it keeps the focus. */
+  def view(name: String, info: Signal[QueueInfo]): HtmlElement =
     Router.link(
-      Page.Jobs(queue = config.name),
+      Page.Jobs(queue = name),
       cls := "card queue-card",
-      title := s"Show the jobs of ${config.name}",
-      div(cls := "card-head", h2(config.name), span(cls := "pill", sizeText(config))),
-      p(cls := "muted small", settingsText(config)),
-      div(
+      title := s"Show the jobs of $name",
+      children <-- info.map(content)
+    )
+
+  private def content(info: QueueInfo): List[HtmlElement] =
+    val config = info.config
+    List[Option[HtmlElement]](
+      Some(div(cls := "card-head", h2(config.name), span(cls := "pill", sizeText(config)))),
+      Some(p(cls := "muted small", settingsText(config))),
+      Some(div(
         cls := "numbers",
         div(strong(info.running.toString), span("running")),
         div(strong(info.waiting.toString), span("waiting")),
         div(strong(info.config.partitions.toString), span(if config.partitions == 1 then "lane" else "lanes"))
-      ),
+      )),
+      // Jobs a worker took from a lane and holds until the rate limit lets them start.
+      Option.when(info.heldByRate > 0)(p(cls := "muted small",
+        s"${info.heldByRate} of the waiting held by the rate limit")),
       config.memoryMb.map(mb => memory(info.waitingBytes, mb)),
       Option.when(config.partitions > 1 && info.waiting > 0)(lanes(info.lanes)),
       Option.when(config.retry.nonEmpty)(
         div(cls := "rules small", strong("Retry rules"), config.retry.map(r => div(RetryRule.describe(r))))),
-      counts(info.counts)
-    )
+      Some(counts(info.counts))
+    ).flatten
 
   private def sizeText(config: QueueConfig): String =
     config.capacity.fold("no limit")(n => s"max $n waiting")

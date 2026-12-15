@@ -17,25 +17,31 @@ object JobHeader:
       job.error.map(text => p(cls := "message error block", strong("Error: "), text))
     )
 
-  /** What the job is, as a card of names and values. */
-  def facts(d: JobDetails): HtmlElement =
-    val job = d.job
+  /** What the job is, as a card of names and values. Built once and updated in place, so a
+    * focused link (the queue, the batch) keeps its focus while a running job reloads. */
+  def facts(d: Signal[JobDetails]): HtmlElement =
+    val job = d.map(_.job)
     dl(
       cls := "card job-facts",
-      fact("id", span(code(job.id), " ", copyButton(job.id))),
-      fact("queue", Router.link(Page.Jobs(queue = job.queue), job.queue)),
-      fact("handler", job.handler),
-      fact("partition key", job.key.fold[Node](span(cls := "muted", "-"))(code(_))),
-      fact("attempts", job.attempts.toString),
-      job.errorCode.map(c => fact("error code", code(c))),
-      job.idempotencyKey.map(k => fact("idempotency key", code(k))),
-      job.batch.map(b => fact("batch", Router.link(Page.Batch(b.id), if b.name.isEmpty then b.id else b.name))),
-      fact("created", Format.stamp(job.createdAt)),
-      fact("updated", Format.stamp(job.updatedAt)),
-      fact("repeats", Format.repeats(job)),
-      job.usage.filter(_.nonEmpty).map(u => fact("used", usage(u))),
-      fact("payload", payload(job.payload))
+      fact("id", child <-- job.map(_.id).distinct.map(id => span(code(id), " ", copyButton(id)))),
+      fact("queue", child <-- job.map(_.queue).distinct.map(q => Router.link(Page.Jobs(queue = q), q))),
+      fact("handler", text <-- job.map(_.handler)),
+      fact("partition key", child <-- job.map(_.key).distinct.map(_.fold[Node](span(cls := "muted", "-"))(code(_)))),
+      fact("attempts", text <-- job.map(_.attempts.toString)),
+      optional("error code", job.map(_.errorCode).distinct)(c => code(c)),
+      optional("idempotency key", job.map(_.idempotencyKey).distinct)(k => code(k)),
+      optional("batch", job.map(_.batch).distinct)(b =>
+        Router.link(Page.Batch(b.id), if b.name.isEmpty then b.id else b.name)),
+      fact("created", text <-- job.map(j => Format.stamp(j.createdAt))),
+      fact("updated", text <-- job.map(j => Format.stamp(j.updatedAt))),
+      fact("repeats", text <-- job.map(Format.repeats)),
+      optional("used", job.map(_.usage.filter(_.nonEmpty)).distinct)(u => usage(u)),
+      fact("payload", child <-- job.map(_.payload).distinct.map(payload))
     )
+
+  // A name and value that only some jobs have: both are left out when there is no value.
+  private def optional[A](name: String, value: Signal[Option[A]])(draw: A => Modifier[HtmlElement]): Modifier[HtmlElement] =
+    children <-- value.map(_.toList.flatMap(a => List(dt(name), dd(draw(a)))))
 
   /** The status in a sentence, so nobody has to know what "Interrupted" implies. */
   def explain(d: JobDetails): String =

@@ -11,7 +11,7 @@ object RetryView:
   def view(job: Job, queue: Option[QueueConfig]): HtmlElement =
     val rules   = job.retry.map("this job" -> _) ++ queue.toList.flatMap(_.retry.map("queue" -> _))
     val matched = job.errorCode.flatMap(c => rules.map(_._2).find(r => r.error == c || r.error == "*"))
-    val steps   = job.checkpoints.toList.sortWith((a, b) => before(a._1, b._1))
+    val steps   = Checkpoints.inOrder(job.checkpoints) // "row 2" before "row 10"
     val showAll = Var(false)
     sectionTag(
       h2("Retries and saved progress"),
@@ -69,17 +69,6 @@ object RetryView:
   private val shortList = 10
 
   // "row 2" comes before "row 10": runs of digits are compared as numbers.
-  private def before(a: String, b: String): Boolean =
-    val parts = "\\d+|\\D+".r
-    val as = parts.findAllIn(a).toList
-    val bs = parts.findAllIn(b).toList
-    as.zip(bs).collectFirst {
-      case (x, y) if x != y =>
-        if x.head.isDigit && y.head.isDigit && x.length <= 18 && y.length <= 18 then
-          if x.toLong != y.toLong then x.toLong < y.toLong else x < y
-        else x < y
-    }.getOrElse(as.size < bs.size)
-
   // A value saved as a JSON string is shown without its quotes and backslashes.
   private def savedValue(v: String): HtmlElement =
     val plain = v.fromJson[String].getOrElse(v)

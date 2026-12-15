@@ -124,7 +124,10 @@ object ResourceUse:
       n       = limit.max(1).min(1000)
     yield TopUsage(
       cpu = rows.filter(_.cpuMillis > 0).sortBy(r => -r.cpuMillis).take(n),
-      memory = rows.filter(_.memoryBytes > 0).sortBy(r => -r.memoryBytes).take(n),
+      // Two measures, two lists: memory a script's process held at its peak, and bytes a
+      // Scala handler allocated (freed again by the GC, so it grows with run time).
+      memory = rows.filter(_.peakRssBytes > 0).sortBy(r => -r.peakRssBytes).take(n),
+      allocated = rows.filter(r => r.peakRssBytes == 0 && r.allocatedBytes > 0).sortBy(r => -r.allocatedBytes).take(n),
       running = ids.size,
       measured = rows.size,
       jvmMeasured = measuresJvm

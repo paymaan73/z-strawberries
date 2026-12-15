@@ -118,6 +118,42 @@ object ScriptsSpec extends ZIOSpecDefault:
         rb.forall(r => !r.ok && r.exitCode.contains(2) && r.output.contains("n=3") && r.error.exists(_.contains("oops")))
       )
     },
+    test("Python and Ruby report progress while they run, without flush in the script") {
+      for
+        py  <- has("python3")
+        rb  <- has("ruby")
+        e   <- scripted
+        _   <- ZIO.when(py)(created(e, "py-steps", ScriptLanguage.Python,
+                 "import time\nfor p in (10, 50, 90):\n    print('progress: %d' % p)\n    time.sleep(0.4)\n"))
+        _   <- ZIO.when(rb)(created(e, "rb-steps", ScriptLanguage.Ruby,
+                 "[10, 50, 90].each { |p| puts \"progress: #{p}\"; sleep 0.4 }\n"))
+        // The time from the first progress event to the last: about 0.8 s when the lines come
+        // as they are written, about 0 when they all come at the end.
+        spans <- ZIO.foreach(List("py-steps" -> py, "rb-steps" -> rb).filter(_._2).map(_._1)) { name =>
+                   for
+                     job    <- enqueue(e, request("q", name))
+                     _      <- waitForStatus(e, job.id, JobStatus.Succeeded)
+                     events <- e.store.timeline(job.id).map(_.filter(_.kind == EventKind.Progress).map(_.at))
+                   yield (events.size, events.lastOption.zip(events.headOption).fold(0L)(_ - _))
+                 }
+      yield assertTrue(spans.forall((n, span) => n == 3 && span >= 500))
+    },
+    test("a test run over its memory limit says memory_limit, keeps its output and shows the memory used") {
+      for
+        ok  <- has("python3")
+        res <- if !ok then ZIO.succeed(assertCompletes) else
+                 for
+                   e    <- scripted
+                   _    <- e.scripts.create(NewScriptWorker("hog", ScriptLanguage.Python,
+                             "import time\nprint('allocating 200 MB')\nx = bytearray(200 * 1024 * 1024)\ntime.sleep(5)\n",
+                             memoryMb = Some(64))).mapError(x => RuntimeException(x.message))
+                   r    <- e.scripts.test("hog", ScriptTest()).mapError(x => RuntimeException(x.message))
+                 yield assertTrue(
+                   !r.ok, r.errorCode.contains("memory_limit"), r.output.contains("allocating 200 MB"),
+                   r.peakRssBytes > 64L * 1024 * 1024, r.error.exists(_.contains("more than 64 MB"))
+                 )
+      yield res
+    },
     test("stopping a job kills its script") {
       for
         ok  <- has("python3")

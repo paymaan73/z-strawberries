@@ -16,16 +16,18 @@ object OverviewPage:
         div(h1("Overview"), p(cls := "lead", "Jobs, workers and the server at a glance.")),
         child <-- system.map(_.flatMap(_.toOption).fold(emptyNode)(health))
       ),
-      child <-- Loaded.view(queues, 76)(all => div(attention(all), totals(all))),
+      // The parts with links follow the data in place (Loaded.live), so a focused link keeps
+      // its focus when the numbers change; the others have nothing to focus.
+      child <-- Loaded.live(queues, 76)(all => div(child <-- all.map(attention), totals(all))),
       div(
         cls := "overview-grid",
         child <-- Loaded.view(system, 300)(ServerCard.view),
-        child <-- Loaded.view(queues, 300)(WorkersCard.view)
+        child <-- Loaded.live(queues, 300)(WorkersCard.view)
       ),
       h2(cls := "section-title", "Resource usage"),
       child <-- Loaded.view(system, 200)(ResourceCards.view),
       RecentJobs.view,
-      child <-- Loaded.view(queues, 220)(cards)
+      child <-- Loaded.live(queues, 220)(cards)
     )
 
   // The status chip at the top right: up since when, and which version.
@@ -49,24 +51,26 @@ object OverviewPage:
         Router.link(Page.Jobs(status = "Failed"), "Review failed jobs")
       )
 
-  private def cards(queues: List[QueueInfo]): HtmlElement =
-    if queues.isEmpty then p(cls := "empty", "No queues are configured on this server.")
-    else
-      div(
-        h2(cls := "section-title", s"Queues (${queues.size})"),
-        div(cls := "cards", queues.map(QueueCard.view))
-      )
+  // One card per queue, keyed by its name: a reload changes the card's content, not the card.
+  private def cards(queues: Signal[List[QueueInfo]]): HtmlElement =
+    div(child <-- queues.map(_.isEmpty).distinct.map(empty =>
+      if empty then p(cls := "empty", "No queues are configured on this server.")
+      else
+        div(
+          h2(cls := "section-title", text <-- queues.map(q => s"Queues (${q.size})")),
+          div(cls := "cards", children <-- queues.split(_.config.name)((name, _, info) => QueueCard.view(name, info)))
+        )))
 
-  private def totals(queues: List[QueueInfo]): HtmlElement =
-    def count(status: String) = queues.map(_.counts.getOrElse(status, 0)).sum
+  private def totals(queues: Signal[List[QueueInfo]]): HtmlElement =
+    def count(status: String) = queues.map(_.map(_.counts.getOrElse(status, 0)).sum)
     div(
       cls := "tiles",
-      tile("running now", queues.map(_.running).sum, "status-running", Page.Jobs(status = "Running")),
-      tile("waiting in queues", queues.map(_.waiting).sum, "status-enqueued", Page.Jobs(status = "Enqueued")),
+      tile("running now", queues.map(_.map(_.running).sum), "status-running", Page.Jobs(status = "Running")),
+      tile("waiting in queues", queues.map(_.map(_.waiting).sum), "status-enqueued", Page.Jobs(status = "Enqueued")),
       tile("scheduled", count("Scheduled"), "status-scheduled", Page.Scheduled),
       tile("succeeded", count("Succeeded"), "status-succeeded", Page.Jobs(status = "Succeeded")),
       tile("failed", count("Failed"), "status-failed", Page.Jobs(status = "Failed"))
     )
 
-  private def tile(caption: String, number: Int, color: String, target: Page): HtmlElement =
-    Router.link(target, cls := s"tile $color", strong(number.toString), span(caption))
+  private def tile(caption: String, number: Signal[Int], color: String, target: Page): HtmlElement =
+    Router.link(target, cls := s"tile $color", strong(text <-- number.map(_.toString)), span(caption))

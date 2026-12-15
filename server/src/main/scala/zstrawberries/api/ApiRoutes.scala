@@ -4,7 +4,7 @@ package zstrawberries.api
 
 import zio.*
 import zio.http.*
-import zstrawberries.engine.{Engine, Migration, ResourceUse}
+import zstrawberries.engine.{Engine, JobFilter, Migration, ResourceUse}
 import zstrawberries.model.*
 
 object ApiRoutes:
@@ -19,18 +19,25 @@ object ApiRoutes:
     val jobs = engine.jobs
     Routes(
       Endpoints.enqueue.implement(req => jobs.enqueue(req)),
-      Endpoints.listJobs.implement { (queue, status, limit, batch) =>
-        ZIO.fromEither(parseStatus(status)).flatMap { s =>
-          batch match
-            case None    => jobs.list(queue, s, limit.getOrElse(100))
-            case Some(b) =>
-              jobs.list(queue, s, Int.MaxValue).map(_.filter(_.batch.exists(_.id == b)).take(limit.getOrElse(100)))
-        }.orElseSucceed(Nil)
+      Endpoints.listJobs.implement { (queue, status, limit, batch, offset, text) =>
+        for
+          s    <- ZIO.fromEither(parseStatus(status))
+          _    <- knownQueue(engine, queue)
+          n    <- ZIO.fromEither(atLeastOne("limit", limit.getOrElse(100)))
+          skip  = offset.getOrElse(0)
+          _    <- ZIO.when(skip < 0)(ZIO.fail(ApiError.BadRequest("offset can not be negative")))
+          list <- jobs.list(JobFilter(queue, s, batch, text), n, skip)
+        yield list
       },
       Endpoints.retryJob.implement(id => jobs.retry(id)),
       Endpoints.retryJobs.implement(req => jobs.retryMany(req)),
       Endpoints.topUsage.implement { (limit, onlyRunning, queue) =>
-        ResourceUse.top(engine.store, engine.running, limit.getOrElse(10), onlyRunning.getOrElse(false), queue)
+        for
+          _   <- knownQueue(engine, queue)
+          n   <- ZIO.fromEither(atLeastOne("limit", limit.getOrElse(10)))
+          _   <- ZIO.when(n > 1000)(ZIO.fail(ApiError.BadRequest("limit is at most 1000")))
+          top <- ResourceUse.top(engine.store, engine.running, n, onlyRunning.getOrElse(false), queue)
+        yield top
       },
       Endpoints.listBatches.implement(_ => engine.batches.list),
       Endpoints.getBatch.implement(id => engine.batches.get(id)),
@@ -79,8 +86,17 @@ object ApiRoutes:
         .map(_.addHeader(Header.CacheControl.NoCache))
     )
 
-  private def parseStatus(text: Option[String]): Either[String, Option[JobStatus]] =
-    text match
+  // A filter with a typo must not look like "nothing found": unknown values are errors.
+  private def parseStatus(text: Option[String]): Either[ApiError, Option[JobStatus]] =
+    text.map(_.trim).filter(_.nonEmpty) match
       case None       => Right(None)
       case Some(name) =>
-        JobStatus.values.find(_.toString.equalsIgnoreCase(name)).map(Some(_)).toRight(name)
+        JobStatus.values.find(_.toString.equalsIgnoreCase(name)).map(Some(_))
+          .toRight(ApiError.BadRequest(s"unknown status '$name' (${JobStatus.values.mkString(", ")})"))
+
+  private def knownQueue(engine: Engine, queue: Option[String]): IO[ApiError, Unit] =
+    ZIO.foreachDiscard(queue)(q =>
+      ZIO.when(engine.queues.config(q).isEmpty)(ZIO.fail(ApiError.NotFound(s"no queue named '$q'"))))
+
+  private def atLeastOne(name: String, n: Int): Either[ApiError, Int] =
+    if n >= 1 then Right(n) else Left(ApiError.BadRequest(s"$name must be at least 1"))

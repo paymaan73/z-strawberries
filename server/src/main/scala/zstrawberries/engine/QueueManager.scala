@@ -111,11 +111,12 @@ final class QueueManager(
       val name = queue.config.name
       for
         lanes <- queue.laneSizes
+        held  <- queue.held // taken from a lane, waiting for the rate limit: still waiting
         busy  <- running.count(name)
         jobs  <- store.list(Some(name), None, Int.MaxValue)
         bytes <- queue.waitingBytes
         counts = jobs.groupBy(_.status.toString).map((status, list) => status -> list.size)
-      yield QueueInfo(queue.config, lanes.sum, busy, lanes, counts, bytes)
+      yield QueueInfo(queue.config, lanes.sum + held, busy, lanes, counts, bytes, held)
     }
 
   /** Empties the lanes of one queue, or of all: the jobs waiting there are not run. */
@@ -130,16 +131,17 @@ final class QueueManager(
       ZIO.foreachDiscard(queue.lanes) { lane =>
         lane.take
           .tap(job => giveBack(queue, job) *> bytesGauge(queue))
-          .flatMap(job => ZIO.foreachDiscard(queue.gate)(_.pass) *> runIfStillWanted(job, queue.config))
+          .flatMap(job => queue.passGate *> runIfStillWanted(job, queue))
           .forever.forkScoped
       }
     }
 
   // The job may have been deleted or cancelled while it waited in the lane.
-  private def runIfStillWanted(job: Job, config: QueueConfig): UIO[Unit] =
+  // Its retries wait for the rate limit too (the job is running, so it is not counted held).
+  private def runIfStillWanted(job: Job, queue: JobQueue): UIO[Unit] =
     store.get(job.id).flatMap {
       case Some(current) if current.status == JobStatus.Enqueued =>
-        runner.run(current, config, StopMode.Interrupt).ignore
+        runner.run(current, queue.config, StopMode.Interrupt, ZIO.foreachDiscard(queue.gate)(_.pass)).ignore
       case _ => ZIO.unit
     }
 

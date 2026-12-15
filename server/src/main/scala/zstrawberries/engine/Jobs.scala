@@ -50,16 +50,19 @@ final class Jobs(
 
   /** Enqueues (or schedules) a job. With an idempotency key that a job already has, that
     * job is returned and nothing new is enqueued. */
-  def enqueue(req: EnqueueRequest): IO[ApiError, Job] = enqueueAs(req, identity)
+  def enqueue(req: EnqueueRequest): IO[ApiError, Job] = enqueueAs(req, identity).map(_._1)
 
   // `shape` changes the built job before it is stored (puts it in a batch, for example).
-  private def enqueueAs(req: EnqueueRequest, shape: Job => Job): IO[ApiError, Job] =
+  // Also says whether the job is new (false: its idempotency key had a job already); a bulk
+  // enqueue counts those, and the creation time can not tell within one millisecond.
+  private def enqueueAs(req: EnqueueRequest, shape: Job => Job): IO[ApiError, (Job, Boolean)] =
+    def fresh = build(req).map(shape).flatMap(submit).map(_ -> true)
     req.idempotencyKey.map(_.trim).filter(_.nonEmpty) match
-      case None => build(req).map(shape).flatMap(submit)
+      case None => fresh
       case Some(key) =>
         once.withPermit(store.byIdempotencyKey(key).flatMap {
-          case Some(existing) => ZIO.succeed(existing)
-          case None           => build(req).map(shape).flatMap(submit)
+          case Some(existing) => ZIO.succeed(existing -> false)
+          case None           => fresh
         })
 
   /** Enqueues one job per payload, for example the rows of a CSV file. Everything is
@@ -74,6 +77,9 @@ final class Jobs(
                  ZIO.fail(BadRequest("give runAt or delaySeconds, not both")))
       _     <- ZIO.when(req.spreadSeconds.exists(_ < 0) || req.delaySeconds.exists(_ < 0))(
                  ZIO.fail(BadRequest("delaySeconds and spreadSeconds can not be negative")))
+      start <- Time.now
+      _     <- ZIO.foreachDiscard(req.runAt)(at => ZIO.fromEither(
+                 Timing.plan(None, Some(at), None, None, None, None, start)).mapError(BadRequest(_)))
       _     <- ZIO.foreachDiscard(req.keyField)(f =>
                  ZIO.when(!req.payloads.exists(_.contains(f)))(ZIO.fail(BadRequest(s"no payload has the field '$f'"))))
       _     <- ZIO.foreachDiscard(req.payloads.zipWithIndex)((p, i) =>
@@ -101,8 +107,9 @@ final class Jobs(
                    idempotencyKey = req.idempotencyPrefix.map(_.trim).filter(_.nonEmpty).map(p => s"$p-${i + 1}"))
                }
       _     <- build(reqs.head) // the queue, handler and retry rules are the same for all
-      jobs  <- ZIO.foreachPar(reqs)(r => enqueueAs(r, _.copy(batch = Some(tag)))).withParallelism(64)
-      old    = jobs.count(_.createdAt < now)
+      made  <- ZIO.foreachPar(reqs)(r => enqueueAs(r, _.copy(batch = Some(tag)))).withParallelism(64)
+      jobs   = made.map(_._1)
+      old    = made.count(!_._2)
     yield BulkResult(n - old, old, jobs.headOption.map(_.id), jobs.lastOption.map(_.id), times.headOption,
       times.lastOption, jobs.flatMap(_.batch).headOption.map(_.id))
 
@@ -183,6 +190,13 @@ final class Jobs(
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]] =
     store.list(queue, status, limit)
 
+  /** A page of the newest jobs that match the filter: `limit` of them after skipping `offset`. */
+  def list(filter: JobFilter, limit: Int, offset: Int): UIO[List[Job]] =
+    if filter.batch.isEmpty && filter.text.isEmpty && offset == 0 then store.list(filter.queue, filter.status, limit)
+    else
+      store.list(filter.queue, filter.status, Int.MaxValue)
+        .map(_.iterator.filter(filter.matches).drop(offset).take(limit).toList)
+
   /** Rule 1: a running job can NOT be deleted (409). Stop or interrupt it first. */
   def delete(id: String): IO[ApiError, Unit] =
     for
@@ -255,3 +269,18 @@ object Jobs:
     if !retryable.contains(job.status) then Some(s"is ${job.status}; only ended jobs that did not succeed can be run again")
     else if job.isRecurring then Some("is recurring; it runs again by its schedule")
     else None
+
+/** Which jobs a list shows. `text` is searched (ignoring case) in the id, handler, key,
+  * payload values and error. */
+final case class JobFilter(
+    queue: Option[String] = None,
+    status: Option[JobStatus] = None,
+    batch: Option[String] = None,
+    text: Option[String] = None
+):
+  private val needle = text.map(_.trim.toLowerCase).filter(_.nonEmpty)
+
+  def matches(job: Job): Boolean =
+    batch.forall(b => job.batch.exists(_.id == b)) &&
+      needle.forall(t => (job.id :: job.handler :: job.key.toList ++ job.payload.values ++ job.error.toList)
+        .exists(_.toLowerCase.contains(t)))
