@@ -62,6 +62,20 @@ object Format:
       unit += 1
     if unit == 0 then s"$n B" else f"$value%.1f ${units(unit)}"
 
+  /** Memory in short: 900 B, 3.4 KB, 140 MB, 1.5 GB (one decimal below 10 only). */
+  def memory(n: Long): String =
+    val units = List("B", "KB", "MB", "GB", "TB")
+    var value = n.toDouble
+    var unit  = 0
+    while value >= 1024 && unit < units.size - 1 do
+      value /= 1024
+      unit += 1
+    if unit == 0 then s"$n B" else if value < 10 then f"$value%.1f ${units(unit)}" else f"$value%.0f ${units(unit)}"
+
+  /** CPU time: 850 ms, 1.2 s, 3.5 min, 2.1 h. */
+  def cpu(ms: Long): String =
+    if ms < 3600000 then duration(ms) else f"${ms / 3600000.0}%.1f h"
+
   /** 0.237 -> "23.7%". */
   def percent(share: Double): String = f"${share * 100}%.1f%%"
 

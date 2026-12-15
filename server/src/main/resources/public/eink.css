@@ -315,3 +315,7 @@ html .notice.bad { border-color: var(--e-red); }
 /* With meaning colors the badge backgrounds are light, so every badge has dark words. */
 html .badge.status-failed, html .badge.status-running,
 html .badge.undo-undone, html .badge.undo-undofailed { color: var(--status-color); border-color: var(--status-color); }
+/* Usage: a warning is framed paper in ochre; "so far" is a framed ink label. */
+html .notice.warn { background: var(--e-ochre-bg); color: #3D2C06; border: 1px solid var(--e-ochre); }
+html .usage-live { color: var(--e-blue); border-radius: 3px; }
+html .usage-toggle input { accent-color: var(--ink); }

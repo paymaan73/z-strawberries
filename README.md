@@ -126,9 +126,10 @@ JavaScript, Python or Ruby from the dashboard, or stay in your own app behind th
 
 | | |
 |---|---|
-| **Dashboard** | Live pages for jobs, timelines, side effects, schedules, batches, topics, workers, projects, imports and backups; a console that runs the command line tool; an E Ink theme; works on phones. |
+| **Dashboard** | Live pages for jobs, timelines, side effects, schedules, batches, resource use, topics, workers, projects, imports and backups; a console that runs the command line tool; an E Ink theme; works on phones. |
 | **Projects** | One organization per server, many projects, each with its own queues, workers, memory, jobs and log. |
 | **Cluster** | 3 or 5 nodes with Apache Ratis; every project is its own Raft group with its own leader. Failover takes seconds. |
+| **Job resource use** | The jobs that used the most CPU and the most memory, running or ended, in the dashboard, the API and `z-strawberries top`. Scala handlers are measured per job inside the shared JVM; script workers by their process. |
 | **Observability** | Prometheus metrics, Server-Sent Events, `job_id` in every log line, and the server's CPU, memory, threads and disk over time. |
 | **HTTP API** | OpenAPI 3.1 with a reference page at `/docs` that can try every call; API keys with rotation. |
 | **Move in** | Import a CSV or JSON file (one job per row), or copy waiting, scheduled and retrying jobs from Sidekiq, Bull, Resque or any Redis-based system, reading Redis only. |

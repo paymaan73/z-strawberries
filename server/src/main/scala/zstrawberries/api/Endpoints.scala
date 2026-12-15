@@ -87,6 +87,17 @@ object Endpoints:
         "handler, errorCode, batch, ids; statuses is Failed unless given). With dryRun only the " +
         "count is returned. Recurring jobs are skipped.")
 
+  val topUsage =
+    Endpoint(Method.GET / "usage")
+      .query(HttpCodec.query[Int]("limit").optional)
+      .query(HttpCodec.query[Boolean]("running").optional)
+      .query(HttpCodec.query[String]("queue").optional)
+      .out[TopUsage]
+      ?? Doc.p("The jobs that used the most CPU and the most memory, biggest first (limit, " +
+        "default 10). Running jobs show what they used so far; running=true shows only them. " +
+        "For a Scala handler memory is what it allocated in the server's JVM; for a script " +
+        "worker it is the highest resident memory of its process and the programs it started.")
+
   val listBatches =
     Endpoint(Method.GET / "batches")
       .out[List[BatchInfo]]
@@ -330,7 +341,7 @@ object Endpoints:
 
   val migration = List(migrationLayouts, scanMigration, migrate)
 
-  val batches = List(listBatches, getBatch, retryBatch, retryJob, retryJobs)
+  val batches = List(topUsage, listBatches, getBatch, retryBatch, retryJob, retryJobs)
 
   val scripts = List(listScripts, getScript, createScript, updateScript, deleteScript, testScript)
 
