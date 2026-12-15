@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Copy jobs in from another job system: point the server at the Redis of Sidekiq (with
+  ActiveJob), Bull/BullMQ, Resque or any other system and copy its waiting, scheduled,
+  retrying and, if chosen, running jobs with their payloads and run times. A layout says where
+  the system keeps its jobs; three come with the server and any other is a JSON file or a form
+  in the dashboard. Redis is only read, and copying again adds only new jobs. Dashboard,
+  command line (`migrate`) and API (`/migrate`). See docs/migration.md.
 - Script workers: job handlers written in JavaScript, Python or Ruby from the dashboard
   (Workers page), the command line (`scripts`, `script create/update/delete/test`) or the
   API (`/scripts`). A script reads the payload on stdin and reports progress, checkpoints

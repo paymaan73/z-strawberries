@@ -4,7 +4,7 @@ package zstrawberries.api
 
 import zio.*
 import zio.http.*
-import zstrawberries.engine.Engine
+import zstrawberries.engine.{Engine, Migration}
 import zstrawberries.model.*
 
 object ApiRoutes:
@@ -34,6 +34,9 @@ object ApiRoutes:
       Endpoints.listHandlers.implement(_ => ZIO.succeed(engine.handlerNames)),
       Endpoints.enqueueMany.implement(req => engine.jobs.enqueueMany(req)),
       Endpoints.listScripts.implement(_ => engine.scripts.info),
+      Endpoints.migrationLayouts.implement(_ => ZIO.succeed(Migration.layouts)),
+      Endpoints.scanMigration.implement(req => Migration.scan(engine, req)),
+      Endpoints.migrate.implement(req => Migration.run(engine, req)),
       Endpoints.getScript.implement(name => engine.scripts.get(name)),
       Endpoints.createScript.implement(req => engine.scripts.create(req)),
       Endpoints.updateScript.implement((name, req) => engine.scripts.change(name, req)),
