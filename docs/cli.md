@@ -16,6 +16,7 @@ z-strawberries delete 1cf0d6ef              # refused while the job runs (exit c
 z-strawberries retry 1cf0d6ef               # run an ended job again
 z-strawberries retry --queue emails --code smtp_down --yes   # many at once (without --yes: count)
 z-strawberries batches                      # imports and bulk enqueues with their progress
+z-strawberries top [--by cpu|memory] [--running] [--queue Q] [--limit N]  # jobs that used the most CPU and memory
 z-strawberries queues                       # lanes, running, waiting, counts
 z-strawberries system                       # uptime, workers, CPU, memory, threads, disk
 z-strawberries topic create order_paid --description "An order was paid"

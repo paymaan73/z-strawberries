@@ -10,6 +10,7 @@ object Header:
     Page.Jobs()    -> "Jobs",
     Page.Scheduled -> "Scheduled",
     Page.Batches   -> "Batches",
+    Page.Usage     -> "Usage",
     Page.Topics    -> "Topics",
     Page.Workers   -> "Workers",
     Page.Console   -> "Console",

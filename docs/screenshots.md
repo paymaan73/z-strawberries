@@ -35,6 +35,11 @@ The dashboard of z-strawberries, page by page. The overview is at the top of the
       <sub><b>One batch:</b> its jobs by status, the callback job enqueued once when every job has ended, and its unsuccessful jobs run again in one click.</sub></td>
   </tr>
   <tr>
+    <td width="50%"><img src="screenshots/usage.png" alt="Usage"><br>
+      <sub><b>Usage:</b> the jobs that used the most CPU and the most memory; running jobs show what they used so far.</sub></td>
+    <td width="50%"></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="screenshots/job-retry.png" alt="Retry rules and saved progress"><br>
       <sub><b>Retry rules and saved progress:</b> user_not_found ran create_customer and tried again; network_error was retried and resumed at the receipt step, so the card was charged once.</sub></td>
     <td width="50%"><img src="screenshots/projects.png" alt="Organization and projects"><br>

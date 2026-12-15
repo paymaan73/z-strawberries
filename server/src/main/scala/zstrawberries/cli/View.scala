@@ -292,3 +292,50 @@ object View:
       (if r.retried > r.ids.size then " ..." else "")
     r.message + list + (if r.dryRun && r.retried > 0 then "\nAdd --yes to run them again." else "")
 
+
+  /** The jobs that used the most CPU and the most memory: both lists, or only `by`. */
+  def top(t: TopUsage, by: Option[String], onlyRunning: Boolean): String =
+    val what = if onlyRunning then "running jobs" else "jobs"
+    if t.cpu.isEmpty && t.memory.isEmpty then
+      s"no $what measured yet (a job is measured while it runs)"
+    else
+      def table(rows: List[JobUsageRow]) = render(
+        List("ID", "QUEUE", "HANDLER", "STATUS", "CPU", "MEMORY", "KIND"),
+        rows.map(r => List(short(r.id), r.queue, r.handler,
+          if r.running then s"${r.status} *" else r.status.toString,
+          cpu(r.cpuMillis), memory(r.memoryBytes), memoryKind(r)))
+      )
+      val parts = List(
+        Option.when(!by.contains("memory"))(s"Most CPU\n${table(t.cpu)}"),
+        Option.when(!by.contains("cpu"))(s"Most memory\n${table(t.memory)}")
+      ).flatten
+      val head = s"${count(t.measured, "job")} measured, ${t.running} running now"
+      val shown = parts.size match
+        case 2 => t.cpu ++ t.memory
+        case _ => if by.contains("cpu") then t.cpu else t.memory
+      val live = if shown.exists(_.running) then "* still running: what it used so far\n" else ""
+      val note = live +
+        "memory: allocated = what a Scala handler allocated in the server, peak RSS = the highest " +
+          "memory of a script worker's process" +
+          (if t.jvmMeasured then "" else "\nnote: this JVM can not measure Scala handlers; only script workers are shown")
+      ((head :: parts) :+ note).mkString("\n\n")
+
+  /** 850 ms, 1.2 s, 3.5 min, 2.1 h */
+  def cpu(ms: Long): String =
+    if ms < 1000 then s"$ms ms"
+    else if ms < 60000 then f"${ms / 1000.0}%.1f s"
+    else if ms < 3600000 then f"${ms / 60000.0}%.1f min"
+    else f"${ms / 3600000.0}%.1f h"
+
+  /** 900 B, 12 KB, 140 MB, 1.5 GB: one decimal below 10, none above. */
+  def memory(n: Long): String =
+    val units = List("B", "KB", "MB", "GB", "TB")
+    var value = n.toDouble
+    var unit  = 0
+    while value >= 1024 && unit < units.size - 1 do
+      value /= 1024
+      unit += 1
+    if unit == 0 then s"$n B" else if value < 10 then f"$value%.1f ${units(unit)}" else f"$value%.0f ${units(unit)}"
+
+  /** "peak RSS" for a script worker's process, "allocated" for a Scala handler. */
+  def memoryKind(r: JobUsageRow): String = if r.peakRssBytes > 0 then "peak RSS" else "allocated"

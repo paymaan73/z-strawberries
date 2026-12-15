@@ -407,3 +407,26 @@ final case class MigrationResult(
     dryRun: Boolean,
     message: String
 ) derives JsonCodec, Schema
+
+/** One job in the list of jobs that used the most CPU or memory. */
+final case class JobUsageRow(
+    id: String,
+    queue: String,
+    handler: String,
+    status: JobStatus,
+    running: Boolean,      // still running: its numbers are still growing
+    cpuMillis: Long,
+    allocatedBytes: Long,  // allocated by a Scala handler in the server's JVM
+    peakRssBytes: Long,    // highest resident memory of a script worker's process
+    memoryBytes: Long,     // what the memory list sorts by: the peak if any, else allocated
+    updatedAt: Long
+) derives JsonCodec, Schema
+
+/** The jobs that used the most CPU, and the ones that used the most memory. */
+final case class TopUsage(
+    cpu: List[JobUsageRow],
+    memory: List[JobUsageRow],
+    running: Int,          // jobs being measured right now
+    measured: Int,         // jobs looked at (running and ended)
+    jvmMeasured: Boolean   // false when this JVM can not measure threads (only scripts are)
+) derives JsonCodec, Schema

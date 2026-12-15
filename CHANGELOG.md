@@ -6,7 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
+- Resource use per job: which jobs used the most CPU and the most memory. Scala handlers are
+  measured per job inside the shared JVM by a ZIO supervisor (CPU time and allocated bytes
+  of the threads the job's fibers ran on); script workers by sampling their process tree
+  (CPU time and peak resident memory). Running jobs show what they used so far; an ended
+  job keeps it as `usage`. In the API (`GET /usage`), the command line (`z-strawberries
+  top`) and a new Usage page in the dashboard; the job page shows a job's CPU and memory.
 - The project is licensed under the Apache License, Version 2.0 (`LICENSE`), also stated in
   the build, the Node.js client package and the Docker image labels.
 

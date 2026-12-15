@@ -53,6 +53,7 @@ object ApiDocs:
     ("/jobs/bulk", "post")          -> Op("Jobs", "enqueueMany", "Enqueue many jobs from a list of payloads"),
     ("/jobs/{id}/retry", "post")    -> Op("Jobs", "retryJob", "Run an ended job again"),
     ("/jobs/retry", "post")         -> Op("Jobs", "retryJobs", "Run many ended jobs again"),
+    ("/usage", "get")               -> Op("Jobs", "topUsage", "The jobs that used the most CPU and memory"),
     ("/batches", "get")             -> Op("Batches", "listBatches", "List batches with their progress"),
     ("/batches/{id}", "get")        -> Op("Batches", "getBatch", "Get a batch with its progress"),
     ("/batches/{id}/retry", "post") -> Op("Batches", "retryBatch", "Run a batch's unsuccessful jobs again"),
