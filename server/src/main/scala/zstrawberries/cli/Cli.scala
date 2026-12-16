@@ -10,6 +10,8 @@ import java.time.{LocalDateTime, ZoneId}
 import zio.*
 import zio.http.Client
 import zio.json.*
+import zio.json.ast.Json
+import zstrawberries.cluster.ClusterRoutes
 import zstrawberries.model.*
 
 object Cli:
@@ -53,6 +55,14 @@ object Cli:
       |  queues                                      queues, lanes and job counts
       |  handlers                                    job handler names
       |  cluster                                     this node's role in a cluster
+      |  node drain [ID] [--wait] [--timeout SEC]    hand every project node ID (default: the
+      |                                              node called) leads to other nodes, then
+      |                                              lead nothing; running jobs may end first
+      |                                              (up to the server's shutdown timeout);
+      |                                              --wait returns when it leads nothing, exit
+      |                                              1 if it still leads after --timeout (300)
+      |  node undrain [ID]                           let the node lead projects again
+      |  node [ID]                                   is the node draining, what it leads
       |  system                                      server, workers and resource usage
       |  quiet [--wait] [--timeout SEC]              start no new job, let running ones end (before
       |                                              a restart); --wait returns when none runs,
@@ -477,6 +487,26 @@ object Cli:
         yield out
       case "resume" :: Nil =>
         raw(api.post("/resume"))(t => api.as[QuietState](t).map(View.quiet))
+      case "node" :: rest if rest.size <= 1 && !rest.headOption.exists(Set("drain", "undrain")) =>
+        nodeId(api, rest.headOption).flatMap(id => raw(api.get(s"/cluster/nodes/${enc(id)}"))(t =>
+          api.as[ClusterRoutes.DrainState](t).map(View.drain)))
+      case "node" :: "undrain" :: rest if rest.size <= 1 =>
+        nodeId(api, rest.headOption).flatMap(id => raw(api.post(s"/cluster/nodes/${enc(id)}/undrain"))(t =>
+          api.as[ClusterRoutes.DrainState](t).map(View.drain)))
+      case "node" :: "drain" :: rest if rest.size <= 1 =>
+        for
+          id    <- nodeId(api, rest.headOption)
+          limit <- number(o, "timeout").map(_.getOrElse(300L))
+          _     <- ZIO.when(limit < 1)(ZIO.fail(CliError("--timeout must be at least 1", 2)))
+          path   = s"/cluster/nodes/${enc(id)}"
+          state  = api.get(path).flatMap(api.as[ClusterRoutes.DrainState])
+          first <- api.post(s"$path/drain").flatMap(api.as[ClusterRoutes.DrainState])
+          last  <- if !flags.contains("wait") then ZIO.succeed(first)
+                   else
+                     state.repeat(Schedule.spaced(500.millis) && Schedule.recurUntil[ClusterRoutes.DrainState](_.leading.isEmpty))
+                       .map(_._2)
+                       .timeoutFail(CliError(s"node $id still leads projects after $limit s", 1))(Duration.fromSeconds(limit))
+        yield if json then last.toJson else View.drain(last)
       case "cluster" :: Nil =>
         api.get("/cluster").map(t => if json then t else View.cluster(t)).catchSome {
           case CliError(m, _) if m.startsWith("404") => ZIO.succeed("single-node mode (no cluster)")
@@ -496,6 +526,16 @@ object Cli:
         usageOf(other.head) match
           case Some(lines) => ZIO.fail(CliError(s"${other.head}: missing or extra arguments; usage:\n$lines", code = 2))
           case None        => ZIO.fail(CliError(s"unknown command: ${other.mkString(" ")}\n\n$usage", code = 2))
+
+  // The node to drain: the one given, or else the node this command talks to.
+  private def nodeId(api: CliApi, named: Option[String]): IO[CliError, String] =
+    named match
+      case Some(id) => ZIO.succeed(id)
+      case None =>
+        api.get("/cluster").catchSome {
+          case CliError(m, _) if m.startsWith("404") => ZIO.fail(CliError("single-node mode: there is no node to drain", 2))
+        }.flatMap(t => ZIO.fromEither(t.fromJson[Json.Obj]).mapError(e => CliError(e, 1)))
+          .flatMap(o => ZIO.fromOption(o.get("node").flatMap(_.asString)).orElseFail(CliError("no node id in /cluster", 1)))
 
   /** The usage lines of one command ("enqueue", "topic"...), from the help text. */
   def usageOf(command: String): Option[String] =
