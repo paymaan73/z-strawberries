@@ -143,6 +143,20 @@ object Endpoints:
       Doc.p("This server's version, uptime and resource usage (CPU, memory, threads, disk), " +
         "with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers.")
 
+  val quietState =
+    endpoint(Method.GET / "quiet").out[QuietState] ??
+      Doc.p("Whether this server is quiet, and how many jobs it still runs. In a cluster, the node that answers.")
+
+  val quiet =
+    endpoint(Method.POST / "quiet").out[QuietState] ??
+      Doc.p("Quiet this server before a restart: no new job, and no new attempt of a running job, starts " +
+        "in any project; running jobs go on until they end. New jobs are still accepted and wait. " +
+        "Wait until running is 0, then restart. In a cluster, the node that answers.")
+
+  val resume =
+    endpoint(Method.POST / "resume").out[QuietState] ??
+      Doc.p("End quiet mode: jobs start again.")
+
   val backup =
     endpoint(Method.GET / "backup")
       .query(HttpCodec.query[String]("queue").optional)
@@ -367,7 +381,7 @@ object Endpoints:
   val projects = List(getOrg, listProjects, createProject, getProject, updateProject, deleteProject)
 
   val all = projects ++ scripts ++ migration ++ batches ++ List(
-    system, console, backup, restore,
+    system, quietState, quiet, resume, console, backup, restore,
     enqueue, enqueueMany, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
     listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,
     addSubscriber, updateSubscriber, removeSubscriber, publish, race, flow

@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+### Added
+- Quiet mode, like Sidekiq's: no new job and no new attempt of a failed job starts, in any
+  project, while running jobs go on to their end. New jobs are still accepted and wait.
+  `POST /quiet`, `POST /resume` and `GET /quiet`; `z-strawberries quiet [--wait]`,
+  `quiet status` and `resume`; a Quiet button on the dashboard's server card and a banner
+  on every page while it is on.
+- Graceful stop: a stop signal (SIGTERM, Ctrl-C) makes the server quiet and waits up to
+  `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` (25 by default) for running jobs, answering the
+  API meanwhile. Restarts and rolling updates of a cluster no longer cut jobs off; a job
+  still running after the timeout runs again on the next start, from its last saved step.
+
+### Fixed
+- Two timing tests (rate limit gaps, per-job CPU) no longer fail now and then on a busy
+  machine.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added

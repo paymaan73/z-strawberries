@@ -22,6 +22,10 @@ z-strawberries top [--by cpu|memory|allocated] [--running] [--queue Q] [--limit 
                                             # most CPU; peak memory (scripts); allocated (Scala)
 z-strawberries queues                       # lanes, running, waiting, counts
 z-strawberries system                       # uptime, workers, CPU, memory, threads, disk
+z-strawberries quiet --wait                 # before a restart: start no new job and return
+                                            # when none runs (exit 1 after --timeout, 300 s)
+z-strawberries quiet status                 # quiet or working, and how many jobs run
+z-strawberries resume                       # end quiet mode: jobs start again
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c

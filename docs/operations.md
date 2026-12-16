@@ -22,6 +22,7 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_API_KEYS_FILE` | (none) | file with one API key per line (`#` starts a comment), e.g. a mounted secret; combined with `ZSTRAWBERRIES_API_KEYS` |
 | `ZSTRAWBERRIES_CLUSTER` | (none: single node) | cluster members `id=host:raftPort:httpPort,...`; see [cluster.md](cluster.md) |
 | `ZSTRAWBERRIES_NODE_ID` | (none) | this node's id in `ZSTRAWBERRIES_CLUSTER` |
+| `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal: the server goes quiet and waits this long for running jobs to end; see [deployment.md](deployment.md#restarts-and-rolling-updates) |
 | `ZSTRAWBERRIES_LEADER_LEASE_MS` | `5000` | cluster mode: how long a leader's right to run jobs lasts without the majority; see [cluster.md](cluster.md) |
 | `ZSTRAWBERRIES_DASHBOARD_JS` | `dashboard/target/scala-3.3.7/dashboard-fastopt/main.js` | compiled dashboard served at `/dashboard.js` |
 
@@ -101,8 +102,11 @@ data/
 - `POST /jobs` answers after the job is fsynced: an acknowledged job survives a crash.
 - Status changes and timeline events are written in order, shortly after they happen. A
   crash can lose the last few milliseconds of events, never an acknowledged job.
-- Delivery is **at least once**. A job that was running when the process died runs again
-  from the start. Write idempotent handlers.
+- A stop signal (SIGTERM) lets running jobs end first: the server goes quiet and waits up to
+  `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` before it stops.
+- Delivery is **at least once**. A job that was running when the process died (or was still
+  running after that timeout) runs again on the next start, from its last saved step. Write
+  idempotent handlers.
 
 ## Health and monitoring
 
