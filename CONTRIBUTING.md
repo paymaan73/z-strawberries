@@ -23,12 +23,26 @@ scripts/demo.sh           # exercise every feature against the running server (n
 - Model changes go in `shared/` so the server and the dashboard stay in sync. New fields
   need defaults so existing log files still replay.
 
-## Pull requests
+## Where to start
 
-1. Create a branch from `main`.
+Issues labelled `good first issue` are small and described well enough to start without
+knowing the whole code base; `help wanted` marks larger ones. Questions are welcome in
+GitHub Discussions. Before a large change, open an issue first so we can agree on the
+design.
+
+## Branches and pull requests
+
+`main` holds released versions and `develop` the next one.
+
+1. Fork the repository and create a branch from `develop`, named after the change
+   (`feature/queue-pause`, `fix/cron-dst`, `docs/clients`).
 2. Make your change with tests and docs.
 3. Update `CHANGELOG.md` under "Unreleased".
-4. Open a pull request and fill in the template.
+4. Open a pull request against `develop` and fill in the template. CI must pass.
+
+## Code of conduct
+
+Everyone taking part is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License of contributions
 
