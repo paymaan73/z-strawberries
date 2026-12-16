@@ -109,8 +109,8 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
 
 Requires Java 21 and sbt. Run `sbt test` for the tests and
 `sbt dashboard/fastLinkJS server/run` to start a local server. See
-[CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for reporting
-vulnerabilities.
+[CONTRIBUTING.md](CONTRIBUTING.md), the [code of conduct](CODE_OF_CONDUCT.md), and
+[SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## License
 
