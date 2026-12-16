@@ -1,0 +1,52 @@
+/* The Ask page (the built-in assistant): the chat, its answers, the tools it used, a change
+   waiting for Confirm, and the business context editor. Colors come from the variables of
+   dashboard.css, so eink.css (loaded before this file) gives it the E Ink look too; the
+   html-prefixed rules at the end make it flat and sharp there. */
+.ask-page .page-head { margin-bottom: 8px; }
+.ask-chat { max-width: 920px; }
+.ask-mode { margin: 0 0 12px; }
+.ask-log { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+.ask-msg { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 12px 16px; max-width: 100%; }
+.ask-msg p { margin: 4px 0; white-space: pre-wrap; word-break: break-word; }
+.ask-who { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
+.ask-user { align-self: flex-end; background: var(--cream); max-width: 80%; }
+.ask-answer { align-self: stretch; }
+.ask-note { align-self: center; font-size: 12px; color: var(--muted); background: none;
+  border-style: dashed; padding: 6px 12px; }
+.ask-problem { border-color: var(--red-dark); color: var(--red-dark); }
+.ask-text h3, .ask-text h4 { margin: 10px 0 4px; }
+.ask-text ul, .ask-text ol { margin: 4px 0; padding-left: 22px; }
+.ask-text li { margin: 2px 0; }
+.ask-text code { background: var(--cream); border-radius: 4px; padding: 0 4px; }
+.md-code { background: var(--cream); border: 1px solid var(--line); border-radius: 8px;
+  padding: 10px 12px; overflow-x: auto; white-space: pre;
+  font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.md-job code { text-decoration: underline; }
+.ask-tools { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.ask-tools summary { cursor: pointer; }
+.ask-tools ul { margin: 4px 0 0; padding-left: 18px; }
+.ask-tools li.failed { color: var(--red-dark); }
+.ask-pending { margin-top: 10px; border: 2px solid var(--red-dark); border-radius: 10px;
+  padding: 10px 14px; }
+.ask-pending .actions { margin-top: 8px; }
+.ask-thinking { color: var(--muted); margin: 0 0 12px; }
+.ask-starters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  margin-bottom: 12px; }
+.ask-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
+.ask-input, .ask-context { width: 100%; min-width: 0; font-family: inherit; font-size: 14px; }
+.ask-context { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+.ask-settings { max-width: 920px; }
+.ask-settings .actions { margin-top: 8px; }
+.ask-setup { max-width: 920px; }
+@media (max-width: 700px) {
+  .ask-user { max-width: 100%; }
+}
+
+/* E Ink: paper, ink and sharp lines; no tints behind text. */
+html .ask-msg, html .ask-pending, html .md-code { border-radius: 3px; border-color: var(--ink); }
+html .ask-user { background: var(--tint); }
+html .ask-note { border-color: var(--rule); }
+html .ask-problem { border-width: 2px; color: var(--ink); font-weight: 600; }
+html .ask-pending { border-width: 3px; }
+html .ask-text code, html .md-code { background: var(--sheet); }

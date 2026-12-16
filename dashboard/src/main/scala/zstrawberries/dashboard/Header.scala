@@ -14,7 +14,8 @@ object Header:
     Page.Topics    -> "Topics",
     Page.Workers   -> "Workers",
     Page.Console   -> "Console",
-    Page.Backups   -> "Backup"
+    Page.Backups   -> "Backup",
+    Page.Ask       -> "Ask"
   )
 
   def view: HtmlElement =

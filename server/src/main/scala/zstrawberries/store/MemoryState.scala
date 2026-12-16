@@ -13,7 +13,8 @@ final case class MemoryState(
     // Hub topics by name. None until the first topic change: the server then starts with
     // the topics of its Setup and writes them to the log, which is the truth from then on.
     topics: Option[Map[String, TopicInfo]] = None,
-    scripts: Map[String, ScriptWorker] = Map.empty // script workers by name
+    scripts: Map[String, ScriptWorker] = Map.empty, // script workers by name
+    aiContext: Option[AssistantContext] = None     // the assistant's business context
 ):
   def saveScript(script: ScriptWorker): MemoryState = copy(scripts = scripts.updated(script.name, script))
   def deleteScript(name: String): MemoryState        = copy(scripts = scripts - name)

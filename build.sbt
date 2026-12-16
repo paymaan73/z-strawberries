@@ -1,5 +1,5 @@
 // z-strawberries build: `shared` (JVM + JS model), `server` (JVM engine + API), `dashboard` (JS UI).
-ThisBuild / version      := "0.8.0"
+ThisBuild / version      := "0.9.0"
 ThisBuild / scalaVersion := "3.3.7"
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature")
 ThisBuild / licenses     := List("Apache-2.0" -> url("https://www.apache.org/licenses/LICENSE-2.0"))
@@ -49,6 +49,8 @@ lazy val server = project
       "org.apache.ratis"    % "ratis-grpc"                        % ratisVersion,
       "org.apache.ratis"    % "ratis-metrics-default"             % ratisVersion,
       "dev.zio"            %% "zio-logging-slf4j2-bridge"         % "2.3.1", // library logs (Ratis and others)
+      // The built-in assistant (docs/ai.md) calls the Claude API with the official SDK.
+      "com.anthropic"       % "anthropic-java"                    % "3.19.0",
       "dev.zio"            %% "zio-test"                          % zioVersion % Test,
       "dev.zio"            %% "zio-test-sbt"                      % zioVersion % Test
     ),
