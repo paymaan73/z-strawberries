@@ -17,7 +17,7 @@ Slack messages and the `/zs` command, see [slack.md](slack.md).
 | `JobFailed` | A job attempt failed (or, with `lastAttemptOnly`, a job gave up after its last attempt) | `queues`, `handlers`, `errorCodes` (empty: all), `lastAttemptOnly` |
 | `FailureRate` | At least `percent` % of the jobs that ended in the last `windowMinutes` failed, with at least `minJobs` ended jobs | `percent` (20), `windowMinutes` (15), `minJobs` (10), `queues`, `handlers` |
 | `QueueBacklog` | The oldest waiting job of a queue waits longer than `seconds` (900); with `saturated`, also when the queue's scaling hint says it is saturated (see `saturation` in `GET /queues`) | `seconds`, `saturated`, `queues` |
-| `JobStuck` | A job runs longer than `seconds` (1800), or, with `idleSeconds`, writes no timeline line for that long | `seconds`, `idleSeconds`, `queues`, `handlers` |
+| `JobStuck` | A job runs longer than `seconds` (1800), or, with `idleSeconds`, writes no timeline line or heartbeat for that long, or the engine marked it stuck (the queue's or job's `stuckAfterSeconds`) | `seconds`, `idleSeconds`, `queues`, `handlers` |
 | `QueuePaused` | A queue has been paused longer than `seconds` (3600) | `seconds`, `queues` |
 | `NodeNotReady` | Cluster: a node is unreachable or not ready for longer than `seconds` (60) | `seconds` |
 | `ProjectLeaderless` | Cluster: a project has had no leader for longer than `seconds` (60) | `seconds` |
