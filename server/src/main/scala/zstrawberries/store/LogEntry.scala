@@ -14,6 +14,10 @@ enum LogEntry derives JsonCodec:
   case TopicsSeeded(at: Long)         // topics are managed in the log from now on
   case ScriptSaved(script: ScriptWorker) // a script worker created or changed
   case ScriptDeleted(name: String)
+  // Cluster mode only: the project's leader stopped its engine and gave up its lease in
+  // `term`, so the next leader may start at once (see LeaderEngine). Changes no state.
+  // Written only when every node knows it (cluster version 1, see cluster/Protocol).
+  case LeaseReleased(node: String, term: Long)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -27,6 +31,7 @@ object LogEntry:
     case TopicsSeeded(_)     => state.seedTopics
     case ScriptSaved(script) => state.saveScript(script)
     case ScriptDeleted(name) => state.deleteScript(name)
+    case LeaseReleased(_, _) => state
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =

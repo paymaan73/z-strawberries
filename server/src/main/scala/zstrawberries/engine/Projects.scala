@@ -137,7 +137,9 @@ object Projects:
 
   final case class SavedProject(name: String, title: String, createdAt: Long, queues: List[QueueConfig])
       derives JsonCodec
-  final case class Saved(projects: List[SavedProject]) derives JsonCodec
+  /** `clusterVersion` is used in cluster mode only (the meta group's state): the protocol
+    * version every node has reached, see cluster/Protocol. Old files have no field: 0. */
+  final case class Saved(projects: List[SavedProject], clusterVersion: Int = 0) derives JsonCodec
 
   private val namePattern  = "[a-z0-9][a-z0-9-]{0,39}".r
   private val queuePattern = "[A-Za-z0-9][A-Za-z0-9_.-]{0,62}".r
