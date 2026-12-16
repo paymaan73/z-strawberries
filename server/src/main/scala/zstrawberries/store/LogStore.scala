@@ -46,6 +46,7 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
     change(memory.deleteTopic(name).orDie, TopicDeleted(name)).flatMap(_.await)
 
   def scripts: UIO[List[ScriptWorker]] = memory.scripts
+  override def writesFull: Boolean      = writer.full
   def saveScript(script: ScriptWorker): Task[Unit] =
     change(memory.saveScript(script).orDie, ScriptSaved(script)).flatMap(_.await)
   def deleteScript(name: String): Task[Unit] =
