@@ -93,6 +93,9 @@ final case class FlowResponse(parent: Job, children: List[Job]) derives JsonCode
 
 final case class Ack(message: String) derives JsonCodec, Schema
 
+/** Whether this server is quiet (starts no new job) and how many jobs it still runs. */
+final case class QuietState(quiet: Boolean, running: Int) derives JsonCodec, Schema
+
 /** Everything the server knows, or one queue's part of it, as one JSON document. Restoring
   * it brings that state back: the jobs with their status, payload, attempts, saved steps,
   * timelines and side effects, and (for a whole-server backup) the hub topics. */

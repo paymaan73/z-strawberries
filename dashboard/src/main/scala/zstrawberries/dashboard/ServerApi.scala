@@ -26,6 +26,10 @@ object ServerApi:
 
   def system: EventStream[Reply[SystemInfo]] = Http.get("/system")
 
+  def quietState: EventStream[Reply[QuietState]] = Http.get("/quiet")
+  def quiet: EventStream[Reply[QuietState]]      = Http.post("/quiet", "")
+  def resume: EventStream[Reply[QuietState]]     = Http.post("/resume", "")
+
   def org: EventStream[Reply[OrgInfo]] = Http.get("/org")
 
   def createProject(req: NewProject): EventStream[Reply[ProjectInfo]] = Http.post("/projects", req.toJson)

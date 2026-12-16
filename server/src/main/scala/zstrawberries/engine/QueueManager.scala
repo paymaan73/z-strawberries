@@ -11,7 +11,8 @@ final class QueueManager(
     recorder: Recorder,
     runner: Runner,
     running: RunningJobs,
-    completions: Completions
+    completions: Completions,
+    work: WorkSwitch
 ):
   def config(name: String): Option[QueueConfig] = queues.get(name).map(_.config)
 
@@ -124,24 +125,27 @@ final class QueueManager(
     ZIO.foreachDiscard(queues.values.filter(q => queue.forall(_ == q.config.name)))(q =>
       ZIO.foreachDiscard(q.lanes)(_.takeAll.flatMap(ZIO.foreachDiscard(_)(giveBack(q, _)))) *> bytesGauge(q))
 
-  /** One worker fiber per lane: take a job, wait for the rate limit, run it, take the next
-    * one. Forever. */
+  /** One worker fiber per lane: take a job, wait while the server is quiet and for the rate
+    * limit, run it, take the next one. Forever. A job taken while the server is quiet stays
+    * with its worker (still Enqueued, counted as held), so the lane keeps its order. */
   def startWorkers: URIO[Scope, Unit] =
     ZIO.foreachDiscard(queues.values) { queue =>
       ZIO.foreachDiscard(queue.lanes) { lane =>
         lane.take
           .tap(job => giveBack(queue, job) *> bytesGauge(queue))
-          .flatMap(job => queue.passGate *> runIfStillWanted(job, queue))
+          .flatMap(job => queue.passGate(work.awake) *> runIfStillWanted(job, queue))
           .forever.forkScoped
       }
     }
 
   // The job may have been deleted or cancelled while it waited in the lane.
-  // Its retries wait for the rate limit too (the job is running, so it is not counted held).
+  // Its retries wait for the rate limit too (the job is running, so it is not counted held),
+  // and while the server is quiet no new attempt starts.
   private def runIfStillWanted(job: Job, queue: JobQueue): UIO[Unit] =
     store.get(job.id).flatMap {
       case Some(current) if current.status == JobStatus.Enqueued =>
-        runner.run(current, queue.config, StopMode.Interrupt, ZIO.foreachDiscard(queue.gate)(_.pass)).ignore
+        runner.run(current, queue.config, StopMode.Interrupt,
+          work.awake *> ZIO.foreachDiscard(queue.gate)(_.pass)).ignore
       case _ => ZIO.unit
     }
 
@@ -163,7 +167,8 @@ object QueueManager:
       recorder: Recorder,
       runner: Runner,
       running: RunningJobs,
-      completions: Completions
+      completions: Completions,
+      work: WorkSwitch
   ): UIO[QueueManager] =
     ZIO.foreach(configs)(c => JobQueue.make(c).map(c.name -> _))
-      .map(pairs => QueueManager(pairs.toMap, store, recorder, runner, running, completions))
+      .map(pairs => QueueManager(pairs.toMap, store, recorder, runner, running, completions, work))

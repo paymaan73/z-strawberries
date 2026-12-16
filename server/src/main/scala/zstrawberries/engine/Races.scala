@@ -11,7 +11,8 @@ final class Races(
     runner: Runner,
     running: RunningJobs,
     store: JobStore,
-    recorder: Recorder
+    recorder: Recorder,
+    work: WorkSwitch
 ):
   /** Stores both jobs, starts the race in the background and answers at once. */
   def start(req: RaceRequest): IO[ApiError, RaceResponse] =
@@ -23,9 +24,11 @@ final class Races(
       _ <- race(a, b).forkDaemon
     yield RaceResponse(a, b)
 
-  // Race jobs do not wait in a lane: both must start at the same moment.
+  // Race jobs do not wait in a lane: both must start at the same moment (once the server is
+  // not quiet).
   private def race(a: Job, b: Job): UIO[Unit] =
     for
+      _      <- work.awake
       fiberA <- run(a).fork
       fiberB <- run(b).fork
       winner <- fiberA.join.as(a).race(fiberB.join.as(b)).option

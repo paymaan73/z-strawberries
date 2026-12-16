@@ -138,6 +138,12 @@ object View:
   def topicDetails(d: TopicDetails): String =
     s"${topic(d.topic)}\n\nRecent jobs\n${jobs(d.jobs)}"
 
+  def quiet(s: QuietState): String =
+    val jobs = if s.running == 1 then "1 job" else s"${s.running} jobs"
+    if !s.quiet then s"working: jobs start as usual ($jobs running)"
+    else if s.running == 0 then "quiet: no new job starts and none is running; safe to restart"
+    else s"quiet: no new job starts; $jobs still running"
+
   def system(s: SystemInfo, queues: List[QueueInfo]): String =
     def bytes(n: Long): String =
       val units = List("B", "KB", "MB", "GB", "TB")

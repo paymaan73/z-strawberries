@@ -14,11 +14,13 @@ object UsageSpec extends ZIOSpecDefault:
 
   def ok[A](io: IO[ApiError, A]): Task[A] = io.mapError(e => RuntimeException(e.message))
 
-  // Burns about `millis` of CPU on this fiber's thread.
+  // Burns `millis` of this thread's CPU time (not of wall time: on a busy machine a thread
+  // gets less CPU than the time that passes, and the job would use less than asked).
   def burn(millis: Long): UIO[Unit] = ZIO.succeed {
-    val end = java.lang.System.nanoTime() + millis * 1000000
-    var x   = 0L
-    while java.lang.System.nanoTime() < end do x += x * 31 + 7
+    val threads = java.lang.management.ManagementFactory.getThreadMXBean
+    val end     = threads.getCurrentThreadCpuTime + millis * 1000000
+    var x       = 0L
+    while threads.getCurrentThreadCpuTime < end do x += x * 31 + 7
     if x == 42 then println("unlikely")
   }
 
