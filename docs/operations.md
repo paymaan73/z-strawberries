@@ -24,6 +24,14 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_NODE_ID` | (none) | this node's id in `ZSTRAWBERRIES_CLUSTER` |
 | `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal: the server goes quiet and waits this long for running jobs to end; see [deployment.md](deployment.md#restarts-and-rolling-updates) |
 | `ZSTRAWBERRIES_LEADER_LEASE_MS` | `5000` | cluster mode: how long a leader's right to run jobs lasts without the majority; see [cluster.md](cluster.md) |
+| `ANTHROPIC_API_KEY` | (none: assistant off) | turns on the built-in assistant (Ask page, `/assistant/chat`, `ask`); see [ai.md](ai.md). Never logged |
+| `ZSTRAWBERRIES_AI_MODEL` | `claude-opus-5-5` | the assistant's model |
+| `ZSTRAWBERRIES_AI_EFFORT` | `low` | the assistant's effort: `low`, `medium`, `high`, `xhigh` or `max` |
+| `ZSTRAWBERRIES_AI_WRITE` | `off` | `on` offers write tools (retry, stop, cancel, quiet) to MCP clients and the assistant; the assistant's changes need a Confirm |
+| `ZSTRAWBERRIES_MCP` | `on` | `off` removes the MCP server at `POST /mcp` |
+| `ZSTRAWBERRIES_AI_CONTEXT_FILE` | (none) | Markdown file with the business context for the AI; text saved in the dashboard wins over it |
+| `ZSTRAWBERRIES_AI_MAX_ROUNDS` | `8` | most tool rounds per question (1 to 30) |
+| `ZSTRAWBERRIES_AI_MAX_TOKENS` | `16000` | longest answer of the model, thinking included (1024 to 64000) |
 | `ZSTRAWBERRIES_DASHBOARD_JS` | `dashboard/target/scala-3.3.7/dashboard-fastopt/main.js` | compiled dashboard served at `/dashboard.js` |
 
 ## Authentication

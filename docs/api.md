@@ -155,6 +155,14 @@ stays deleted. A subscriber's job gets the event's payload plus its `extra` valu
 | GET | `/events` | Live timeline events (Server-Sent Events); `?job=ID` for one job | |
 | GET | `/metrics` | Prometheus metrics | |
 | GET | `/docs`, `/openapi.json` | API reference page and OpenAPI 3.1 document | |
+| POST | `/mcp` | MCP server (Streamable HTTP, JSON-RPC 2.0): the AI tools for Claude Code, Claude Desktop and other MCP clients; see [ai.md](ai.md). `ZSTRAWBERRIES_MCP=off` removes it | 403 foreign `Origin`, 400 unsupported `MCP-Protocol-Version` |
+| GET | `/assistant/status` | Whether the built-in assistant is on, its model and effort, write mode, and setup help | |
+| POST | `/assistant/chat` | Ask the assistant (`ChatRequest`: messages, project); answers `answer`, `toolCalls` and, in write mode, a `pending` change | 400 bad messages, 409 no `ANTHROPIC_API_KEY`, 429 or 503 model provider busy |
+| POST | `/assistant/confirm` | Run a change the assistant proposed (`ConfirmRequest`: tool, input, project) | 400 not a write tool or bad input, 409 write mode off |
+| GET | `/assistant/context` | The business context, where it comes from (dashboard or file) and the file's text | |
+| PUT | `/assistant/context` | Save the business context (`ContextUpdate`); empty text goes back to the file | 400 too long |
+
+The MCP and assistant routes are not in `/openapi.json`; [ai.md](ai.md) describes them.
 
 ## Enqueue a job
 

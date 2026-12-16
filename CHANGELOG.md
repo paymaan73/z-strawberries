@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Ask questions about the job system in plain language. A built-in MCP server at `POST /mcp`
+  (Streamable HTTP, JSON-RPC, protected by the API keys, works in a cluster) gives Claude
+  Code, Claude Desktop and other MCP clients tools to list projects, see queues, search jobs,
+  read a job with its timeline, group recent failures, list scheduled jobs, check server and
+  cluster health, sum up metrics and list batches. Read-only by default;
+  `ZSTRAWBERRIES_AI_WRITE=on` adds retry, retry many, stop, cancel and quiet.
+- A built-in assistant on the same tools, using the Claude API (official Anthropic Java SDK):
+  the dashboard's Ask page (chat, job links, the tools each answer used, starter questions),
+  `POST /assistant/chat` and `z-strawberries ask "..."`. On with `ANTHROPIC_API_KEY`; model
+  and effort set by `ZSTRAWBERRIES_AI_MODEL` and `ZSTRAWBERRIES_AI_EFFORT`. In write mode it
+  proposes changes and runs them only after a Confirm (`POST /assistant/confirm`).
+- The business context: Markdown about what projects, queues and handlers mean, who owns them
+  and which runbook applies, from `ZSTRAWBERRIES_AI_CONTEXT_FILE` or edited in the Ask page's
+  settings (`GET`/`PUT /assistant/context`). Text saved in the dashboard is kept in the log
+  and replicated to every cluster node; older logs replay unchanged. See docs/ai.md.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added

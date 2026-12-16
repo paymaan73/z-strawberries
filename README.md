@@ -33,6 +33,10 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
   project. A leader lease makes sure a job never runs on two nodes at once.
 - **Operable.** A live dashboard, a command line tool, an OpenAPI 3.1 API, Prometheus
   metrics, and per-job CPU and memory use.
+- **Ask in plain language.** A built-in MCP server lets Claude Code or Claude Desktop answer
+  "why did payments fail in the last hour?" from your queues, jobs and servers; with an
+  Anthropic API key the dashboard's Ask page and `z-strawberries ask` do the same, using a
+  business context you write. Read-only unless you turn write mode on.
 
 ## Installation
 
@@ -102,6 +106,7 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
 - [Clients](docs/clients.md)
 - [Deployment](docs/deployment.md) and [Operations](docs/operations.md)
 - [Cluster mode](docs/cluster.md)
+- [Asking in plain language (MCP and assistant)](docs/ai.md)
 - [Architecture](docs/architecture.md)
 - [Migrating from Sidekiq, Bull or Resque](docs/migration.md)
 

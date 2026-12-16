@@ -14,6 +14,7 @@ enum LogEntry derives JsonCodec:
   case TopicsSeeded(at: Long)         // topics are managed in the log from now on
   case ScriptSaved(script: ScriptWorker) // a script worker created or changed
   case ScriptDeleted(name: String)
+  case AiContextSaved(context: AssistantContext) // the assistant's business context (docs/ai.md)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -27,6 +28,7 @@ object LogEntry:
     case TopicsSeeded(_)     => state.seedTopics
     case ScriptSaved(script) => state.saveScript(script)
     case ScriptDeleted(name) => state.deleteScript(name)
+    case AiContextSaved(c)   => state.copy(aiContext = Option.when(c.text.nonEmpty)(c))
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
@@ -35,4 +37,5 @@ object LogEntry:
     val effects = state.effects.valuesIterator.flatten.map(EffectSaved(_))
     val topics  = state.topics.iterator.flatMap(all => Iterator(TopicsSeeded(0L)) ++ all.values.map(TopicSaved(_)))
     val scripts = state.scripts.valuesIterator.map(ScriptSaved(_))
-    topics ++ scripts ++ jobs ++ events ++ effects
+    val context = state.aiContext.iterator.map(AiContextSaved(_))
+    topics ++ scripts ++ context ++ jobs ++ events ++ effects

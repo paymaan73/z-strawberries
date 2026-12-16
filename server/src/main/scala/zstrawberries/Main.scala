@@ -7,6 +7,7 @@ import zio.*
 import zio.http.*
 import zio.metrics.connectors.MetricsConfig
 import zio.metrics.connectors.prometheus
+import zstrawberries.ai.{AiConfig, AiSetup, ContextStore}
 import zstrawberries.api.*
 import zstrawberries.cli.Cli
 import zstrawberries.cluster.*
@@ -70,9 +71,12 @@ object Main extends ZIOAppDefault:
       monitor  <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
       _        <- org
       projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine, projectRoutes)
+      node      = LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work)
+      ai       <- AiSetup.routes(AiConfig.fromEnv, projects, node, config.apiKeys.headOption,
+                    ContextStore.of(engine.store), ApiDocs.version)
       locked    = ApiAuth.protect(config.apiKeys)(
                     ProjectRoutes.manage(projects) ++ LiveRoutes.metrics ++ LiveRoutes.system(monitor) ++
-                      LiveRoutes.quiet(tools.work) ++ ProjectRoutes.dispatch(projects))
+                      LiveRoutes.quiet(tools.work) ++ ai ++ ProjectRoutes.dispatch(projects))
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
       _      <- warnIfOpen
       _      <- Server.serve(locked ++ localRoutes(fake)).onInterrupt(stopGently(tools.work))
@@ -99,9 +103,16 @@ object Main extends ZIOAppDefault:
                       case None    => ZIO.succeed(s"cluster node ${cluster.self.id}")
                     },
                     config.dataDir)
+      client   <- ZIO.service[Client]
+      key       = config.apiKeys.headOption
+      node      = LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work) ++
+                    ClusterRoutes.status(projects)
+      ai       <- AiSetup.routes(AiConfig.fromEnv, projects, node, key,
+                    ClusterContext.store(projects, client, key), ApiDocs.version)
       locked    = ApiAuth.protect(config.apiKeys)(
                     ClusterRoutes.manage(projects) ++ ClusterRoutes.status(projects) ++ LiveRoutes.metrics ++
-                      LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work) ++ ProjectRoutes.dispatch(projects))
+                      LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work) ++ ai ++
+                      ProjectRoutes.dispatch(projects))
       peers     = cluster.peers.map(_.id).mkString(", ")
       _        <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}, organization ${config.org}")
       _        <- warnIfOpen
