@@ -109,6 +109,13 @@ z-strawberries keeps its state in memory and makes it durable with an append-onl
   (`ZStream.groupedWithin`), appends the whole batch and calls fsync once. An enqueue
   request waits on a `Promise` completed after that fsync, so `200 OK` means the job is on
   disk. Status changes and events are written in the background, in order.
+- **Back pressure.** The write queue holds `ZSTRAWBERRIES_BATCH_SIZE * 64` changes (128,000
+  by default). When fsync is slow and the queue is full, a writer fiber waits for room
+  (suspended; no thread is blocked), so the queue never grows. So that waiting requests do
+  not pile up in memory either, requests that add jobs (`POST /jobs`, bulk, publish, flows,
+  races, retries, run now) get `503` with `Retry-After: 1` while the queue is full. Reads,
+  stops and cancels still go through. Single server only: in a cluster, writes go through
+  Raft instead.
 - **Segments and compaction.** A segment is closed at 64 MB. After two full segments the
   server writes `snapshot-NNNNNN.jsonl` with the whole state and deletes older files.
 - **Retention.** All unfinished jobs are kept. Of the finished jobs, the newest
