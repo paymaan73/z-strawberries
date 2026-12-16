@@ -7,6 +7,7 @@ import com.raquo.laminar.api.L.*
 object Header:
   private val menu = List(
     Page.Overview  -> "Overview",
+    Page.Busy      -> "Busy",
     Page.Jobs()    -> "Jobs",
     Page.Scheduled -> "Scheduled",
     Page.Batches   -> "Batches",
@@ -37,7 +38,10 @@ object Header:
         LiveEvents.watched --> Observer.empty
       ),
       switcher,
-      navTag(menu.map((page, text) => menuLink(page, text))),
+      // The Cluster page only where there is a cluster.
+      navTag(children <-- ServerApi.org.map(_.toOption.exists(_.cluster)).startWith(false).map(
+        cluster => (if cluster then menu.patch(2, List(Page.Cluster -> "Cluster"), 0) else menu)
+          .map((page, text) => menuLink(page, text)))),
       a(cls := "docs", href := "/docs", target := "_blank", "API docs"),
       // New job, Import and Copy jobs belong to this button, so it shows where we are.
       Router.link(Page.Enqueue, cls := "button primary new-job", "New job",

@@ -14,7 +14,8 @@ final case class MemoryState(
     // the topics of its Setup and writes them to the log, which is the truth from then on.
     topics: Option[Map[String, TopicInfo]] = None,
     scripts: Map[String, ScriptWorker] = Map.empty, // script workers by name
-    aiContext: Option[AssistantContext] = None     // the assistant's business context
+    aiContext: Option[AssistantContext] = None,    // the assistant's business context
+    pausedQueues: Map[String, Long] = Map.empty    // paused queue -> paused since (epoch millis)
 ):
   def saveScript(script: ScriptWorker): MemoryState = copy(scripts = scripts.updated(script.name, script))
   def deleteScript(name: String): MemoryState        = copy(scripts = scripts - name)

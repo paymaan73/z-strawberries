@@ -9,17 +9,49 @@ import zstrawberries.model.*
 
 object View:
   def queues(list: List[QueueInfo]): String =
-    render(
+    val table = render(
       List("QUEUE", "LIMIT", "WHEN FULL", "LANES", "RATE", "MEMORY", "RUNNING", "WAITING", "WAITING PER LANE", "JOBS"),
       list.map { q =>
         val c = q.config
-        List(c.name, c.capacity.fold("unbounded")(_.toString), c.strategy.toString, c.partitions.toString,
+        val name = c.name + (if q.paused then " (paused)" else "")
+        List(name, c.capacity.fold("unbounded")(_.toString),
+          c.strategy.toString, c.partitions.toString,
           c.rateLimit.fold("-")(_.describe),
           c.memoryMb.fold("-")(mb => s"${PayloadSize.describe(q.waitingBytes)} of $mb MB"),
           q.running.toString, q.waiting.toString, q.lanes.mkString(" "),
           q.counts.toList.sortBy(_._1).map((s, n) => s"$s $n").mkString(", "))
       }
     )
+    val notes = list.flatMap(q => q.saturation.flatMap(_.hint).map(h => s"${q.config.name}: $h"))
+    if notes.isEmpty then table else table + "\n\nhints:\n" + notes.map("  " + _).mkString("\n")
+
+  /** "3 waiting, 1 running" */
+  def waitingText(q: QueueInfo): String = s"${q.waiting} waiting, ${q.running} running"
+
+  /** The Busy view: one row per running job, longest running first. */
+  def busy(r: BusyReport): String =
+    def mb(n: Long) = if n <= 0 then "-" else f"${n / 1024.0 / 1024.0}%.1f MB"
+    def took(ms: Long) =
+      val s = ms / 1000
+      if s < 60 then s"${s}s"
+      else if s < 3600 then f"${s / 60}m ${s % 60}%02ds"
+      else f"${s / 3600}h ${s % 3600 / 60}%02dm"
+    val head = s"${count(r.jobs.size, "job")} running" +
+      (if r.nodes.size > 1 then s" on ${count(r.nodes.count(_.answered), "node")}" else "")
+    val missing = r.nodes.filterNot(_.answered).map(n =>
+      s"node ${n.node} did not answer (${n.message.getOrElse("no reason")}): its jobs are missing")
+    val paused = Option.when(r.pausedQueues.nonEmpty)(
+      "paused queues: " + r.pausedQueues.map(p => s"${p.project}/${p.queue}").mkString(", "))
+    val table =
+      if r.jobs.isEmpty then "no job is running"
+      else render(
+        List("JOB", "PROJECT", "QUEUE", "HANDLER", "NODE", "STARTED", "RUNNING", "ATTEMPT", "CPU",
+          "MEMORY", "DOING"),
+        r.jobs.map(j => List(j.id.take(8), j.project, j.queue, j.handler, j.node, date(j.startedAt),
+          took(j.runningMillis), s"${j.attempt}/${j.maxAttempts}", s"${j.cpuMillis} ms",
+          mb(j.memoryBytes),
+          j.activity.map(_.take(50)).getOrElse("-"))))
+    (List(head) ++ missing ++ paused.toList ++ List("", table)).mkString("\n")
 
   def org(o: OrgInfo): String =
     val where = if o.cluster then "cluster" else "single server"
@@ -140,9 +172,12 @@ object View:
 
   def quiet(s: QuietState): String =
     val jobs = if s.running == 1 then "1 job" else s"${s.running} jobs"
-    if !s.quiet then s"working: jobs start as usual ($jobs running)"
-    else if s.running == 0 then "quiet: no new job starts and none is running; safe to restart"
-    else s"quiet: no new job starts; $jobs still running"
+    val state =
+      if !s.quiet then s"working: jobs start as usual ($jobs running)"
+      else if s.running == 0 then "quiet: no new job starts and none is running; safe to restart"
+      else s"quiet: no new job starts; $jobs still running"
+    if s.pausedQueues.isEmpty then state
+    else s"$state\npaused queues: ${s.pausedQueues.mkString(", ")}"
 
   def system(s: SystemInfo, queues: List[QueueInfo]): String =
     def bytes(n: Long): String =

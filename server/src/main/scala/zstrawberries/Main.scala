@@ -13,6 +13,7 @@ import zstrawberries.cli.Cli
 import zstrawberries.cluster.*
 import zstrawberries.engine.*
 import zstrawberries.examples.*
+import zstrawberries.model.PausedQueue
 import zstrawberries.store.LogStore
 
 object Main extends ZIOAppDefault:
@@ -51,6 +52,11 @@ object Main extends ZIOAppDefault:
 
   private def timeout = Duration.fromSeconds(config.shutdownTimeoutSeconds.toLong)
 
+  // The paused queues of every project of a single server, from their engines.
+  private def pausedIn(engines: UIO[List[(String, Engine)]]): UIO[List[PausedQueue]] =
+    engines.flatMap(ZIO.foreach(_)((name, e) =>
+      e.queues.paused.map(_.map((q, at) => PausedQueue(name, q, at))))).map(_.flatten)
+
   // In a cluster a stop signal hands every project this node leads to another node instead
   // (see NodeControl): each project waits only for its own running jobs, then its new leader
   // starts at once. Projects led by other nodes are not touched.
@@ -88,12 +94,14 @@ object Main extends ZIOAppDefault:
       stopping <- Ref.make(false)
       _        <- org
       projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine, projectRoutes)
-      node      = LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work)
+      paused    = pausedIn(projects.engines)
+      busy      = BusyRoutes.routes(BusyRoutes.Local(Tools.singleNode, projects.engines, paused))
+      node      = LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work, paused) ++ busy
       ai       <- AiSetup.routes(AiConfig.fromEnv, projects, node, config.apiKeys.headOption,
                     ContextStore.of(engine.store), ApiDocs.version)
       locked    = ApiAuth.protect(config.apiKeys)(
-                    ProjectRoutes.manage(projects) ++ LiveRoutes.metrics ++ LiveRoutes.system(monitor) ++
-                      LiveRoutes.quiet(tools.work) ++ ai ++ ProjectRoutes.dispatch(projects))
+                    ProjectRoutes.manage(projects) ++ LiveRoutes.metrics ++ node ++ ai ++
+                      ProjectRoutes.dispatch(projects))
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
       _      <- warnIfOpen
       ready     = stopping.get.map(s => Readiness("single", zstrawberries.cluster.Protocol.version, !s,
@@ -127,14 +135,19 @@ object Main extends ZIOAppDefault:
                     },
                     config.dataDir)
       key       = config.apiKeys.headOption
-      node      = LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work) ++
-                    ClusterRoutes.status(projects, control)
+      extras    = ClusterRoutes.Extras(monitor, tools.work)
+      others    = cluster.peers.filterNot(_.id == cluster.self.id).map(p => p.id -> p.httpUrl)
+      here      = BusyRoutes.Local(cluster.self.id, projects.engines, projects.pausedQueues)
+      busy      = BusyRoutes.routes(here, Some(BusyRoutes.Peers(others, client, key)))
+      quiet     = LiveRoutes.quiet(tools.work, projects.pausedQueues)
+      status    = ClusterRoutes.status(projects, control, extras)
+      node      = LiveRoutes.system(monitor) ++ quiet ++ status ++ busy
+      overview  = ClusterRoutes.overview(projects, control, extras, client, key)
       ai       <- AiSetup.routes(AiConfig.fromEnv, projects, node, key,
                     ClusterContext.store(projects, client, key), ApiDocs.version)
       locked    = ApiAuth.protect(config.apiKeys)(
-                    ClusterRoutes.manage(projects) ++ ClusterRoutes.status(projects, control) ++
-                      ClusterRoutes.drain(projects, control) ++ LiveRoutes.metrics ++
-                      LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work) ++ ai ++
+                    ClusterRoutes.manage(projects) ++ node ++ overview ++
+                      ClusterRoutes.drain(projects, control) ++ LiveRoutes.metrics ++ ai ++
                       ProjectRoutes.dispatch(projects))
       peers     = cluster.peers.map(_.id).mkString(", ")
       _        <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}, organization ${config.org}")

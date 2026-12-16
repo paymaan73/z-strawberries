@@ -138,6 +138,32 @@ object Endpoints:
   val listQueues =
     endpoint(Method.GET / "queues").out[List[QueueInfo]] ?? Doc.p("Queues with their sizes.")
 
+  val pauseQueue =
+    endpoint(Method.POST / "queues" / string("queueName") / "pause")
+      .out[QueueInfo]
+      .outErrors[ApiError](notFound, conflict)
+      ?? Doc.p("Pause one queue: none of its jobs (and no new attempt of a running one) starts; " +
+        "running jobs go on until they end; new jobs are still accepted and wait. Kept in the " +
+        "project's log, so it survives restarts and, in a cluster, a new leader. 409 while a " +
+        "cluster is being upgraded (until every node runs 0.10.0 or newer).")
+
+  val resumeQueue =
+    endpoint(Method.POST / "queues" / string("queueName") / "resume")
+      .out[QueueInfo]
+      .outErrors[ApiError](notFound, conflict)
+      ?? Doc.p("Resume a paused queue: its jobs start again.")
+
+  val busy =
+    endpoint(Method.GET / "busy")
+      .query(HttpCodec.query[String]("project").optional)
+      .query(HttpCodec.query[Boolean]("local").optional)
+      .out[BusyReport]
+      ?? Doc.p("Every running job of every project, longest running first: project, queue, " +
+        "handler, the node that runs it, start, attempt, progress, its newest timeline line, and " +
+        "the CPU and memory it used so far. In a cluster the node that answers asks every other " +
+        "node; `partial` is true and `nodes` says which did not answer. Also the paused queues. " +
+        "project: only that project.")
+
   val system =
     endpoint(Method.GET / "system").out[SystemInfo] ??
       Doc.p("This server's version, uptime and resource usage (CPU, memory, threads, disk), " +
@@ -383,6 +409,7 @@ object Endpoints:
   val all = projects ++ scripts ++ migration ++ batches ++ List(
     system, quietState, quiet, resume, console, backup, restore,
     enqueue, enqueueMany, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
-    listQueues, listHandlers, listTopics, getTopic, createTopic, updateTopic, deleteTopic,
+    listQueues, pauseQueue, resumeQueue, busy, listHandlers,
+    listTopics, getTopic, createTopic, updateTopic, deleteTopic,
     addSubscriber, updateSubscriber, removeSubscriber, publish, race, flow
   )

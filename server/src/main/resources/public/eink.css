@@ -320,3 +320,10 @@ html .badge.undo-undone, html .badge.undo-undofailed { color: var(--status-color
 html .notice.warn { background: var(--e-ochre-bg); color: #3D2C06; border: 1px solid var(--e-ochre); }
 html .usage-live { color: var(--e-blue); border-radius: 3px; }
 html .usage-toggle input { accent-color: var(--ink); }
+/* Busy, paused queues and the cluster's nodes: ochre means "held back", red "down". */
+html .paused-pill, html .node-pill.draining { background: var(--e-ochre-bg); color: #3D2C06; border: 1px solid var(--e-ochre); }
+html .paused-text { color: #3D2C06; }
+html .queue-card.paused { border: 2px dashed var(--e-ochre); }
+html .node-pill.down, html .node-pill.waiting { background: var(--e-red-bg); color: var(--e-red); border: 1px solid var(--e-red); }
+html .node-card.node-down { border: 2px dashed var(--e-red); }
+html .quiet-pill { background: var(--sheet); color: var(--ink); border: 1px dashed var(--ink); }

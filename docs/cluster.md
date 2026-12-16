@@ -147,9 +147,22 @@ answer. Give every node its own persistent volume.
   node has reached), `ready`, `draining` and `unreadableEntries`. Alert when no node reports
   `LEADER`, when a follower's `appliedIndex` stays far behind the leader's, and when
   `unreadableEntries` is above 0.
+- **The cluster view.** The dashboard's Cluster page (in the menu only in a cluster) shows
+  every node from `GET /cluster/overview`: ready, draining, versions, the projects it leads,
+  its running jobs, CPU and memory, with Drain and Undrain buttons (each asks first), and
+  which node leads each project and which it prefers. The node that answers asks the others
+  (2 s each); a node that does not answer is shown as not reachable.
+- **Busy.** `GET /busy`, the Busy page and `z-strawberries busy` list the running jobs of
+  every node: the node that answers asks each other node for its own (`?local=true`). A node
+  that does not answer is named and the list is marked partial.
+- **Paused queues** (`z-strawberries queue pause NAME`) are written to the project's log,
+  so every node knows them: a new leader starts no job of a paused queue either.
 - **`/metrics`** is per node; scrape every node. `zstrawberries_raft_unreadable_entries_total`
   counts log changes this node could not read (labelled by project, `meta` for the project
-  list); it should stay at 0.
+  list); it should stay at 0. Job and queue metrics carry a `node` label; only the node that
+  runs a project reports its queue gauges (the others 0), and
+  `zstrawberries_project_leader{project,node}` is 1 there. See
+  [operations.md](operations.md#saturation-and-scaling-hints).
 - **Size.** Use 3 nodes (survives 1 failure) or 5 (survives 2). Even numbers add no safety.
 - **Snapshots.** Every 2000 log entries each node writes a snapshot and drops the log before
   it. A node that was down for long receives the leader's snapshot and then the newer log.
@@ -174,7 +187,8 @@ answer. Give every node its own persistent volume.
   understands it: the leader of the project list raises the cluster version (`clusterVersion`
   in `/cluster`) when every node reports that version in `/readyz`. Until then the new
   features wait (from 0.7.0 to 0.8.0: no lease release marker, so a new leader waits the
-  lease; no rebalancing). A node older than the cluster version refuses to start. A node that
+  lease; no rebalancing; until every node runs 0.10.0, cluster version 3, pausing a queue
+  answers 409). A node older than the cluster version refuses to start. A node that
   meets a change it can not read skips only that change, logs a warning and counts it in
   `unreadableEntries`.
 - **Changing the member list** (adding or replacing nodes) needs a restart of all nodes with

@@ -37,6 +37,19 @@ final class ClusterProjects(
 
   def member(name: String): UIO[Option[Member]] = members.get.map(_.get(name))
 
+  /** The engines this node runs now (the projects it leads), by project name. */
+  def engines: UIO[List[(String, Engine)]] =
+    members.get
+      .flatMap(all =>
+        ZIO.foreach(all.toList.sortBy(_._1))((name, m) => m.leader.engine.map(_.map(name -> _))))
+      .map(_.flatten)
+
+  /** Paused queues of every project, from this node's replicated copy of each log. */
+  def pausedQueues: UIO[List[PausedQueue]] =
+    members.get.map(_.toList.sortBy(_._1).flatMap((name, m) =>
+      m.node.machine.current.pausedQueues.toList.sortBy(_._1)
+        .map((q, at) => PausedQueue(name, q, at))))
+
   /** Every project this node is a member of, the built-in one included. */
   def all: UIO[Map[String, Member]] = members.get
 
@@ -138,12 +151,16 @@ object ClusterProjects:
       orgTitle: String,
       cluster: ClusterServer,
       builtIn: Setup,
-      tools: Tools,
+      shared: Tools,
       batchSize: Int,
       batchWait: Duration,
       answerFor: (String, Member) => Answer,
       settings: ClusterSettings = ClusterSettings()
   ): ZIO[Scope, Nothing, ClusterProjects] =
+    // Engines here are named by this node, and may write new kinds of log entries only
+    // once every node knows them (see Protocol).
+    val tools = shared.copy(node = cluster.config.self.id,
+      clusterVersion = () => cluster.registry.current.clusterVersion)
     for
       born    <- Time.now
       state   <- NodeState.make

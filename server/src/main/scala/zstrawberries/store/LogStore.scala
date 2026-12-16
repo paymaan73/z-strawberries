@@ -56,6 +56,12 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
   def saveAiContext(c: AssistantContext): Task[Unit] =
     change(memory.saveAiContext(c).orDie, AiContextSaved(c)).flatMap(_.await)
 
+  def pausedQueues: UIO[Map[String, Long]] = memory.pausedQueues
+  def savePaused(queue: String, paused: Boolean, at: Long): Task[Unit] =
+    change(memory.savePaused(queue, paused, at).orDie, QueuePaused(queue, paused, at))
+      .flatMap(_.await)
+  def waitingSince: UIO[Map[String, (Int, Long)]] = memory.waitingSince
+
 object LogStore:
   /** Replays the files in the data dir, then starts the batch writer. */
   def make(config: LogStoreConfig): ZIO[Scope, Throwable, LogStore] =

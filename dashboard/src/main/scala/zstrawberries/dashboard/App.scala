@@ -53,6 +53,8 @@ object App:
       case Page.Batch(id)     => BatchPage.view(id)
       case Page.Usage         => UsagePage.view
       case Page.Ask           => AskPage.view
+      case Page.Busy          => BusyPage.view
+      case Page.Cluster       => ClusterPage.view
       case Page.NotFound(a)   => notFound(a)
 
   private def title(page: Page): String =
@@ -76,6 +78,8 @@ object App:
       case Page.Batch(id)      => s"Batch $id"
       case Page.Usage          => "Usage"
       case Page.Ask            => "Ask"
+      case Page.Busy           => "Busy"
+      case Page.Cluster        => "Cluster"
       case Page.NotFound(_)    => "Page not found"
 
   // An address the dashboard does not know: say so, with the way to every page.
@@ -85,8 +89,8 @@ object App:
       strong(cls := "error-title", s"No page at #/$address"),
       p("The address may be mistyped or come from an old bookmark. These are the pages:"),
       div(cls := "actions",
-        List(Page.Overview -> "Overview", Page.Jobs() -> "Jobs", Page.Scheduled -> "Scheduled",
-          Page.Batches -> "Batches", Page.Usage -> "Usage", Page.Topics -> "Topics", Page.Workers -> "Workers",
-          Page.Console -> "Console", Page.Backups -> "Backup", Page.Projects -> "Projects")
+        List(Page.Overview -> "Overview", Page.Busy -> "Busy", Page.Jobs() -> "Jobs",
+          Page.Scheduled -> "Scheduled", Page.Batches -> "Batches", Page.Usage -> "Usage",
+          Page.Topics -> "Topics", Page.Workers -> "Workers", Page.Console -> "Console", Page.Backups -> "Backup", Page.Projects -> "Projects")
           .map((page, text) => Router.link(page, cls := "button", text)))
     )
