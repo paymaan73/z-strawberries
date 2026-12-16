@@ -65,25 +65,62 @@ object ClusterRoutes:
     )
 
   /** GET /cluster: this node, the leader of the project list, and every project's leader. */
-  def status(projects: ClusterProjects): Routes[Any, Response] =
+  def status(projects: ClusterProjects, control: NodeControl): Routes[Any, Response] =
     Routes(Method.GET / "cluster" -> handler {
       for
         default <- projects.member("default").someOrElseZIO(ZIO.dieMessage("no default project"))
         self    <- default.node.status
         meta    <- projects.cluster.metaStatus
         org     <- projects.org
+        ready   <- control.readiness
         roles   <- ZIO.foreach(org.projects) { p =>
                      projects.member(p.name).flatMap {
-                       case Some(m) => m.node.status.map(s => ProjectRole(p.name, s.role, s.leader, s.term, s.appliedIndex))
+                       case Some(m) =>
+                         m.node.status.zipWith(m.leader.state)((s, engine) =>
+                           ProjectRole(p.name, s.role, s.leader, s.term, s.appliedIndex, engine,
+                             m.node.machine.unreadableEntries))
                        case None    => ZIO.succeed(ProjectRole(p.name, "JOINING", None, 0, 0))
                      }
                    }
+        registry = projects.cluster.registry
       yield Response.json(ClusterStatus(self.node, self.role, self.leader, self.term, self.appliedIndex,
-        self.peers, meta.leader, roles).toJson)
+        self.peers, meta.leader, roles, Protocol.version, registry.current.clusterVersion, ready.ready,
+        ready.reason, ready.draining, roles.map(_.unreadableEntries).sum + registry.unreadableEntries).toJson)
     })
 
-  final case class ProjectRole(project: String, role: String, leader: Option[String], term: Long, appliedIndex: Long)
-      derives JsonCodec
+  /** GET /cluster/nodes/{id}, POST .../drain and .../undrain: answered by that node (the
+    * others forward the call to it). */
+  def drain(projects: ClusterProjects, control: NodeControl): Routes[Client, Response] =
+    val self = projects.cluster.config.self.id
+    def act(id: String, req: Request, change: UIO[Unit]): ZIO[Client, Nothing, Response] =
+      if id == self then
+        for
+          _       <- change
+          on      <- control.draining
+          leading <- control.leading
+        yield Response.json(DrainState(self, on, leading).toJson)
+      else projects.cluster.config.peer(id) match
+        case None => ZIO.succeed(ProjectRoutes.error(Status.NotFound, s"no node '$id' in this cluster"))
+        case Some(peer) if req.rawHeader(forwardedHeader).isEmpty => ZIO.scoped(forward(peer, req))
+        case Some(_) => ZIO.succeed(unavailable)
+    Routes(
+      Method.GET / "cluster" / "nodes" / string("id") ->
+        handler((id: String, req: Request) => act(id, req, ZIO.unit)),
+      Method.POST / "cluster" / "nodes" / string("id") / "drain" ->
+        handler((id: String, req: Request) => act(id, req, control.drain)),
+      Method.POST / "cluster" / "nodes" / string("id") / "undrain" ->
+        handler((id: String, req: Request) => act(id, req, control.undrain))
+    )
+
+  final case class ProjectRole(
+      project: String,
+      role: String,
+      leader: Option[String],
+      term: Long,
+      appliedIndex: Long,
+      engine: String = "follower",  // on this node: follower, starting, running, handing over
+      unreadableEntries: Long = 0
+  ) derives JsonCodec
   final case class ClusterStatus(
       node: String,
       role: String,          // in the default project's group, as before
@@ -92,8 +129,17 @@ object ClusterRoutes:
       appliedIndex: Long,
       peers: List[String],
       projectListLeader: Option[String],
-      projects: List[ProjectRole]
+      projects: List[ProjectRole],
+      version: Int = 0,         // this node's protocol version (see Protocol); 0 on 0.7.0
+      clusterVersion: Int = 0,  // the version every node has reached
+      ready: Boolean = true,    // as GET /readyz
+      readiness: String = "ready",
+      draining: Boolean = false,
+      unreadableEntries: Long = 0 // Raft changes this node could not read: alert when above 0
   ) derives JsonCodec
+
+  /** What a drain or undrain answers: this node's state and what it still leads. */
+  final case class DrainState(node: String, draining: Boolean, leading: List[String]) derives JsonCodec
 
   private def forward(peer: Peer, req: Request): ZIO[Client & Scope, Nothing, Response] =
     val target = URL.decode(peer.httpUrl + req.url.encode).toOption

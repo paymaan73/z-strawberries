@@ -26,6 +26,11 @@ z-strawberries quiet --wait                 # before a restart: start no new job
                                             # when none runs (exit 1 after --timeout, 300 s)
 z-strawberries quiet status                 # quiet or working, and how many jobs run
 z-strawberries resume                       # end quiet mode: jobs start again
+z-strawberries cluster                      # this node's role, readiness, versions
+z-strawberries node drain n1 --wait         # cluster: hand n1's projects to other nodes,
+                                            # return when it leads nothing (--timeout, 300 s)
+z-strawberries node undrain n1              # cluster: n1 may lead projects again
+z-strawberries node n1                      # cluster: is n1 draining, what it leads
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c

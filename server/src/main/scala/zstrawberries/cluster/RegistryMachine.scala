@@ -6,7 +6,7 @@ package zstrawberries.cluster
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 import org.apache.ratis.protocol.{Message, RaftGroupId}
 import org.apache.ratis.server.RaftServer
 import org.apache.ratis.server.storage.{FileInfo, RaftStorage}
@@ -21,9 +21,13 @@ final class RegistryMachine extends BaseStateMachine:
   private val storage = SimpleStateMachineStorage()
   private val state   = AtomicReference(Saved(Nil))
   private val log     = org.slf4j.LoggerFactory.getLogger(classOf[RegistryMachine])
+  private val unreadable = AtomicLong(0)
 
-  /** The projects after the last applied change. */
+  /** The projects (and the cluster version) after the last applied change. */
   def current: Saved = state.get
+
+  /** Changes skipped because this build could not read them (since this process started). */
+  def unreadableEntries: Long = unreadable.get
 
   override def getStateMachineStorage: SimpleStateMachineStorage = storage
 
@@ -38,7 +42,13 @@ final class RegistryMachine extends BaseStateMachine:
     val entry = trx.getLogEntry
     entry.getStateMachineLogEntry.getLogData.toStringUtf8.fromJson[Change] match
       case Right(change) => state.updateAndGet(s => applyTo(s, change))
-      case Left(error)   => log.error(s"skipping unreadable registry entry ${entry.getIndex}: $error")
+      case Left(error)   =>
+        // A change from a newer node (a newer protocol version). Writers only use new kinds
+        // of changes once every node knows them, so this is loud: something is off.
+        unreadable.incrementAndGet()
+        Metrics.unreadable("meta", 1)
+        log.warn(s"skipped project list change ${entry.getIndex} that this version can not read " +
+          s"(written by a newer node?): $error")
     updateLastAppliedTermIndex(entry.getTerm, entry.getIndex)
     CompletableFuture.completedFuture(Message.EMPTY)
 
@@ -54,7 +64,12 @@ final class RegistryMachine extends BaseStateMachine:
 
   private def load(snapshot: SingleFileSnapshotInfo): Unit =
     if snapshot != null then
-      Files.readString(snapshot.getFile.getPath, UTF_8).fromJson[Saved].foreach(state.set)
+      Files.readString(snapshot.getFile.getPath, UTF_8).fromJson[Saved] match
+        case Right(saved) => state.set(saved)
+        case Left(error) =>
+          unreadable.incrementAndGet()
+          Metrics.unreadable("meta", 1)
+          log.error(s"could not read the project list snapshot ${snapshot.getIndex}: $error")
       setLastAppliedTermIndex(snapshot.getTermIndex)
 
 object RegistryMachine:
@@ -62,9 +77,13 @@ object RegistryMachine:
   enum Change derives JsonCodec:
     case Put(project: SavedProject) // created or changed
     case Remove(name: String)
+    // Every node runs at least this protocol version (see Protocol). Never lowered.
+    // New in protocol 1; written only after every node reported version 1 or higher.
+    case SetClusterVersion(version: Int)
 
   def applyTo(saved: Saved, change: Change): Saved = change match
     case Change.Put(p) =>
       if saved.projects.exists(_.name == p.name) then saved.copy(projects = saved.projects.map(o => if o.name == p.name then p else o))
       else saved.copy(projects = saved.projects :+ p)
     case Change.Remove(name) => saved.copy(projects = saved.projects.filterNot(_.name == name))
+    case Change.SetClusterVersion(v) => saved.copy(clusterVersion = saved.clusterVersion max v)
