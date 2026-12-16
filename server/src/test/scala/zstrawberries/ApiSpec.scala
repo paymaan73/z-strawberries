@@ -230,7 +230,8 @@ object ApiSpec extends ZIOSpecDefault:
       yield assertTrue(
         docs.code == 200,
         docs.body.contains("/jobs/{id}/stop"),
-        docs.body.contains("EnqueueRequest")
+        docs.body.contains("EnqueueRequest"),
+        docs.body.contains("/alerts/channels/{channelName}/test")
       )
     }
   ) @@ TestKit.aspects

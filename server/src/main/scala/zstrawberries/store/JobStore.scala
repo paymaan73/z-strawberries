@@ -61,6 +61,12 @@ trait JobStore:
   /** Pauses or resumes a queue and waits until it is stored. */
   def savePaused(queue: String, paused: Boolean, at: Long): Task[Unit]
 
+  /** The project's alert rules, channels and incidents (docs/alerts.md). */
+  def alerts: UIO[zstrawberries.alerts.AlertState]
+
+  /** Changes them and waits until the change is stored. */
+  def saveAlert(change: zstrawberries.alerts.AlertChange): Task[Unit]
+
   /** For every queue with Enqueued jobs: how many and since when the oldest waits (the time
     * it was last enqueued). One pass over the jobs; used by the saturation metrics. */
   def waitingSince: UIO[Map[String, (Int, Long)]]

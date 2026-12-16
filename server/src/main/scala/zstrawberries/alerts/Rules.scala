@@ -1,0 +1,221 @@
+// What the alert rules see in a project at one moment, and which groups fire. Pure: the
+// runner (ProjectAlerts) gathers a Snapshot, this file turns rules into Signals.
+package zstrawberries.alerts
+
+import zstrawberries.model.*
+
+/** One failed attempt (`last`: the job gave up, status Failed). */
+final case class Failure(
+    jobId: String,
+    queue: String,
+    handler: String,
+    code: String,
+    message: String,
+    at: Long,
+    last: Boolean)
+
+/** A project at one moment, as far as the rules need it. */
+final case class Snapshot(
+    project: String,
+    now: Long,
+    failures: List[Failure] = Nil,   // new since the last evaluation
+    ended: List[Job] = Nil,          // jobs that ended (Succeeded or Failed), any age
+    queues: List[QueueInfo] = Nil,
+    running: List[BusyJob] = Nil,
+    cluster: Option[ClusterOverview] = None,
+    // cluster rules: since when each node or project has been without (from the runner)
+    downSince: Map[String, Long] = Map.empty
+)
+
+/** A group of a rule that fires now. `count` and `jobs` add up for JobFailed. */
+final case class Signal(
+    group: String,
+    labels: Map[String, String],
+    title: String,
+    detail: String,
+    count: Int = 1,
+    jobs: List[String] = Nil)
+
+object Rules:
+  val labelNames = List("project", "queue", "handler", "errorCode", "job", "node")
+
+  def defaultGroupBy(kind: AlertKind): List[String] = kind match
+    case AlertKind.JobFailed         => List("queue", "errorCode")
+    case AlertKind.FailureRate       => List("queue")
+    case AlertKind.QueueBacklog      => List("queue")
+    case AlertKind.JobStuck          => List("job")
+    case AlertKind.QueuePaused       => List("queue")
+    case AlertKind.NodeNotReady      => List("node")
+    case AlertKind.ProjectLeaderless => List("project")
+
+  /** The time limit of a duration rule, with the kind's default. */
+  def limitSeconds(r: AlertRule): Long = r.seconds.getOrElse(r.kind match
+    case AlertKind.JobStuck     => 1800L
+    case AlertKind.QueuePaused  => 3600L
+    case AlertKind.QueueBacklog => 900L
+    case _                      => 60L)
+
+  /** Event rules count occurrences; the others fire while a condition holds. */
+  def counts(kind: AlertKind): Boolean = kind == AlertKind.JobFailed
+
+  /** Rules about the whole cluster, evaluated by the leader of the default project. */
+  def clusterWide(kind: AlertKind): Boolean =
+    kind == AlertKind.NodeNotReady || kind == AlertKind.ProjectLeaderless
+
+  def evaluate(r: AlertRule, s: Snapshot): List[Signal] =
+    val signals = r.kind match
+      case AlertKind.JobFailed         => jobFailed(r, s)
+      case AlertKind.FailureRate       => failureRate(r, s)
+      case AlertKind.QueueBacklog      => backlog(r, s)
+      case AlertKind.JobStuck          => stuck(r, s)
+      case AlertKind.QueuePaused       => paused(r, s)
+      case AlertKind.NodeNotReady      => nodes(r, s)
+      case AlertKind.ProjectLeaderless => leaderless(r, s)
+    // One signal per group: several candidates of one group (two stuck jobs grouped by
+    // queue) become one, with the counts added.
+    signals.groupBy(_.group).values.map { same =>
+      val first = same.head
+      if same.size == 1 then first
+      else first.copy(count = same.map(_.count).sum, jobs = same.flatMap(_.jobs).distinct.take(5),
+        detail = s"${same.size} of them; first: ${first.detail}")
+    }.toList.sortBy(_.group)
+
+  private def wanted(r: AlertRule, queue: String, handler: String): Boolean =
+    (r.queues.isEmpty || r.queues.contains(queue)) &&
+      (r.handlers.isEmpty || r.handlers.contains(handler))
+
+  /** The group key and labels of a signal: the rule's labels that make one incident. */
+  def group(r: AlertRule, all: Map[String, String]): (String, Map[String, String]) =
+    val by = if r.groupBy.isEmpty then defaultGroupBy(r.kind) else r.groupBy
+    val kept = all.filter((k, _) => by.contains(k) || k == "project")
+    val key = by.map(l => s"$l=${all.getOrElse(l, "")}").mkString(",")
+    (if key.isEmpty then "all" else key, kept)
+
+  private def signal(r: AlertRule, labels: Map[String, String], title: String, detail: String,
+      count: Int = 1, jobs: List[String] = Nil): Signal =
+    val (key, kept) = group(r, labels)
+    Signal(key, kept, title, detail, count, jobs)
+
+  private def jobFailed(r: AlertRule, s: Snapshot): List[Signal] =
+    val hits = s.failures.filter(f =>
+      wanted(r, f.queue, f.handler) && (r.errorCodes.isEmpty || r.errorCodes.contains(f.code)) &&
+        (!r.lastAttemptOnly || f.last))
+    hits.groupBy(f => group(r, labelsOf(s.project, f))._1).values.toList.map { same =>
+      val newest = same.maxBy(_.at)
+      val n = same.size
+      val gave = if r.lastAttemptOnly then "gave up" else "failed"
+      // No number in the title: the incident keeps counting (its count is a fact).
+      val title =
+        if same.map(_.jobId).distinct.size == 1 then
+          s"Job ${short(newest.jobId)} $gave in ${newest.queue}: ${newest.code}"
+        else s"Jobs $gave in ${newest.queue}: ${same.map(_.code).distinct.take(3).mkString(", ")}"
+      val detail = s"${newest.handler} ${if newest.last then "gave up" else "attempt failed"} " +
+        s"with ${newest.code}: ${newest.message.take(300)}"
+      signal(r, labelsOf(s.project, newest), title, detail, n,
+        same.sortBy(-_.at).map(_.jobId).distinct.take(5))
+    }
+
+  private def labelsOf(project: String, f: Failure): Map[String, String] =
+    Map("project" -> project, "queue" -> f.queue, "handler" -> f.handler, "errorCode" -> f.code,
+      "job" -> f.jobId)
+
+  private def failureRate(r: AlertRule, s: Snapshot): List[Signal] =
+    val since = s.now - r.windowMinutes.toLong * 60000L
+    val recent = s.ended.filter(j => j.updatedAt >= since && wanted(r, j.queue, j.handler) &&
+      (j.status == JobStatus.Succeeded || j.status == JobStatus.Failed))
+    val by = if r.groupBy.isEmpty then defaultGroupBy(r.kind) else r.groupBy
+    val groups = recent.groupBy(j => if by.contains("queue") then j.queue else "")
+    groups.toList.flatMap { (queue, jobs) =>
+      val failed = jobs.count(_.status == JobStatus.Failed)
+      val share = if jobs.isEmpty then 0.0 else failed * 100.0 / jobs.size
+      Option.when(jobs.size >= r.minJobs && failed > 0 && share >= r.percent) {
+        val where = if queue.isEmpty then s"project ${s.project}" else queue
+        val labels = Map("project" -> s.project) ++ Option.when(queue.nonEmpty)("queue" -> queue)
+        signal(r, labels, f"Failure rate ${share}%.0f%% in $where",
+          s"$failed of ${jobs.size} jobs that ended in the last ${r.windowMinutes} min failed " +
+            f"(limit ${r.percent}%.0f%%)",
+          jobs = jobs.filter(_.status == JobStatus.Failed).sortBy(-_.updatedAt).map(_.id).take(5))
+      }
+    }
+
+  private def backlog(r: AlertRule, s: Snapshot): List[Signal] =
+    s.queues.filter(q => r.queues.isEmpty || r.queues.contains(q.config.name)).flatMap { q =>
+      val name = q.config.name
+      val labels = Map("project" -> s.project, "queue" -> name)
+      q.saturation.flatMap { sat =>
+        val old = r.seconds.exists(limit => sat.oldestWaitSeconds >= limit)
+        val hint = sat.hint.filter(_ => r.saturated)
+        if old then
+          Some(signal(r, labels,
+            s"Queue $name: the oldest job waits ${duration(sat.oldestWaitSeconds)}",
+            s"${sat.waiting} waiting, ${sat.busy} of ${sat.workers} lanes busy" +
+              hint.fold("")(h => s". $h")))
+        else hint.map(h => signal(r, labels, s"Queue $name is saturated", h))
+      }
+    }
+
+  private def stuck(r: AlertRule, s: Snapshot): List[Signal] =
+    val limit = limitSeconds(r) * 1000L
+    s.running.filter(j => wanted(r, j.queue, j.handler)).flatMap { j =>
+      val long = j.runningMillis >= limit
+      val idle = r.idleSeconds.exists(i => j.activityAt.forall(at => s.now - at >= i * 1000L))
+      Option.when(long || idle) {
+        val labels = Map("project" -> s.project, "queue" -> j.queue, "handler" -> j.handler,
+          "job" -> j.id)
+        val title =
+          if long then s"Job ${short(j.id)} (${j.handler} in ${j.queue}) runs for " +
+            duration(j.runningMillis / 1000)
+          else s"Job ${short(j.id)} (${j.handler} in ${j.queue}) says nothing for " +
+            duration((s.now - j.activityAt.getOrElse(j.startedAt)) / 1000)
+        signal(r, labels, title, s"On ${j.node}, attempt ${j.attempt} of ${j.maxAttempts}; " +
+          s"newest line: ${j.activity.getOrElse("(none)")}", jobs = List(j.id))
+      }
+    }
+
+  private def paused(r: AlertRule, s: Snapshot): List[Signal] =
+    val limit = limitSeconds(r) * 1000L
+    s.queues.filter(q => q.paused && (r.queues.isEmpty || r.queues.contains(q.config.name)))
+      .flatMap { q =>
+        val since = q.pausedSince.getOrElse(s.now)
+        Option.when(s.now - since >= limit)(signal(r,
+          Map("project" -> s.project, "queue" -> q.config.name),
+          s"Queue ${q.config.name} has been paused for ${duration((s.now - since) / 1000)}",
+          s"${q.waiting} job(s) wait; resume it with: " +
+            s"z-strawberries queue resume ${q.config.name}"))
+      }
+
+  private def nodes(r: AlertRule, s: Snapshot): List[Signal] =
+    val limit = limitSeconds(r) * 1000L
+    s.cluster.toList.flatMap(_.nodes).flatMap { n =>
+      val since = s.downSince.get(s"node:${n.node}")
+      Option.when(since.exists(s.now - _ >= limit)) {
+        val why = if !n.reachable then s"not reachable (${n.message.getOrElse("no answer")})"
+                  else s"not ready (${n.readiness})"
+        signal(r, Map("project" -> s.project, "node" -> n.node), s"Node ${n.node} is $why",
+          s"For ${duration((s.now - since.get) / 1000)}. Its projects moved to other nodes " +
+            "if it does not come back.")
+      }
+    }
+
+  private def leaderless(r: AlertRule, s: Snapshot): List[Signal] =
+    val limit = limitSeconds(r) * 1000L
+    s.cluster.toList.flatMap(_.projects).flatMap { p =>
+      val since = s.downSince.get(s"project:${p.project}")
+      Option.when(since.exists(s.now - _ >= limit) && p.leader.isEmpty)(
+        signal(r, Map("project" -> p.project), s"Project ${p.project} has no leader",
+          s"For ${duration((s.now - since.get) / 1000)}: none of its jobs runs. Check the " +
+            "cluster page and the nodes' logs."))
+    }
+
+  /** What is down in a cluster now, as keys for `downSince`. */
+  def downKeys(c: ClusterOverview): Set[String] =
+    c.nodes.filter(n => !n.reachable || !n.ready).map(n => s"node:${n.node}").toSet ++
+      c.projects.filter(_.leader.isEmpty).map(p => s"project:${p.project}")
+
+  def short(id: String): String = id.take(8)
+
+  def duration(seconds: Long): String =
+    if seconds < 90 then s"$seconds s"
+    else if seconds < 5400 then s"${seconds / 60} min"
+    else if seconds < 172800 then f"${seconds / 3600.0}%.1f h"
+    else s"${seconds / 86400} days"

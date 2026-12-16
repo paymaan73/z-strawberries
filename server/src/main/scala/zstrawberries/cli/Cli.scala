@@ -184,6 +184,8 @@ object Cli:
       |--spread SEC spreads the imported jobs evenly over that many seconds; --once PREFIX
       |gives row i the idempotency key PREFIX-i, so importing the file again adds nothing.
       |--json prints the server's raw answer, for scripts.""".stripMargin
+      .replace("\nAssistant (needs",
+        s"\nAlerts (see docs/alerts.md)\n${AlertsCli.usage}\n\nAssistant (needs")
 
   /** Runs one command and returns the process exit code. */
   def run(args: List[String], defaultUrl: String, serverKey: Option[String] = None): URIO[Client, Int] =
@@ -218,6 +220,9 @@ object Cli:
           ZIO.succeed(ConsoleResponse("backup and restore work with files: use the Backup page of the dashboard", 2))
         else if cmd.headOption.contains("import") then
           ZIO.succeed(ConsoleResponse("import works with files: use the Import page of the dashboard", 2))
+        else if cmd.headOption.contains("alerts") && cmd.contains("save") then
+          ZIO.succeed(
+            ConsoleResponse("saving reads a file: use the Alerts page of the dashboard", 2))
         else if options.contains("file") then
           ZIO.succeed(ConsoleResponse("--file reads a file on this computer: use the Workers page of the dashboard", 2))
         else
@@ -313,6 +318,7 @@ object Cli:
         val only = o.get("project").fold("")(p => s"?project=${enc(p)}")
         raw(api.get(s"/busy$only"))(t => api.as[BusyReport](t).map(View.busy))
       case "ask" :: question if question.nonEmpty => Ask.run(api, question.mkString(" "), json)
+      case "alerts" :: rest => AlertsCli.run(api, rest, o, json, flags, readFile)
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>
@@ -747,7 +753,7 @@ object Cli:
     }.map(_.toMap)
 
   // --name value options, --json style flags, and the remaining words.
-  private val flagNames = Set("json", "yes", "running", "wait")
+  private val flagNames = Set("json", "yes", "running", "wait", "all")
   private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
     o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
 

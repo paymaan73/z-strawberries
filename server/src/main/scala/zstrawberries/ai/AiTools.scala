@@ -38,6 +38,7 @@ final class AiTools(system: JobSystem, val write: Boolean):
       case "metrics_summary" => metrics(a.project, a.int("since_minutes", 60))
       case "list_batches"    => batches(a.project, a.int("limit", 10).min(50))
       case "busy_jobs"       => busy(a.str("project"), a.int("limit", 30).min(100))
+      case "alert_incidents" => alertIncidents(a.project, a.bool("open_only", true))
       case w if !write && ToolSpecs.write.exists(_.name == w) =>
         ZIO.fail(s"$w is a write tool; it is off (ZSTRAWBERRIES_AI_WRITE=on turns write tools on)")
       case "retry_job"         => a.required("job_id").flatMap(retryJob(a.project, _))
@@ -388,6 +389,20 @@ final class AiTools(system: JobSystem, val write: Boolean):
         ),
         s"${ended.size} job(s) ended in $project in the last $minutes min"
       )
+
+  // The project's alert incidents (docs/alerts.md), newest first.
+  private def alertIncidents(project: String, openOnly: Boolean): ZIO[Client, String, ToolOutcome] =
+    system.get[List[Incident]](project, s"/alerts/incidents?open=$openOnly&limit=20").map { is =>
+      val rows = is.map(i => obj(
+        "id" -> str(i.id), "rule" -> str(i.ruleName), "severity" -> str(i.severity.toString),
+        "title" -> str(i.title), "detail" -> str(cut(i.detail, 300)),
+        "count" -> num(i.count.toLong),
+        "opened" -> time(i.openedAt), "lastSeen" -> time(i.lastSeenAt),
+        "resolved" -> time(i.resolvedAt), "acknowledgedBy" -> opt(i.ackedBy),
+        "jobs" -> strs(i.jobs), "labels" -> obj(i.labels.toList.map((k, v) => k -> str(v))*)))
+      ToolOutcome(obj("project" -> str(project), "incidents" -> arr(rows)),
+        s"${is.size} ${if openOnly then "open " else ""}incident(s) in $project")
+    }
 
   private def busy(project: Option[String], limit: Int): ZIO[Client, String, ToolOutcome] =
     val only = project.fold("")(p => s"?project=${enc(p)}")

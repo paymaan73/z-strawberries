@@ -28,11 +28,24 @@ All settings are environment variables.
 | `ANTHROPIC_API_KEY` | (none: assistant off) | turns on the built-in assistant (Ask page, `/assistant/chat`, `ask`); see [ai.md](ai.md). Never logged |
 | `ZSTRAWBERRIES_AI_MODEL` | `claude-opus-5-5` | the assistant's model |
 | `ZSTRAWBERRIES_AI_EFFORT` | `low` | the assistant's effort: `low`, `medium`, `high`, `xhigh` or `max` |
-| `ZSTRAWBERRIES_AI_WRITE` | `off` | `on` offers write tools (retry, stop, cancel, quiet, pause and resume a queue) to MCP clients and the assistant; the assistant's changes need a Confirm |
+| `ZSTRAWBERRIES_AI_WRITE` | `off` | `on` offers write tools (retry, stop, cancel, quiet, pause and resume a queue) to MCP clients and the assistant, and allows changes from Slack; the assistant's and Slack's changes need a Confirm |
 | `ZSTRAWBERRIES_MCP` | `on` | `off` removes the MCP server at `POST /mcp` |
 | `ZSTRAWBERRIES_AI_CONTEXT_FILE` | (none) | Markdown file with the business context for the AI; text saved in the dashboard wins over it |
 | `ZSTRAWBERRIES_AI_MAX_ROUNDS` | `8` | most tool rounds per question (1 to 30) |
 | `ZSTRAWBERRIES_AI_MAX_TOKENS` | `16000` | longest answer of the model, thinking included (1024 to 64000) |
+| `ZSTRAWBERRIES_ALERTS` | `on` | `off` stops running alert rules and sending messages; see [alerts.md](alerts.md) |
+| `ZSTRAWBERRIES_ALERTS_EVERY_SECONDS` | `10` | how often each project's alert rules run (1 to 300) |
+| `ZSTRAWBERRIES_PUBLIC_URL` | the server's address | the dashboard's address, for links in alert and Slack messages |
+| `ZSTRAWBERRIES_SMTP_HOST` | (none: no email) | SMTP server for email alert channels |
+| `ZSTRAWBERRIES_SMTP_PORT` | `587` (`465` with `ssl`, `25` with `off`) | SMTP port |
+| `ZSTRAWBERRIES_SMTP_TLS` | `starttls` | `starttls`, `ssl` or `off` |
+| `ZSTRAWBERRIES_SMTP_USER`, `ZSTRAWBERRIES_SMTP_PASSWORD` | (none) | SMTP login (AUTH PLAIN). The password is never logged |
+| `ZSTRAWBERRIES_SMTP_FROM` | `z-strawberries@<host>` | sender address of alert emails |
+| `ZSTRAWBERRIES_SLACK_SIGNING_SECRET` | (none: Slack app off) | turns on the Slack app (`/zs`, mentions, buttons on alerts); see [slack.md](slack.md). Never logged |
+| `ZSTRAWBERRIES_SLACK_BOT_TOKEN` | (none) | `xoxb-...` bot token, to answer mentions and direct messages. Never logged |
+| `ZSTRAWBERRIES_SLACK_PROJECT` | `default` | the project Slack commands are about when none is named |
+| `ZSTRAWBERRIES_SLACK_CHANNELS` | (none) | Slack channel to project, like `C0123=shop,C0456=billing` |
+| `ZSTRAWBERRIES_SLACK_WRITE_USERS` | (everyone) | Slack user ids who may confirm changes from Slack |
 | `ZSTRAWBERRIES_DASHBOARD_JS` | `dashboard/target/scala-3.3.7/dashboard-fastopt/main.js` | compiled dashboard served at `/dashboard.js` |
 
 ## Authentication
