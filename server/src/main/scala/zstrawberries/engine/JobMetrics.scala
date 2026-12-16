@@ -1,4 +1,6 @@
-// ZIO metrics per queue: counters, a running gauge and a duration histogram.
+// ZIO metrics, labelled by project, queue and node: job counters, a running gauge and a
+// duration histogram, plus the saturation gauges (lanes, busy lanes, waiting, oldest wait,
+// paused) that QueueManager samples every few seconds.
 package zstrawberries.engine
 
 import zio.*
@@ -6,6 +8,9 @@ import zio.metrics.*
 import zstrawberries.model.JobStatus
 
 object JobMetrics:
+  /** Which engine a series belongs to: the project, and the node that runs it. */
+  final case class Labels(project: String, node: String)
+
   private val enqueued = Metric.counter("zstrawberries_jobs_enqueued_total")
   private val finished = Metric.counter("zstrawberries_jobs_finished_total")
   private val running  = Metric.gauge("zstrawberries_jobs_running")
@@ -16,14 +21,36 @@ object JobMetrics:
     MetricKeyType.Histogram.Boundaries.exponential(1.0, 2.0, 16) // 1 ms .. 32 s
   )
 
-  def jobEnqueued(queue: String): UIO[Unit] = enqueued.tagged("queue", queue).increment
-  def jobStarted(queue: String): UIO[Unit]  = running.tagged("queue", queue).increment
-  def jobRetried(queue: String): UIO[Unit]  = retried.tagged("queue", queue).increment
-  def waitingBytes(queue: String, used: Long): UIO[Unit] = bytes.tagged("queue", queue).set(used.toDouble)
+  // Saturation, set by QueueManager.sample.
+  val workers        = Metric.gauge("zstrawberries_queue_workers")
+  val busyWorkers    = Metric.gauge("zstrawberries_queue_busy_workers")
+  val waiting        = Metric.gauge("zstrawberries_queue_waiting")
+  val oldestWait     = Metric.gauge("zstrawberries_queue_oldest_wait_seconds")
+  val held           = Metric.gauge("zstrawberries_queue_held")
+  val paused         = Metric.gauge("zstrawberries_queue_paused")
+  val saturatedFor   = Metric.gauge("zstrawberries_queue_saturated_seconds")
+  val projectLeader  = Metric.gauge("zstrawberries_project_leader")
 
-  def jobFinished(queue: String, status: JobStatus, millis: Long): UIO[Unit] =
+  /** 1 while this node runs the project's engine, 0 after it stopped. */
+  def leading(l: Labels, on: Boolean): UIO[Unit] =
+    projectLeader.tagged("project", l.project).tagged("node", l.node).set(if on then 1.0 else 0.0)
+
+  private def q[T, In, Out](m: Metric[T, In, Out], l: Labels, queue: String): Metric[T, In, Out] =
+    m.tagged("project", l.project).tagged("queue", queue).tagged("node", l.node)
+
+  def jobEnqueued(l: Labels, queue: String): UIO[Unit] = q(enqueued, l, queue).increment
+  def jobStarted(l: Labels, queue: String): UIO[Unit]  = q(running, l, queue).increment
+  def jobRetried(l: Labels, queue: String): UIO[Unit]  = q(retried, l, queue).increment
+  def waitingBytes(l: Labels, queue: String, used: Long): UIO[Unit] =
+    q(bytes, l, queue).set(used.toDouble)
+
+  def jobFinished(l: Labels, queue: String, status: JobStatus, millis: Long): UIO[Unit] =
     for
-      _ <- running.tagged("queue", queue).decrement
-      _ <- finished.tagged("queue", queue).tagged("status", status.toString).increment
-      _ <- duration.tagged("queue", queue).update(millis.toDouble)
+      _ <- q(running, l, queue).decrement
+      _ <- q(finished, l, queue).tagged("status", status.toString).increment
+      _ <- q(duration, l, queue).update(millis.toDouble)
     yield ()
+
+  /** A queue gauge of one engine. */
+  def gauge(m: Metric.Gauge[Double], l: Labels, queue: String, value: Double): UIO[Unit] =
+    q(m, l, queue).set(value)

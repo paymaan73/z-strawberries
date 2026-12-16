@@ -6,7 +6,7 @@ import zio.*
 import zio.http.*
 import zio.json.ast.Json
 import zstrawberries.ai.*
-import zstrawberries.api.{ApiRoutes, LiveRoutes, ProjectRoutes, SystemMonitor}
+import zstrawberries.api.{ApiRoutes, BusyRoutes, LiveRoutes, ProjectRoutes, SystemMonitor}
 import zstrawberries.api.ProjectRoutes.Answer
 import zstrawberries.engine.*
 import zstrawberries.model.*
@@ -41,15 +41,18 @@ object AiTestKit:
       def find(name: String): UIO[Option[Answer]] =
         ZIO.succeed(engines.get(name).map(e => ProjectRoutes.answer(ApiRoutes.routes(e))))
 
-  /** This server's own routes: system and quiet. */
-  def serverRoutes(work: WorkSwitch): ZIO[Scope, Throwable, Routes[Any, Response]] =
+  /** This server's own routes: system, quiet and busy. */
+  def serverRoutes(work: WorkSwitch, engines: List[(String, Engine)] = Nil)
+      : ZIO[Scope, Throwable, Routes[Any, Response]] =
     for
       dir <- ZIO.attempt(java.nio.file.Files.createTempDirectory("zs-ai"))
       monitor <- SystemMonitor.make(ZIO.succeed("single server"), dir.toString)
-    yield LiveRoutes.system(monitor) ++ LiveRoutes.quiet(work)
+      busy = BusyRoutes.routes(BusyRoutes.Local("single", ZIO.succeed(engines), ZIO.succeed(Nil)))
+    yield LiveRoutes.system(monitor) ++ LiveRoutes.quiet(work) ++ busy
 
   def system(engine: Engine, work: WorkSwitch = WorkSwitch()): ZIO[Scope, Throwable, JobSystem] =
-    serverRoutes(work).map(JobSystem(directory(Map("default" -> engine)), _, None))
+    serverRoutes(work, List("default" -> engine))
+      .map(JobSystem(directory(Map("default" -> engine)), _, None))
 
   def args(pairs: (String, Json)*): Json.Obj = Json.Obj(pairs*)
 

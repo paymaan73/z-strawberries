@@ -38,7 +38,7 @@ final class Runner(
       start    <- Time.now
       started   = job.copy(status = Running, updatedAt = start)
       _        <- store.update(started)
-      _        <- JobMetrics.jobStarted(job.queue)
+      _        <- JobMetrics.jobStarted(tools.labels, job.queue)
       ctx      <- JobContext.make(started, tools, recorder, store)
       tries    <- Ref.make(job.attempts)
       code     <- Ref.make(Option.empty[String])
@@ -52,7 +52,7 @@ final class Runner(
       end      <- Time.now
       status    = statusOf(exit, chosen, when)
       error     = exit.causeOption.filterNot(_.isInterruptedOnly).map(messageOf)
-      _        <- JobMetrics.jobFinished(job.queue, status, end - start)
+      _        <- JobMetrics.jobFinished(tools.labels, job.queue, status, end - start)
       // A revert undoes this run's side effects; the steps it saved go with them.
       _        <- ZIO.when(status == Stopped || status == Cancelled)(
                     ctx.revert.flatMap(undone => ZIO.when(undone > 0)(ctx.forgetThisRun)))

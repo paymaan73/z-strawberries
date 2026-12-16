@@ -32,6 +32,31 @@ object ServerApi:
 
   def org: EventStream[Reply[OrgInfo]] = Http.get("/org")
 
+  /** Running jobs of every project (and in a cluster of every node), longest first. */
+  def busy(project: Option[String]): EventStream[Reply[BusyReport]] =
+    Http.get("/busy" + project.fold("")(p => s"?project=${encodeURIComponent(p)}"))
+
+  private def inProject(project: String) = s"/projects/${encodeURIComponent(project)}"
+
+  /** Stop (revert) or interrupt a running job of any project, for the Busy page. */
+  def stopIn(project: String, id: String): EventStream[Reply[Job]] =
+    Http.post(s"${inProject(project)}/jobs/$id/stop", "")
+  def interruptIn(project: String, id: String): EventStream[Reply[Job]] =
+    Http.post(s"${inProject(project)}/jobs/$id/interrupt", "")
+
+  /** Pause or resume one queue of the project shown, or of another project. */
+  def pauseQueue(name: String, on: Boolean): EventStream[Reply[QueueInfo]] =
+    Http.post(s"/queues/${encodeURIComponent(name)}/${pauseVerb(on)}", "")
+  def pauseQueueIn(project: String, name: String, on: Boolean): EventStream[Reply[QueueInfo]] =
+    Http.post(s"${inProject(project)}/queues/${encodeURIComponent(name)}/${pauseVerb(on)}", "")
+  private def pauseVerb(on: Boolean) = if on then "pause" else "resume"
+
+  /** Every cluster node as it reports itself (404 on a single server). */
+  def clusterOverview: EventStream[Reply[ClusterOverview]] = Http.get("/cluster/overview")
+
+  def drainNode(id: String, on: Boolean): EventStream[Reply[zio.json.ast.Json]] =
+    Http.post(s"/cluster/nodes/${encodeURIComponent(id)}/${if on then "drain" else "undrain"}", "")
+
   def createProject(req: NewProject): EventStream[Reply[ProjectInfo]] = Http.post("/projects", req.toJson)
 
   def changeProject(name: String, change: ProjectChange): EventStream[Reply[ProjectInfo]] =

@@ -43,6 +43,11 @@ final class Projects[R](
 
   def find(name: String): UIO[Option[R]] = running(name).map(_.map(_.extra))
 
+  /** Every project's engine, by project name, the built-in one first. */
+  def engines: UIO[List[(String, Engine)]] =
+    live.get.map(m =>
+      (builtInName -> builtIn.engine) :: m.toList.sortBy(_._1).map((n, p) => n -> p.engine))
+
   /** The project's engine, if it exists. */
   def running(name: String): UIO[Option[LiveProject[R]]] =
     if name == builtInName then ZIO.some(builtIn) else live.get.map(_.get(name))
@@ -107,7 +112,8 @@ final class Projects[R](
       log    <- LogStore.make(store.copy(dir = dirOf(name))).provideEnvironment(ZEnvironment(scope))
                   .onError(_ => scope.close(Exit.unit))
       engine <- Engine.make(Setup(queues, handlers, Nil))
-                  .provideEnvironment(ZEnvironment[Scope, JobStore, Tools](scope, log, tools))
+                  .provideEnvironment(
+                    ZEnvironment[Scope, JobStore, Tools](scope, log, tools.copy(project = name)))
     yield LiveProject(engine, build(name, engine), scope))
       .tapErrorCause(c => ZIO.logErrorCause(s"project $name did not start", c))
       .mapError(e => BadRequest(s"project $name did not start: ${e.getMessage}"))

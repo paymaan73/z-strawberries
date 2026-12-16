@@ -20,11 +20,16 @@ z-strawberries retry --queue emails --code smtp_down --yes   # many at once (wit
 z-strawberries batches                      # imports and bulk enqueues with their progress
 z-strawberries top [--by cpu|memory|allocated] [--running] [--queue Q] [--limit N]
                                             # most CPU; peak memory (scripts); allocated (Scala)
-z-strawberries queues                       # lanes, running, waiting, counts
+z-strawberries queues                       # lanes, running, waiting, counts, scaling hints
+z-strawberries queue pause emails           # start no job of this queue (running ones end,
+                                            # new ones wait); kept across restarts
+z-strawberries queue resume emails          # its jobs start again
+z-strawberries busy [--project P]           # every running job of every project and node:
+                                            # where, since when, attempt, what it does now
 z-strawberries system                       # uptime, workers, CPU, memory, threads, disk
 z-strawberries quiet --wait                 # before a restart: start no new job and return
                                             # when none runs (exit 1 after --timeout, 300 s)
-z-strawberries quiet status                 # quiet or working, and how many jobs run
+z-strawberries quiet status                 # quiet or working, how many jobs run, paused queues
 z-strawberries resume                       # end quiet mode: jobs start again
 z-strawberries cluster                      # this node's role, readiness, versions
 z-strawberries node drain n1 --wait         # cluster: hand n1's projects to other nodes,

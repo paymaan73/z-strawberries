@@ -248,7 +248,8 @@ object LeaderEngine:
                         lock   <- Semaphore.make(1)
                         store   = LogStore(memory, writer, lock)
                         engine <- Engine.make(setup).provideSomeEnvironment[Scope](
-                                    _ ++ ZEnvironment[JobStore, Tools](store, tools.copy(work = work)))
+                                    _ ++ ZEnvironment[JobStore, Tools](
+                                      store, tools.copy(work = work, project = name)))
                         _      <- renew(node, renewed, lease).forkScoped
                       yield engine
                     }.onError(cause => scope.close(Exit.failCause(cause)))

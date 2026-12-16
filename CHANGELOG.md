@@ -6,6 +6,40 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-16
+
+### Added
+- Busy: what runs right now, like Sidekiq's Busy tab. `GET /busy`, a Busy page in the
+  dashboard (updates every 2 s) and `z-strawberries busy [--project P]` list every running
+  job of every project, longest running first: project, queue, handler, node, start, how
+  long it runs, attempt, progress, its newest timeline line, CPU and memory, with Stop and
+  Interrupt buttons. In a cluster the node that answers asks every other node; a node that
+  does not answer is named and the list is marked partial.
+- Pause and resume one queue of a project: `POST /queues/{name}/pause` and `.../resume`,
+  `z-strawberries queue pause NAME` and `queue resume NAME`, a Pause button on the
+  dashboard's queue cards. A paused queue accepts jobs and starts none; running jobs end.
+  The pause is kept in the project's log, so it survives restarts and failover. Paused
+  queues show on the Busy page, in `GET /quiet` (`pausedQueues`) and `quiet status`.
+- Saturation metrics, sampled every 5 s: `zstrawberries_queue_workers`, `_busy_workers`,
+  `_waiting`, `_held`, `_oldest_wait_seconds`, `_paused`, `_saturated_seconds` and
+  `zstrawberries_project_leader`, with `project`, `queue` and `node` labels. `GET /queues`
+  answers `saturation` with a scaling hint (all lanes busy for 5 minutes, held by the rate
+  limit, or a growing wait), shown on the queue cards and by `z-strawberries queues`.
+  Example Prometheus alerts in docs/operations.md.
+- Cluster page in the dashboard: every node (ready, draining, versions, projects it leads,
+  running jobs, CPU, memory) with Drain and Undrain buttons, and where each project runs.
+  `GET /cluster/overview`; `GET /cluster` answers `appVersion`, `running`, `cpu`,
+  `heapUsed`, `heapMax`, `startedAt` and `leading` too.
+- AI tools: `busy_jobs` (read), `pause_queue` and `resume_queue` (write mode only).
+- Cluster protocol version 3: a pause is written to the log only once every node runs
+  0.10.0 (until then pausing answers 409). Older logs replay unchanged.
+
+### Changed
+- Job metrics (`zstrawberries_jobs_*`, `zstrawberries_job_duration_ms`,
+  `zstrawberries_queue_waiting_bytes`) carry `project` and `node` labels besides `queue`.
+  Before, queues of the same name in different projects shared one series. Queries and
+  alerts that match labels exactly need updating.
+
 ## [0.9.0] - 2026-12-16
 
 ### Added
