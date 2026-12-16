@@ -53,7 +53,9 @@ any node answers (a project's calls go to its leader, as all API calls do).
 2.0 message per request, answered as `application/json` (`initialize`, `ping`, `tools/list`,
 `tools/call`; notifications get `202`). There is no event stream (`GET /mcp` is `405`) and no
 session. It is protected by the API keys like every other route: send
-`Authorization: Bearer <key>`. A request from a browser page on another host (an `Origin`
+`Authorization: Bearer <key>`. With access control on, it needs an organization viewer, and a
+`tools/call` of a write tool an organization operator; every write tool call is in the audit
+log ([security.md](security.md)). A request from a browser page on another host (an `Origin`
 header that is not this host or localhost) gets `403`. Set `ZSTRAWBERRIES_MCP=off` to turn it
 off.
 
@@ -181,8 +183,10 @@ By default both the MCP server and the assistant can only read. With
   `POST /assistant/confirm {"tool","input","project"}`; the server logs every confirmed
   change. `z-strawberries ask` only shows a proposed change.
 
-Anyone with an API key can already make these changes through the API, so write mode adds no
-new power; it lets the AI propose them. Keep API keys to people who may change jobs.
+Anyone with an operator key can already make these changes through the API, so write mode
+adds no new power; it lets the AI propose them. The assistant's chat needs an organization
+viewer, Confirm an organization operator (and is in the audit log), and changing the business
+context an admin.
 
 Payloads, error texts and timeline messages are written by jobs and their inputs, so they can
 contain anything, including text that looks like instructions. The tools return them as data

@@ -38,6 +38,13 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 - **Operable.** A live dashboard with a cluster view, a command line tool, an OpenAPI 3.1
   API, Prometheus metrics with project, queue and node labels, saturation gauges with
   scaling hints, and per-job CPU and memory use.
+- **Access control.** Roles (viewer, operator, admin) per organization or project, named API
+  keys that are shown once, stored hashed, rotated and revoked from the dashboard, command
+  line or API, and SSO login for the dashboard with Google, Okta, Azure AD, Keycloak or any
+  OpenID Connect provider. See [docs/security.md](docs/security.md).
+- **Audit log.** Every change, and every refused one, with who, role, what, target,
+  project, result, address and request id, in a tamper-evident hash chain that is replicated
+  in a cluster, filtered in the dashboard and exported as JSON lines.
 - **Ask in plain language.** A built-in MCP server lets Claude Code or Claude Desktop answer
   "why did payments fail in the last hour?" from your queues, jobs and servers; with an
   Anthropic API key the dashboard's Ask page and `z-strawberries ask` do the same, using a

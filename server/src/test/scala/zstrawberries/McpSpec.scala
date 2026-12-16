@@ -9,7 +9,6 @@ import zio.json.ast.Json
 import zio.test.*
 import zstrawberries.AiTestKit.*
 import zstrawberries.ai.*
-import zstrawberries.api.ApiAuth
 import zstrawberries.model.*
 
 object McpSpec extends ZIOSpecDefault:
@@ -161,7 +160,7 @@ object McpSpec extends ZIOSpecDefault:
     test("with API keys, /mcp needs a valid Bearer key") {
       for
         server <- mcp(write = false)
-        locked = ApiAuth.protect(Set("k1"))(server.routes)
+        locked <- SecurityTestKit.locked(Set("k1"))(server.routes)
         none <- locked.runZIO(post(rpc(1, "ping")))
         wrong <- locked.runZIO(post(rpc(1, "ping"), "Authorization" -> "Bearer nope"))
         right <- locked.runZIO(post(rpc(1, "ping"), "Authorization" -> "Bearer k1"))

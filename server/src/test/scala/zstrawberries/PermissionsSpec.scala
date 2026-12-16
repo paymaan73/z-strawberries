@@ -1,0 +1,145 @@
+// The route -> permission table: every route the server serves has an entry (a new route
+// without one fails here and at start), every entry needs the role the role model says, and
+// the check gives each role exactly what it should, in the organization and in one project.
+package zstrawberries
+
+import zio.*
+import zio.http.*
+import zio.test.*
+import zstrawberries.ai.{AiConfig, AiSetup, ContextStore}
+import zstrawberries.api.*
+import zstrawberries.engine.*
+import zstrawberries.examples.FakeWorld
+import zstrawberries.model.*
+import zstrawberries.model.Role.*
+import zstrawberries.security.*
+
+object PermissionsSpec extends ZIOSpecDefault:
+  /** What the role model gives operators (on top of viewers) and only admins. */
+  val operatorActions = Set("quiet.on", "quiet.off", "cluster.drain", "cluster.undrain",
+    "assistant.confirm", "jobs.enqueue", "jobs.enqueue-bulk", "jobs.retry-many", "jobs.delete",
+    "jobs.stop", "jobs.interrupt", "jobs.reschedule", "jobs.run-now", "jobs.retry",
+    "batches.retry", "queues.pause", "queues.resume", "topics.publish", "races.start",
+    "flows.start")
+
+  val adminActions = Set("projects.create", "projects.update", "projects.delete",
+    "assistant.context.update", "keys.list", "keys.create", "keys.read", "keys.rotate",
+    "keys.revoke", "users.list", "users.update", "users.remove", "users.revoke-sessions",
+    "settings.read", "settings.update", "audit.read", "audit.export", "audit.verify",
+    "scripts.create", "scripts.update", "scripts.delete", "scripts.test", "migrate.scan",
+    "migrate.run", "topics.create", "topics.update", "topics.delete", "topics.subscribe",
+    "topics.resubscribe", "topics.unsubscribe", "backup.download", "backup.restore",
+    "console.run")
+
+  val rules = Permissions.org ++ Permissions.project
+
+  def expected(action: String): Role =
+    if adminActions(action) then Admin else if operatorActions(action) then Operator else Viewer
+
+  /** Every route set a single server serves, built for real. */
+  val singleServer: ZIO[Scope & Client, Throwable, (Routes[?, ?], Routes[?, ?])] =
+    for
+      engine  <- TestKit.engine(AiTestKit.setup)
+      work     = WorkSwitch()
+      server  <- AiTestKit.serverRoutes(work, List("default" -> engine))
+      dirs     = AiTestKit.directory(Map("default" -> engine))
+      ai      <- AiSetup.routes(AiConfig.from(Map("ZSTRAWBERRIES_AI_WRITE" -> "on").get), dirs,
+                   server, None, ContextStore.of(engine.store), "test")
+      sec     <- SecurityTestKit.security()
+      db      <- AppDb.make(s"perm-${java.util.UUID.randomUUID}")
+      fake    <- FakeWorld.make(db)
+      ready    = ZIO.succeed(Readiness("single", 6, true, "ready"))
+      org      = ProjectRoutes.manage(dirs) ++ LiveRoutes.metrics ++ server ++ ai ++
+                   sec.routes(ZIO.succeed(Set("default"))) ++ ProjectRoutes.dispatch(dirs) ++
+                   sec.public ++ ApiRoutes.docs ++ StaticRoutes.routes("x.js") ++ fake.routes ++
+                   HealthRoutes.routes(ready)
+      project  = ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++
+                   LiveRoutes.events(engine) ++
+                   LiveRoutes.console("http://127.0.0.1:1", None, "default")
+    yield (org, project)
+
+  def principal(grants: Grant*): Principal = Principal("p", "p", "key", grants.toList)
+
+  def decision(rule: Rule, project: Option[String]): Decision =
+    Decision(rule.need, if rule.need.scope == Reach.Project then project else None, "")
+
+  def spec = suite("route permissions")(
+    test("every route of a single server has a permission entry") {
+      for
+        routes <- singleServer
+        (org, project) = routes
+      yield assertTrue(Permissions.uncovered(org).isEmpty,
+        Permissions.uncovered(project, projectRoutes = true).isEmpty)
+    },
+    test("every documented endpoint has a permission entry") {
+      val missing = (Endpoints.all.map(_.route.render) ++ SecurityEndpoints.all.map(_.route.render))
+        .filterNot(r => Permissions.covered(r, rules))
+      assertTrue(missing.isEmpty)
+    },
+    test("a route without an entry is refused at start") {
+      val extra = Routes(Method.GET / "secret-new-route" -> handler(Response.ok))
+      for
+        sec <- SecurityTestKit.security()
+        out <- ZIO.attempt(sec.protect(extra)).either
+      yield assertTrue(out.left.exists(_.getMessage.contains("GET /secret-new-route")))
+    },
+    test("every entry needs the role of the role model, and no action is named twice") {
+      val wrong = rules.filter(_.need.scope != Reach.Public)
+        .filter(r => r.need.role != expected(r.need.action)).map(r => s"${r.method} ${r.pattern}")
+      val actions =
+        (operatorActions ++ adminActions).filterNot(a => rules.exists(_.need.action == a))
+      val keys = rules.map(r => s"${r.method} ${r.pattern}")
+      assertTrue(wrong.isEmpty, actions.isEmpty, keys.distinct.size == keys.size)
+    },
+    test("changes are audited, reads are not (except a backup download and an export)") {
+      val audited = rules.filter(r => r.need.scope != Reach.Public)
+        .filter(r => r.need.audit !=
+          (r.method != "GET" || Set("backup.download", "audit.export")(r.need.action)))
+        .map(_.need.action).toSet
+      assertTrue(audited == Set(Permissions.mcpAction, "assistant.chat", "mcp.end"))
+    },
+    test("the permission matrix: each role, in the organization or one project") {
+      val people = List(
+        "viewer@org" -> principal(Grant(Viewer)), "operator@org" -> principal(Grant(Operator)),
+        "admin@org" -> principal(Grant(Admin)),
+        "viewer@shop" -> principal(Grant(Viewer, Some("shop"))),
+        "operator@shop" -> principal(Grant(Operator, Some("shop"))),
+        "admin@shop" -> principal(Grant(Admin, Some("shop"))), "nobody" -> principal())
+      def should(who: String, r: Rule, project: String): Boolean =
+        val (where, role) = who match
+          case "nobody" => ("-", Viewer)
+          case w        => (w.dropWhile(_ != '@').drop(1), Role.parse(w.takeWhile(_ != '@')).get)
+        r.need.scope match
+          case Reach.Public | Reach.SignedIn => true
+          case _ if where == "-"             => false
+          case Reach.Org                     => where == "org" && role.covers(r.need.role)
+          case Reach.Anywhere                => role.covers(r.need.role)
+          case Reach.Project =>
+            (where == "org" || where == project) && role.covers(r.need.role)
+      val wrong =
+        for
+          r            <- rules
+          project      <- List("shop", "default")
+          (who, p)     <- people
+          if Access.allowed(p, decision(r, Some(project))) != should(who, r, project)
+        yield s"$who ${r.method} ${r.pattern} in $project"
+      assertTrue(wrong.isEmpty)
+    },
+    test("the project of a call comes from the path, the X-Project header or the cookie") {
+      val inPath   = Permissions.decide(Request.post("/projects/shop/jobs/abc/retry", Body.empty))
+      val inHeader = Permissions.decide(
+        Request.post("/jobs/abc/retry", Body.empty).addHeader("X-Project", "shop"))
+      val inCookie = Permissions.decide(Request.get("/jobs").addHeader("Cookie", "zs_project=shop"))
+      val builtIn  = Permissions.decide(Request.get("/jobs"))
+      val manage   = Permissions.decide(Request.delete("/projects/shop"))
+      val unknown  = Permissions.decide(Request.get("/projects/shop/nothing-here"))
+      assertTrue(
+        inPath.map(d => (d.need.action, d.project, d.target)) ==
+          Some(("jobs.retry", Some("shop"), "abc")),
+        inHeader.flatMap(_.project) == Some("shop"),
+        inCookie.flatMap(_.project) == Some("shop"),
+        builtIn.flatMap(_.project) == Some("default"),
+        manage.map(d => (d.need.action, d.project)) == Some(("projects.delete", Some("shop"))),
+        unknown.isEmpty)
+    }
+  ).provideSome[Scope](Client.default) @@ TestKit.aspects
