@@ -46,3 +46,7 @@ trait JobStore:
   def saveScript(script: ScriptWorker): Task[Unit]
 
   def deleteScript(name: String): Task[Unit]
+
+  /** True when the write line is full and new jobs would wait in memory for the disk. Only
+    * the log store has such a line; the others are never full. */
+  def writesFull: Boolean = false
