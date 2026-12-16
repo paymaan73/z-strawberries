@@ -31,7 +31,8 @@ final case class Job(
     unique: Option[JobUnique] = None,     // the unique key it holds, and for how long
     maxRuntimeSeconds: Option[Long] = None, // all attempts together; else its queue's
     stuckAfterSeconds: Option[Long] = None, // no activity this long marks it stuck
-    runStartedAt: Option[Long] = None     // when the first attempt of this run started
+    runStartedAt: Option[Long] = None,    // when the first attempt of this run started
+    trace: Option[String] = None          // W3C traceparent of its enqueue span (tracing on)
 ) derives JsonCodec, Schema:
   def isRecurring: Boolean = everySeconds.isDefined || cron.isDefined
 

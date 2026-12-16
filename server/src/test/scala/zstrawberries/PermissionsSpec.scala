@@ -22,7 +22,7 @@ object PermissionsSpec extends ZIOSpecDefault:
     "assistant.confirm", "jobs.enqueue", "jobs.enqueue-bulk", "jobs.retry-many", "jobs.delete",
     "jobs.stop", "jobs.interrupt", "jobs.reschedule", "jobs.run-now", "jobs.retry",
     "batches.retry", "queues.pause", "queues.resume", "topics.publish", "races.start",
-    "flows.start", "jobs.kill", "alerts.ack")
+    "flows.start", "jobs.kill", "alerts.ack", "backups.now")
 
   val adminActions = Set("projects.create", "projects.update", "projects.delete",
     "assistant.context.update", "keys.list", "keys.create", "keys.read", "keys.rotate",
@@ -58,6 +58,7 @@ object PermissionsSpec extends ZIOSpecDefault:
       fake    <- FakeWorld.make(db)
       ready    = ZIO.succeed(Readiness("single", 6, true, "ready"))
       org      = ProjectRoutes.manage(dirs) ++ LiveRoutes.metrics ++ server ++ ai ++
+                   OffsiteRoutes.routes(None) ++
                    sec.routes(ZIO.succeed(Set("default"))) ++ ProjectRoutes.dispatch(dirs) ++
                    sec.public ++ ApiRoutes.docs ++ StaticRoutes.routes("x.js") ++ fake.routes ++
                    HealthRoutes.routes(ready) ++ slack

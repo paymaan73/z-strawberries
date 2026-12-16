@@ -413,6 +413,23 @@ object Endpoints:
       .outErrors[ApiError](notFound, badRequest, rejected)
       ?? Doc.p("Copy the chosen jobs of a Redis, read with a layout, into this project. Each job keeps its payload and run time and gets the idempotency key <layout>:<queue>:<id>, so copying again adds only new jobs. With dryRun only counts. Redis is only read.")
 
+  val offsiteStatus =
+    endpoint(Method.GET / "backups")
+      .out[OffsiteStatus]
+      ?? Doc.p("Off-site backups to S3 (docs/backups.md): the bucket, schedule and " +
+        "retention (never the credentials), the last success or error, and this node's " +
+        "backups, newest first.")
+
+  val offsiteNow =
+    endpoint(Method.POST / "backups")
+      .out[OffsiteBackup]
+      .outErrors[OffsiteFailure](HttpCodec.error[OffsiteFailure.Refused](Status.Conflict),
+        HttpCodec.error[OffsiteFailure.Failed](Status.BadGateway))
+      ?? Doc.p("Back up now: the data directory (snapshots and log segments, encrypted if " +
+        "encryption at rest is on) is uploaded with a manifest of SHA-256 checksums. " +
+        "Answers when the upload is done. 409 when backups are not configured or one is " +
+        "running, 502 when the bucket could not be written.")
+
   val migration = List(migrationLayouts, scanMigration, migrate)
 
   val batches = List(topUsage, listBatches, getBatch, retryBatch, retryJob, retryJobs)
@@ -422,7 +439,7 @@ object Endpoints:
   val projects = List(getOrg, listProjects, createProject, getProject, updateProject, deleteProject)
 
   val all = projects ++ scripts ++ migration ++ batches ++ List(
-    system, quietState, quiet, resume, console, backup, restore,
+    system, quietState, quiet, resume, console, backup, restore, offsiteStatus, offsiteNow,
     enqueue, enqueueMany, listJobs, getJob, deleteJob, stopJob, interruptJob, killJob,
     rescheduleJob, runNow,
     listQueues, pauseQueue, resumeQueue, busy, listHandlers,

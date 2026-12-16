@@ -86,6 +86,10 @@ object Permissions:
     r("POST /quiet", O, Org, "quiet.on"),
     r("POST /resume", O, Org, "quiet.off"),
     r("GET /metrics", V, Org, "metrics.read"),
+    // Off-site backups (docs/backups.md): the status holds no credentials; backing up now
+    // only copies data out to the configured bucket. Their settings are in the environment.
+    r("GET /backups", V, Org, "backups.status"),
+    r("POST /backups", O, Org, "backups.now"),
     // The cluster.
     r("GET /cluster", V, Org, "cluster.read"),
     r("GET /cluster/overview", V, Org, "cluster.read"),

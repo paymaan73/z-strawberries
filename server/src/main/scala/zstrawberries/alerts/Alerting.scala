@@ -55,7 +55,8 @@ object Alerting:
     yield Alerting(config, Senders(client, config), view, version, runners)
 
   /** The server's Tools, with alerting started on every engine, and the Alerting itself. */
-  def withTools(baseUrl: String, scripts: ScriptConfig)
+  def withTools(baseUrl: String, scripts: ScriptConfig,
+      telemetry: zstrawberries.telemetry.Telemetry = zstrawberries.telemetry.Telemetry.off)
       : ZLayer[Client & AppDb, Nothing, Tools & Alerting] =
     ZLayer.fromZIOEnvironment(
       for
@@ -67,4 +68,5 @@ object Alerting:
                       (if a.config.smtp.isDefined then "on"
                        else "off (no ZSTRAWBERRIES_SMTP_HOST)"))
       yield ZEnvironment[Tools, Alerting](
-        Tools(ZioHttpCalls(client), db, baseUrl, scripts, WorkSwitch(), started = a.attach), a))
+        Tools(ZioHttpCalls(client), db, baseUrl, scripts, WorkSwitch(), started = a.attach,
+          telemetry = telemetry), a))

@@ -46,6 +46,11 @@ z-strawberries node drain n1 --wait         # cluster: hand n1's projects to oth
                                             # return when it leads nothing (--timeout, 300 s)
 z-strawberries node undrain n1              # cluster: n1 may lead projects again
 z-strawberries node n1                      # cluster: is n1 draining, what it leads
+z-strawberries backups                      # off-site backups to S3: settings, last result,
+                                            # this node's backups (docs/backups.md)
+z-strawberries backups now                  # back up to S3 now
+z-strawberries backups verify latest        # download, check every SHA-256, replay the log
+z-strawberries backups restore latest --to ./restored   # rebuild a data directory
 z-strawberries ask "Why did payments fail in the last hour?"   # the built-in assistant
                                             # (needs ANTHROPIC_API_KEY on the server; docs/ai.md)
 z-strawberries alerts                       # open incidents, alert rules, channels (docs/alerts.md)
@@ -100,5 +105,11 @@ watching all jobs (Ctrl+C to stop)
 - A named key (`zsk_...`) works like the server's key, within its role; a command it may
   not run exits with 1 and says which role it needs. Keys, users, audit and access
   settings need an admin; see [security.md](security.md).
+- `backups verify` and `backups restore` do not call the server: they run where you start
+  them, read the bucket with the `ZSTRAWBERRIES_BACKUP_S3_*` (or `AWS_*`) variables and
+  decrypt with the `ZSTRAWBERRIES_ENCRYPTION_*` keys, like the server. `--node N` picks a
+  node's backups in a cluster, `--org O` another org, `--no-check` skips the replay (the
+  checksums are always checked). Restore needs an absent or empty `--to` directory. They are
+  not offered in the dashboard's console.
 - `z-strawberries help` prints the full reference, including projects, script workers,
   import, migrate, backup and topics.

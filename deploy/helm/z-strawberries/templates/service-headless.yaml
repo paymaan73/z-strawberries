@@ -1,0 +1,22 @@
+# Stable network ids for the StatefulSet: <pod>.<this service>. Not-ready pods are
+# published too, because cluster nodes must reach each other before any of them is ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "zs.headless" . }}
+  labels:
+    {{- include "zs.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "zs.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.httpPort }}
+      targetPort: http
+    {{- if eq .Values.mode "cluster" }}
+    - name: raft
+      port: {{ .Values.cluster.raftPort }}
+      targetPort: raft
+    {{- end }}

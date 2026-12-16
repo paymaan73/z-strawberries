@@ -40,7 +40,8 @@ object BackupPage:
               span(s"${Format.plural(qs.map(jobsOf).sum, "job")} in ${Format.plural(qs.size, "queue")}, ${Format.plural(ts, "topic")}"))))
       ),
       Create.view(queues, topics),
-      Restore.view(queues, reloads.writer)
+      Restore.view(queues, reloads.writer),
+      OffsiteSection.view
     )
 
   private def jobsOf(q: QueueInfo): Int = q.counts.values.sum
