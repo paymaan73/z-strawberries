@@ -39,7 +39,6 @@ object Main extends ZIOAppDefault:
   // ones while it still answers the API, and only then stops. A job still running after
   // that is interrupted and runs again on the next start, from its last saved step.
   private def stopGently(work: WorkSwitch): UIO[Unit] =
-    val timeout = Duration.fromSeconds(config.shutdownTimeoutSeconds.toLong)
     for
       busy <- work.running
       _    <- ZIO.logInfo(s"stopping: quiet, waiting up to ${timeout.toSeconds} s for $busy running job(s)")
@@ -47,6 +46,23 @@ object Main extends ZIOAppDefault:
       _    <- if left == 0 then ZIO.logInfo("stopping: no job is running")
               else ZIO.logWarning(s"stopping: $left job(s) still running after ${timeout.toSeconds} s are " +
                 "interrupted; they run again on the next start, from their last saved step")
+    yield ()
+
+  private def timeout = Duration.fromSeconds(config.shutdownTimeoutSeconds.toLong)
+
+  // In a cluster a stop signal hands every project this node leads to another node instead
+  // (see NodeControl): each project waits only for its own running jobs, then its new leader
+  // starts at once. Projects led by other nodes are not touched.
+  private def stopNode(control: NodeControl, work: WorkSwitch): UIO[Unit] =
+    for
+      leads <- control.leading
+      _     <- ZIO.logInfo(s"stopping: handing over ${leads.size} project(s) this node leads " +
+                 s"(running jobs may take up to ${timeout.toSeconds} s to end)")
+      _     <- control.stop
+      left  <- work.drain(5.seconds)
+      _     <- if left == 0 then ZIO.logInfo("stopping: this node leads nothing and runs no job")
+               else ZIO.logWarning(s"stopping: $left job(s) still running are interrupted; " +
+                 "they run again on the new leader, from their last saved step")
     yield ()
 
   // The app waits for the gentle stop above, with room to close everything after it.
@@ -68,6 +84,7 @@ object Main extends ZIOAppDefault:
       tools    <- ZIO.service[Tools]
       fake     <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
       monitor  <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
+      stopping <- Ref.make(false)
       _        <- org
       projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine, projectRoutes)
       locked    = ApiAuth.protect(config.apiKeys)(
@@ -75,7 +92,10 @@ object Main extends ZIOAppDefault:
                       LiveRoutes.quiet(tools.work) ++ ProjectRoutes.dispatch(projects))
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
       _      <- warnIfOpen
-      _      <- Server.serve(locked ++ localRoutes(fake)).onInterrupt(stopGently(tools.work))
+      ready     = stopping.get.map(s => Readiness("single", zstrawberries.cluster.Protocol.version, !s,
+                    if s then "stopping" else "ready", stopping = s))
+      _      <- Server.serve(locked ++ localRoutes(fake) ++ HealthRoutes.routes(ready))
+                  .onInterrupt(stopping.set(true) *> stopGently(tools.work))
     yield ()
 
   /** One node of a cluster. Every project is its own Raft group: its own replicated log and
@@ -92,7 +112,10 @@ object Main extends ZIOAppDefault:
                     config.store.batchWait,
                     (name, member) => ClusterRoutes.project(name, member,
                       LiveRoutes.console(self, config.apiKeys.headOption, name)),
-                    Duration.fromMillis(config.leaderLeaseMs.toLong))
+                    ClusterSettings(lease = Duration.fromMillis(config.leaderLeaseMs.toLong),
+                      handoverWait = timeout, rebalance = config.rebalance))
+      client   <- ZIO.service[Client]
+      control  <- NodeControl.make(projects, PeerProbe.http(client))
       monitor  <- SystemMonitor.make(
                     projects.member(Projects.builtInName).flatMap {
                       case Some(m) => m.node.status.map(s => s"cluster node ${cluster.self.id} (${s.role.toLowerCase} of default)")
@@ -100,13 +123,27 @@ object Main extends ZIOAppDefault:
                     },
                     config.dataDir)
       locked    = ApiAuth.protect(config.apiKeys)(
-                    ClusterRoutes.manage(projects) ++ ClusterRoutes.status(projects) ++ LiveRoutes.metrics ++
+                    ClusterRoutes.manage(projects) ++ ClusterRoutes.status(projects, control) ++
+                      ClusterRoutes.drain(projects, control) ++ LiveRoutes.metrics ++
                       LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work) ++ ProjectRoutes.dispatch(projects))
       peers     = cluster.peers.map(_.id).mkString(", ")
       _        <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}, organization ${config.org}")
       _        <- warnIfOpen
-      _        <- Server.serve(locked ++ localRoutes(fake)).onInterrupt(stopGently(tools.work))
+      // The stop handler wraps the race, not the server inside it: a race does not wait for
+      // its interrupted sides, so a handler in there would still be handing over projects
+      // while the Raft server is already being closed.
+      _        <- Server.serve(locked ++ localRoutes(fake) ++ HealthRoutes.routes(control.readiness))
+                    .raceFirst(refuseIfTooOld(server))
+                    .onInterrupt(stopNode(control, tools.work))
     yield ()
+
+  // A node older than the cluster must not run: it would not understand everything in the
+  // logs (see cluster/Protocol). No engine starts on it meanwhile.
+  private def refuseIfTooOld(server: ClusterServer): Task[Nothing] =
+    ZIO.succeed(Protocol.tooOld(server.registry.current.clusterVersion)).flatMap {
+      case Some(problem) => ZIO.logError(problem) *> ZIO.fail(IllegalStateException(problem))
+      case None          => ZIO.sleep(1.second) *> refuseIfTooOld(server)
+    }
 
   private val common =
     ZLayer.make[Server & Client & AppDb & Tools & prometheus.PrometheusPublisher](

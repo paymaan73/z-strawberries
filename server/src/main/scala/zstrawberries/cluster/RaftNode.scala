@@ -57,6 +57,13 @@ final class RaftNode(
 
   def leader: UIO[Option[Peer]] = status.map(_.leader.flatMap(config.peer))
 
+  /** The current Raft term of this group, as this node knows it. */
+  def term: UIO[Long] = ZIO.attempt(info.getCurrentTerm).orElseSucceed(0L)
+
+  /** Asks Raft to make `to` the leader now (this node must lead). Succeeds once it is. */
+  def transferTo(to: String, timeout: Duration): Task[Unit] =
+    RaftNode.transfer(server, groupId, selfId, clientId, calls, to, timeout)
+
   /**
    * Adds one batch to the replicated log; succeeds once a majority has it on disk.
    * The batch writer calls this for one batch at a time, so the log has the leader's order.
@@ -100,9 +107,9 @@ final class ClusterServer(
     ZIO.attempt(server.getGroupIds.asScala.exists(_ == id)).orElseSucceed(false)
 
   /** Joins this node to a group (every node does it for itself); nothing if it is in it. */
-  def join(id: RaftGroupId, preferred: Option[String]): Task[Unit] =
+  def join(id: RaftGroupId): Task[Unit] =
     ZIO.unlessZIO(hasGroup(id)) {
-      val group   = RaftGroup.valueOf(id, peersOf(config, preferred).asJava)
+      val group   = RaftGroup.valueOf(id, peersOf(config).asJava)
       val request = GroupManagementRequest.newAdd(clientId, selfId, calls.incrementAndGet(), group, true)
       ZIO.attemptBlocking(server.groupManagement(request)).flatMap(reply =>
         ZIO.unless(reply.isSuccess)(ZIO.fail(Option[Throwable](reply.getException)
@@ -127,8 +134,62 @@ final class ClusterServer(
         i.getCurrentTerm, i.getLastAppliedIndex, config.peers.map(_.id))
     }.orElseSucceed(NodeStatus(config.self.id, "STARTING", None, 0, 0, config.peers.map(_.id)))
 
-  def metaLeaderReady: UIO[Boolean] =
-    ZIO.attempt(server.getDivision(metaGroupId).getInfo.isLeaderReady).orElseSucceed(false)
+  def metaLeaderReady: UIO[Boolean] = leaderReady(metaGroupId)
+
+  def leaderReady(id: RaftGroupId): UIO[Boolean] =
+    ZIO.attempt(server.getDivision(id).getInfo.isLeaderReady).orElseSucceed(false)
+
+  /** Every group this node is a member of (meta, default and the projects). */
+  def groupIds: UIO[List[RaftGroupId]] =
+    ZIO.attempt(server.getGroupIds.asScala.toList).orElseSucceed(Nil)
+
+  /** True when this node has applied its group's log up to about what it knows is committed,
+    * and knows a leader: it has caught up after a start or a long absence. */
+  def caughtUp(id: RaftGroupId, slack: Long, needLeader: Boolean): UIO[Boolean] =
+    ZIO.attempt {
+      val division = server.getDivision(id)
+      val info     = division.getInfo
+      (!needLeader || info.getLeaderId != null) &&
+        info.getLastAppliedIndex >= division.getRaftLog.getLastCommittedIndex - slack
+    }.orElseSucceed(false)
+
+  /** Moves a group's leadership to `to` (this node must lead it). */
+  def transfer(id: RaftGroupId, to: String, timeout: Duration): Task[Unit] =
+    RaftNode.transfer(server, id, selfId, clientId, calls, to, timeout)
+
+  /** Stops (or allows again) this node from standing for election in a group: it still
+    * votes and keeps its copy, but does not become the leader. Used while draining. */
+  def pauseElections(id: RaftGroupId, pause: Boolean): Task[Unit] =
+    val call    = calls.incrementAndGet()
+    val request =
+      if pause then LeaderElectionManagementRequest.newPause(clientId, selfId, id, call)
+      else LeaderElectionManagementRequest.newResume(clientId, selfId, id, call)
+    ZIO.attemptBlocking(server.leaderElectionManagement(request)).flatMap(reply =>
+      ZIO.unless(reply.isSuccess)(ZIO.fail(Option[Throwable](reply.getException)
+        .getOrElse(RuntimeException(s"could not change elections in group $id"))))).unit
+
+  /**
+   * Gives every peer of a group the same Raft priority (this node must lead it). Groups
+   * made before 0.8.0 gave a project's preferred node a higher priority, and Ratis may then
+   * hand the leadership back to that node at any moment, which stops the running jobs of
+   * the current leader. With equal priorities only the rebalancer moves leaders, gently.
+   * True when it changed something.
+   */
+  def equalizePriorities(id: RaftGroupId): Task[Boolean] =
+    ZIO.attemptBlocking {
+      val division = server.getDivision(id)
+      val conf     = division.getRaftConf
+      val peers    = conf.getCurrentPeers.asScala.toList
+      val stable   = conf.getPreviousPeers.isEmpty
+      if !division.getInfo.isLeaderReady || !stable || peers.map(_.getPriority).distinct.size <= 1 then false
+      else
+        val equal   = peers.map(p => RaftPeer.newBuilder(p).setPriority(0).build())
+        val request = SetConfigurationRequest(clientId, selfId, id, calls.incrementAndGet(), equal.asJava)
+        val reply   = server.setConfiguration(request)
+        if !reply.isSuccess then
+          throw Option[Throwable](reply.getException).getOrElse(RuntimeException(s"could not set priorities in $id"))
+        true
+    }
 
 object ClusterServer:
   final case class Slot(machine: StateMachine, hub: Option[Hub[TimelineEvent]])
@@ -140,16 +201,17 @@ object ClusterServer:
   def projectGroupId(name: String): RaftGroupId =
     RaftGroupId.valueOf(UUID.nameUUIDFromBytes(s"z-strawberries/project/$name".getBytes(UTF_8)))
 
-  /** The node that should lead a project: spread over the nodes by the project's name. */
+  /** The node that should lead a project: spread over the nodes by the project's name. The
+    * rebalancer moves a project's leadership back here when this node is up and ready. */
   def preferredNode(config: ClusterConfig, name: String): String =
     val ids = config.peers.map(_.id).sorted
     ids(Math.floorMod(name.hashCode, ids.size))
 
-  // The preferred node gets a higher priority: Raft elects it when it can, and a leader hands
-  // over to it once it has caught up. Without a preference all peers are equal.
-  private def peersOf(config: ClusterConfig, preferred: Option[String]): List[RaftPeer] =
-    config.peers.map(p => RaftPeer.newBuilder().setId(p.id).setAddress(p.raftAddress)
-      .setPriority(if preferred.contains(p.id) then 1 else 0).build())
+  // All peers have the same Raft priority. Before 0.8.0 the preferred node had a higher one,
+  // so Ratis could hand leadership back to it abruptly; now the rebalancer moves leaders to
+  // their preferred node with a graceful handover (see Rebalancer and equalizePriorities).
+  private def peersOf(config: ClusterConfig): List[RaftPeer] =
+    config.peers.map(p => RaftPeer.newBuilder().setId(p.id).setAddress(p.raftAddress).setPriority(0).build())
 
   /** The state machine (and event hub) of a group on this node, made on first use. Ratis asks
     * for it while the server is being built, so it can not depend on the server. */
@@ -164,7 +226,7 @@ object ClusterServer:
         Slot(machine, Some(hub)))
 
   def make(config: ClusterConfig, dataDir: String, keepFinished: Int): ZIO[Scope, Throwable, ClusterServer] =
-    val group = RaftGroup.valueOf(defaultGroupId, peersOf(config, None).asJava)
+    val group = RaftGroup.valueOf(defaultGroupId, peersOf(config).asJava)
     val props = RaftProperties()
     RaftServerConfigKeys.setStorageDir(props, List(File(dataDir, "raft")).asJava)
     GrpcConfigKeys.Server.setPort(props, config.self.raftPort)
@@ -193,10 +255,19 @@ object ClusterServer:
                  })(server => ZIO.attemptBlocking(server.close()).orDie)
       cluster  = ClusterServer(server, config, keepFinished, slots, runtime)
       _       <- ZIO.attemptBlocking(server.start())
-      _       <- cluster.join(metaGroupId, config.peers.map(_.id).sorted.headOption)
+      _       <- cluster.join(metaGroupId)
     yield cluster
 
 object RaftNode:
+  private[cluster] def transfer(server: RaftServer, groupId: RaftGroupId, selfId: RaftPeerId, clientId: ClientId,
+      calls: AtomicLong, to: String, timeout: Duration): Task[Unit] =
+    val request = TransferLeadershipRequest(clientId, selfId, groupId, calls.incrementAndGet(),
+      RaftPeerId.valueOf(to), timeout.toMillis)
+    ZIO.attemptBlocking(server.transferLeadership(request)).flatMap { reply =>
+      if reply.isSuccess then ZIO.unit
+      else ZIO.fail(Option[Throwable](reply.getException).getOrElse(RuntimeException(s"leadership not moved to $to")))
+    }
+
   private[cluster] def submit(server: RaftServer, groupId: RaftGroupId, selfId: RaftPeerId, clientId: ClientId,
       calls: AtomicLong, text: String): Task[Unit] =
     val request = RaftClientRequest.newBuilder()

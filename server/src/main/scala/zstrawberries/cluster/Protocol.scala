@@ -1,0 +1,29 @@
+// Which cluster features this build understands, so a rolling upgrade never makes an old
+// node mis-apply what a new node wrote.
+//
+// Rules for changing what goes into a Raft log (a project's log or the meta group's):
+//   - a new field with a default on an existing case class is free: old nodes ignore it,
+//     new nodes read old entries with the default;
+//   - a new LogEntry or Change case, or a new value of an enum inside one, is a new
+//     protocol version: raise `version` below and write the new thing only when the
+//     meta group's `clusterVersion` has reached it, that is, once every node runs it.
+//
+// The cluster version lives in the meta group. Its leader raises it when every configured
+// node reports a protocol version at least as high (GET /readyz); it is never lowered. A
+// node refuses to run when the cluster version is above its own protocol version: an
+// older build would not understand everything in the logs.
+package zstrawberries.cluster
+
+object Protocol:
+  /** 0: 0.7.0 and older (they report no version).
+    * 1: 0.8.0: the LeaseReleased marker in project logs, SetClusterVersion in the meta group. */
+  val version: Int = 1
+
+  /** The version that brought the lease release marker (graceful handover). */
+  val leaseMarker: Int = 1
+
+  /** Why this node must not run with this cluster version, if it must not. */
+  def tooOld(clusterVersion: Int): Option[String] =
+    Option.when(clusterVersion > version)(
+      s"the cluster runs protocol version $clusterVersion, this build only knows $version: " +
+        "start a newer build (a downgrade below the cluster version is not possible)")

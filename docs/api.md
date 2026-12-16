@@ -155,6 +155,17 @@ stays deleted. A subscriber's job gets the event's payload plus its `extra` valu
 | GET | `/events` | Live timeline events (Server-Sent Events); `?job=ID` for one job | |
 | GET | `/metrics` | Prometheus metrics | |
 | GET | `/docs`, `/openapi.json` | API reference page and OpenAPI 3.1 document | |
+| GET | `/livez` | Public (no API key). `200 {"live":true}` while the process serves HTTP | |
+| GET | `/readyz` | Public (no API key). `200` when this server can take API traffic, `503` when it can not (starting, catching up, draining or stopping in a cluster; stopping on a single server), with `{"node","version","ready","reason","draining","stopping"}`. Quiet mode alone stays `200` | |
+
+### Cluster mode
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/cluster` | This node: role and leader (in the default project's group), term, applied index, peers, leader of the project list, every project's role, leader and `engine` (`follower`, `starting`, `running`, `handing over`) on this node, `version` (this build's cluster protocol version), `clusterVersion` (the version every node has reached), `ready`, `readiness`, `draining`, and `unreadableEntries` (log changes this node could not read; alert above 0) | 404 on a single server |
+| GET | `/cluster/nodes/{id}` | `{"node","draining","leading":[...]}`: whether node `id` is draining and which projects it leads (`(project list)` for the meta group). Any node forwards the call to `id` | 404 unknown node, 503 node not reachable |
+| POST | `/cluster/nodes/{id}/drain` | Node `id` hands every project it leads to other nodes (graceful handover: each project's running jobs may end within `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS`, then are interrupted and run again on the new leader) and stops standing for election, so it leads nothing. Returns at once with the state; poll `GET /cluster/nodes/{id}` until `leading` is empty. Not kept across a restart | 404, 503 |
+| POST | `/cluster/nodes/{id}/undrain` | Node `id` may lead projects again; the rebalancer gives it back the projects it prefers | 404, 503 |
 
 ## Enqueue a job
 

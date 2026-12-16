@@ -173,6 +173,10 @@ object View:
     val width = facts.map(_._1.length).max
     facts.map((k, v) => s"${k.padTo(width, ' ')}  $v").mkString("\n")
 
+  def drain(d: zstrawberries.cluster.ClusterRoutes.DrainState): String =
+    val what = if d.leading.isEmpty then "leads nothing" else s"leads ${d.leading.mkString(", ")}"
+    s"node ${d.node}: ${if d.draining then "draining" else "not draining"}, $what"
+
   def cluster(text: String): String =
     text.fromJson[Json.Obj].toOption.fold(text)(_.fields.map((k, v) => s"${k.padTo(13, ' ')} ${plain(v)}").mkString("\n"))
 

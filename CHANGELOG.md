@@ -6,6 +6,53 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
+### Added
+- Cluster mode: graceful handover. A stop signal, a drain and the rebalancer move each
+  project a node leads on its own: the project goes quiet, its running jobs end (up to
+  `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS`), the old leader releases its lease in the log and
+  Raft makes the new leader at once. The new leader starts within about a second instead of
+  after an election timeout plus the 5 s lease wait; it skips the wait only when no other
+  leader can have run a job since the release, and waits as before in every other case.
+- Cluster mode: drain a node before maintenance. `z-strawberries node drain n1 [--wait]`,
+  `node undrain n1` and `node n1`; `POST /cluster/nodes/{id}/drain`, `.../undrain` and
+  `GET /cluster/nodes/{id}`, callable on any node. A drained node leads nothing but still
+  votes and keeps a full copy.
+- Cluster mode: rebalancing. When a node comes back, the projects it prefers are handed back
+  to it gracefully, one at a time per node, once it has been ready for 30 s. A rebalancing
+  never interrupts a job. `ZSTRAWBERRIES_REBALANCE=off` turns it off.
+- `GET /livez` and `GET /readyz`, public probes for load balancers and Kubernetes. A cluster
+  node is not ready while it starts, catches up, drains or stops; a single server while it
+  stops. Probe settings for Kubernetes and load balancers in docs/deployment.md.
+- Cluster mode: safe rolling upgrades from now on. Every node reports its cluster protocol
+  version; the cluster version (in `GET /cluster`) rises only when every node runs the new
+  version, and new kinds of log entries are written only after that. A node older than the
+  cluster version refuses to start.
+- `GET /cluster` shows `version`, `clusterVersion`, `ready`, `draining`, each project's
+  `engine` on this node and `unreadableEntries`; the metric
+  `zstrawberries_raft_unreadable_entries_total{group}` counts the same. Alert above 0.
+
+### Changed
+- Cluster mode: a stop signal no longer quiets every project of the node for up to the
+  shutdown timeout. Each project waits only for its own running jobs; idle ones move at once.
+- Cluster mode: all nodes have the same Raft priority (an existing group is changed by the
+  first 0.8.0 node that leads it). Leaders move only by graceful handover, never by Ratis' own
+  priority hand-back, which would have cut off the old leader's running jobs.
+- The upgrade from 0.7.0 is a normal rolling restart. Until the last node runs 0.8.0, new
+  leaders still wait out the lease and nothing is rebalanced. Going back to 0.7.0 after
+  that is not supported.
+
+### Fixed
+- Cluster mode: a node that comes back after a restart gets the projects it prefers back.
+  Before, they stayed on the nodes that took them over, so after a rolling restart a few
+  nodes led everything (the docs said otherwise).
+- Cluster mode: one Raft log change that a node can not read (for example one written by a
+  newer node) no longer makes it skip the whole batch around it silently. It skips only that
+  change, logs a warning and counts it.
+- docs/deployment.md said that restarting the followers first moves each project's
+  leadership only once; leadership did not move back at all.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added
