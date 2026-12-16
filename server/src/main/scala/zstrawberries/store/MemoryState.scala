@@ -17,7 +17,8 @@ final case class MemoryState(
     aiContext: Option[AssistantContext] = None,    // the assistant's business context
     pausedQueues: Map[String, Long] = Map.empty,   // paused queue -> paused since (epoch millis)
     // Unique key -> ids of the remembered jobs with it. Built from the jobs, never logged.
-    uniques: Map[String, Set[String]] = Map.empty
+    uniques: Map[String, Set[String]] = Map.empty,
+    alerts: zstrawberries.alerts.AlertState = zstrawberries.alerts.AlertState() // docs/alerts.md
 ):
   def saveScript(script: ScriptWorker): MemoryState = copy(scripts = scripts.updated(script.name, script))
   def deleteScript(name: String): MemoryState        = copy(scripts = scripts - name)

@@ -15,6 +15,7 @@ object StaticRoutes:
       Method.GET / "dashboard.css" -> fresh(Handler.fromResource("public/dashboard.css").orDie),
       Method.GET / "eink.css" -> fresh(Handler.fromResource("public/eink.css").orDie),
       Method.GET / "ask.css" -> fresh(Handler.fromResource("public/ask.css").orDie),
+      Method.GET / "alerts.css" -> fresh(Handler.fromResource("public/alerts.css").orDie),
       Method.GET / "dashboard.js" -> Handler.fromFile(File(dashboardJs)).mapError { _ =>
         Response.notFound(s"$dashboardJs not found: run `sbt dashboard/fastLinkJS` first")
       }.map(_.addHeader(Header.CacheControl.NoCache))

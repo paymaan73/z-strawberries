@@ -48,6 +48,11 @@ z-strawberries node undrain n1              # cluster: n1 may lead projects agai
 z-strawberries node n1                      # cluster: is n1 draining, what it leads
 z-strawberries ask "Why did payments fail in the last hour?"   # the built-in assistant
                                             # (needs ANTHROPIC_API_KEY on the server; docs/ai.md)
+z-strawberries alerts                       # open incidents, alert rules, channels (docs/alerts.md)
+z-strawberries alerts channel save ops.json # add or change a channel from a JSON file
+z-strawberries alerts rule save rule.json   # add a rule (or change it: the file has its "id")
+z-strawberries alerts test ops-slack        # send a test message to a channel
+z-strawberries alerts ack 9b1c2d3e-...      # acknowledge an incident: no more messages
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c
@@ -75,5 +80,10 @@ watching all jobs (Ctrl+C to stop)
   `ZSTRAWBERRIES_API_KEY`. On the server itself the tool picks up the server's own API key,
   so `docker exec zs z-strawberries jobs` works as is.
 - `--project NAME` (or `ZSTRAWBERRIES_PROJECT`) picks the project.
+- `alerts` has `incidents [--all] [--limit N]`, `rules`, `rule save FILE`, `rule delete ID`,
+  `channels`, `channel save FILE`, `channel delete NAME`, `test NAME` and `ack ID`. The
+  files hold the JSON the API takes (see [alerts.md](alerts.md)); secrets come back masked,
+  and a masked value saved again keeps the stored secret. `alerts test` exits with 1 when
+  the receiver refused the message.
 - `z-strawberries help` prints the full reference, including projects, script workers,
   import, migrate, backup and topics.

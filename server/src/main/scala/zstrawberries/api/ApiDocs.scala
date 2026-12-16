@@ -77,6 +77,24 @@ object ApiDocs:
     ("/scripts/{script}/test", "post") -> Op("Scripts", "testScript", "Run a script once with a payload"),
     ("/races", "post")              -> Op("Workflows", "startRace", "Race two jobs"),
     ("/flows", "post")              -> Op("Workflows", "startFlow", "Start a flow (parent and children)")
+  ) ++ alertOps
+
+  private def alertOps: Map[(String, String), Op] = Map( // a def: used above, before init
+    ("/alerts", "get") -> Op("Alerts", "getAlerts", "Alert rules, channels and incidents"),
+    ("/alerts/incidents", "get") -> Op("Alerts", "listIncidents", "List incidents"),
+    ("/alerts/incidents/{incidentId}", "get") -> Op("Alerts", "getIncident", "Get an incident"),
+    ("/alerts/incidents/{incidentId}/ack", "post") ->
+      Op("Alerts", "ackIncident", "Acknowledge an incident"),
+    ("/alerts/rules", "post") -> Op("Alerts", "createAlertRule", "Add an alert rule"),
+    ("/alerts/rules/{ruleId}", "put") -> Op("Alerts", "updateAlertRule", "Change an alert rule"),
+    ("/alerts/rules/{ruleId}", "delete") ->
+      Op("Alerts", "deleteAlertRule", "Remove an alert rule"),
+    ("/alerts/channels/{channelName}", "put") ->
+      Op("Alerts", "saveAlertChannel", "Add or change a channel"),
+    ("/alerts/channels/{channelName}", "delete") ->
+      Op("Alerts", "deleteAlertChannel", "Remove a channel"),
+    ("/alerts/channels/{channelName}/test", "post") ->
+      Op("Alerts", "testAlertChannel", "Send a test message")
   )
 
   private val parameterText = Map(
@@ -94,7 +112,11 @@ object ApiDocs:
     "confirm" -> "The project's name again.",
     "script"  -> "The script worker's name (it is also the handler name jobs use).",
     "queueName" -> "The queue's name.",
-    "local"   -> "true: only this node's running jobs (no fan-out to the other cluster nodes)."
+    "local"   -> "true: only this node's running jobs (no fan-out to the other cluster nodes).",
+    "incidentId" -> "The incident's id.",
+    "ruleId" -> "The alert rule's id.",
+    "channelName" -> "The channel's name.",
+    "open" -> "true: only open incidents."
   )
 
   private val intro =
@@ -141,7 +163,12 @@ object ApiDocs:
     tag("Migration", "Copy waiting, scheduled, retrying and running jobs in from another job system that keeps them in Redis. A layout says where it keeps them; Sidekiq, Bull/BullMQ and Resque come with the server, and any other is written the same way. Redis is only read."),
     tag("Scripts", "Script workers: job handlers written in JavaScript, Python or Ruby from the dashboard, the command line or the API. A script reads the payload as JSON on stdin and writes progress, checkpoints and an error code as lines on stdout. Off unless the server runs with ZSTRAWBERRIES_SCRIPTS=on."),
     tag("Operations", "Quiet mode, for restarts and rolling updates: the server starts no new job and lets the running ones end. A stop signal (SIGTERM) does the same by itself, waits up to ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS for running jobs, then stops."),
-    tag("Backup", "Save the whole state (or one queue) as a file and bring it back exactly.")
+    tag("Backup", "Save the whole state (or one queue) as a file and bring it back exactly."),
+    tag("Alerts", "Alert rules (a job failed, a failure rate, a backlog, a stuck job, a " +
+      "paused queue, a cluster node or project in trouble), the channels that carry the " +
+      "messages (Slack, webhook, email, Microsoft Teams) and the incidents they open. One " +
+      "incident sends one message and one when it is resolved. Kept in the project's log; " +
+      "in a cluster the project's leader alone runs the rules.")
   )
 
   private def tag(name: String, text: String) =
@@ -193,7 +220,8 @@ object ApiDocs:
 
   /** The OpenAPI document as JSON, with everything above added. */
   lazy val json: Json = // lazy: built after every value below is ready
-    val generated = OpenAPIGen.fromEndpoints("z-strawberries API", version, Endpoints.all).toJson
+    val generated = OpenAPIGen.fromEndpoints("z-strawberries API", version,
+      Endpoints.all ++ zstrawberries.alerts.AlertEndpoints.all).toJson
     generated.fromJson[Json.Obj].fold(e => sys.error(s"openapi: $e"), enrich)
 
   def jsonText: String = json.toJsonPretty

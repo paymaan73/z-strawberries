@@ -20,8 +20,9 @@ object Protocol:
     * 2: 0.9.0: AiContextSaved (the assistant's business context) in the default project.
     * 3: 0.10.0: QueuePaused (pause and resume one queue) in project logs.
     * 4: unique jobs (the UniqueScope enum on a job) and the Stuck and Killed timeline events
-    *    in project logs. */
-  val version: Int = 4
+    *    in project logs.
+    * 5: AlertChanged (alert rules, channels and incidents) in project logs. */
+  val version: Int = 5
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -35,6 +36,9 @@ object Protocol:
   /** The version that brought unique jobs and the Stuck and Killed timeline events. Before
     * it, a unique enqueue answers 409 and those events are written as Log lines. */
   val uniqueAndStuck: Int = 4
+
+  /** The version that brought alert rules, channels and incidents into project logs. */
+  val alerts: Int = 5
 
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =

@@ -8,12 +8,14 @@ import zio.http.*
 import zio.metrics.connectors.MetricsConfig
 import zio.metrics.connectors.prometheus
 import zstrawberries.ai.{AiConfig, AiSetup, ContextStore}
+import zstrawberries.alerts.{AlertRoutes, Alerting}
 import zstrawberries.api.*
 import zstrawberries.cli.Cli
 import zstrawberries.cluster.*
 import zstrawberries.engine.*
 import zstrawberries.examples.*
-import zstrawberries.model.PausedQueue
+import zstrawberries.model.{ClusterOverview, PausedQueue}
+import zstrawberries.slack.{SlackConfig, SlackRoutes}
 import zstrawberries.store.LogStore
 
 object Main extends ZIOAppDefault:
@@ -31,10 +33,12 @@ object Main extends ZIOAppDefault:
   private val setup = DemoSetup.setup(config.baseUrl)
 
   // What every project serves: its jobs, queues, topics, backup, live events and console.
-  private def projectRoutes(name: String, engine: Engine): ProjectRoutes.Answer =
+  private def projectRoutes(alerting: Alerting)(name: String, engine: Engine)
+      : ProjectRoutes.Answer =
     WriteGate.guard(engine.store)(
       ProjectRoutes.answer(ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.events(engine) ++
-        LiveRoutes.console(self, config.apiKeys.headOption, name)))
+        LiveRoutes.console(self, config.apiKeys.headOption, name) ++
+        AlertRoutes.routes(engine, alerting)))
 
   // A stop signal (SIGTERM, Ctrl-C) does not cut running jobs off: the server goes quiet
   // (no new job starts), waits up to ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS for the running
@@ -92,13 +96,17 @@ object Main extends ZIOAppDefault:
       fake     <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
       monitor  <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
       stopping <- Ref.make(false)
+      alerting <- ZIO.service[Alerting]
       _        <- org
-      projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine, projectRoutes)
+      projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine,
+                    projectRoutes(alerting))
       paused    = pausedIn(projects.engines)
       busy      = BusyRoutes.routes(BusyRoutes.Local(Tools.singleNode, projects.engines, paused))
       node      = LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work, paused) ++ busy
-      ai       <- AiSetup.routes(AiConfig.fromEnv, projects, node, config.apiKeys.headOption,
-                    ContextStore.of(engine.store), ApiDocs.version)
+      parts    <- AiSetup.parts(AiConfig.fromEnv, projects, node, config.apiKeys.headOption,
+                    ContextStore.of(engine.store))
+      ai        = AiSetup.routesOf(parts, ApiDocs.version)
+      slack    <- SlackRoutes.make(SlackConfig.fromEnv(config.baseUrl), parts)
       locked    = ApiAuth.protect(config.apiKeys)(
                     ProjectRoutes.manage(projects) ++ LiveRoutes.metrics ++ node ++ ai ++
                       ProjectRoutes.dispatch(projects))
@@ -106,7 +114,8 @@ object Main extends ZIOAppDefault:
       _      <- warnIfOpen
       ready     = stopping.get.map(s => Readiness("single", zstrawberries.cluster.Protocol.version, !s,
                     if s then "stopping" else "ready", stopping = s))
-      _      <- Server.serve(locked ++ localRoutes(fake) ++ HealthRoutes.routes(ready))
+      // The Slack app's routes are public: Slack signs its requests instead (docs/slack.md).
+      _      <- Server.serve(locked ++ slack ++ localRoutes(fake) ++ HealthRoutes.routes(ready))
                   .onInterrupt(stopping.set(true) *> stopGently(tools.work))
     yield ()
 
@@ -119,11 +128,13 @@ object Main extends ZIOAppDefault:
       cluster  <- ZIO.fromEither(ClusterConfig.parse(nodeId, members)).mapError(IllegalArgumentException(_))
       server   <- ClusterServer.make(cluster, config.dataDir, config.keepFinished)
       tools    <- ZIO.service[Tools]
+      alerting <- ZIO.service[Alerting]
       fake     <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
       projects <- ClusterProjects.make(config.org, config.orgTitle, server, setup, tools, config.batchSize,
                     config.store.batchWait,
                     (name, member) => ClusterRoutes.project(name, member,
-                      LiveRoutes.console(self, config.apiKeys.headOption, name)),
+                      LiveRoutes.console(self, config.apiKeys.headOption, name),
+                      AlertRoutes.routes(_, alerting)),
                     ClusterSettings(lease = Duration.fromMillis(config.leaderLeaseMs.toLong),
                       handoverWait = timeout, rebalance = config.rebalance))
       client   <- ZIO.service[Client]
@@ -143,8 +154,13 @@ object Main extends ZIOAppDefault:
       status    = ClusterRoutes.status(projects, control, extras)
       node      = LiveRoutes.system(monitor) ++ quiet ++ status ++ busy
       overview  = ClusterRoutes.overview(projects, control, extras, client, key)
-      ai       <- AiSetup.routes(AiConfig.fromEnv, projects, node, key,
-                    ClusterContext.store(projects, client, key), ApiDocs.version)
+      // The cluster alert rules (node not ready, project without leader) see this view.
+      _        <- alerting.useCluster(clusterView(overview),
+                    () => server.registry.current.clusterVersion)
+      parts    <- AiSetup.parts(AiConfig.fromEnv, projects, node, key,
+                    ClusterContext.store(projects, client, key))
+      ai        = AiSetup.routesOf(parts, ApiDocs.version)
+      slack    <- SlackRoutes.make(SlackConfig.fromEnv(config.baseUrl), parts)
       locked    = ApiAuth.protect(config.apiKeys)(
                     ClusterRoutes.manage(projects) ++ node ++ overview ++
                       ClusterRoutes.drain(projects, control) ++ LiveRoutes.metrics ++ ai ++
@@ -155,10 +171,17 @@ object Main extends ZIOAppDefault:
       // The stop handler wraps the race, not the server inside it: a race does not wait for
       // its interrupted sides, so a handler in there would still be handing over projects
       // while the Raft server is already being closed.
-      _        <- Server.serve(locked ++ localRoutes(fake) ++ HealthRoutes.routes(control.readiness))
+      _        <- Server.serve(locked ++ slack ++ localRoutes(fake) ++
+                    HealthRoutes.routes(control.readiness))
                     .raceFirst(refuseIfTooOld(server))
                     .onInterrupt(stopNode(control, tools.work))
     yield ()
+
+  // GET /cluster/overview, asked in-process (it asks the other nodes itself).
+  private def clusterView(overview: Routes[Any, Response]): UIO[Option[ClusterOverview]] =
+    ZIO.scoped(overview.runZIO(Request.get(URL.root / "cluster" / "overview"))
+      .flatMap(_.body.asString.orElseSucceed(""))
+      .map(text => zio.json.DecoderOps(text).fromJson[ClusterOverview].toOption))
 
   // A node older than the cluster must not run: it would not understand everything in the
   // logs (see cluster/Protocol). No engine starts on it meanwhile.
@@ -169,14 +192,14 @@ object Main extends ZIOAppDefault:
     }
 
   private val common =
-    ZLayer.make[Server & Client & AppDb & Tools & prometheus.PrometheusPublisher](
+    ZLayer.make[Server & Client & AppDb & Tools & Alerting & prometheus.PrometheusPublisher](
       // On stop, open requests get 2 s (not 10) to finish: API calls are short, and the
       // live event streams never end by themselves, so dashboards see the stop at once.
       Server.defaultWith(_.port(config.port).gracefulShutdownTimeout(2.seconds)
         .disableRequestStreaming(config.maxBodyMb * 1024 * 1024)), // whole bodies, up to the limit
       Client.default,
       AppDb.layer,
-      Tools.layer(config.baseUrl, config.scripts),
+      Alerting.withTools(config.baseUrl, config.scripts), // Tools that start alerting on engines
       prometheus.publisherLayer,
       prometheus.prometheusLayer,
       ZLayer.succeed(MetricsConfig(1.second))

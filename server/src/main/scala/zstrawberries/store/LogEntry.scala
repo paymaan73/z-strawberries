@@ -22,6 +22,8 @@ enum LogEntry derives JsonCodec:
   // A queue paused (no job starts) or resumed, kept in the project's own log so a restart or
   // a new leader keeps it. Written only from cluster version 3 (see cluster/Protocol).
   case QueuePaused(queue: String, paused: Boolean, at: Long)
+  // Alert rules, channels and incidents (docs/alerts.md). From cluster version 5.
+  case AlertChanged(change: zstrawberries.alerts.AlertChange)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -40,6 +42,7 @@ object LogEntry:
     case QueuePaused(q, on, at) =>
       val paused = if on then state.pausedQueues.updated(q, at) else state.pausedQueues - q
       state.copy(pausedQueues = paused)
+    case AlertChanged(c) => state.copy(alerts = state.alerts.applied(c))
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
@@ -50,4 +53,5 @@ object LogEntry:
     val scripts = state.scripts.valuesIterator.map(ScriptSaved(_))
     val context = state.aiContext.iterator.map(AiContextSaved(_))
     val paused  = state.pausedQueues.iterator.map((q, at) => QueuePaused(q, paused = true, at))
-    topics ++ scripts ++ context ++ paused ++ jobs ++ events ++ effects
+    val alerts  = state.alerts.changes.map(AlertChanged(_))
+    topics ++ scripts ++ context ++ paused ++ alerts ++ jobs ++ events ++ effects
