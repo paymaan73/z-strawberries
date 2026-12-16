@@ -16,6 +16,7 @@ final case class AppConfig(
     maxBodyMb: Int,         // the largest request body, for example a backup to restore
     nodeId: Option[String], // cluster mode: this node's id
     cluster: Option[String], // cluster mode: id=host:raftPort:httpPort,...
+    leaderLeaseMs: Int,      // cluster mode: a leader runs jobs only while the majority confirms it
     org: String,             // the organization this server belongs to (fixed at build or start)
     orgTitle: String,
     scripts: zstrawberries.engine.ScriptConfig // script workers: on or off, and the program per language
@@ -57,6 +58,7 @@ object AppConfig:
     maxBodyMb = env("ZSTRAWBERRIES_MAX_BODY_MB", "256").toInt,
     nodeId = sys.env.get("ZSTRAWBERRIES_NODE_ID").filter(_.nonEmpty),
     cluster = sys.env.get("ZSTRAWBERRIES_CLUSTER").filter(_.nonEmpty),
+    leaderLeaseMs = env("ZSTRAWBERRIES_LEADER_LEASE_MS", "5000").toInt,
     org = env("ZSTRAWBERRIES_ORG", "default").trim,
     orgTitle = sys.env.get("ZSTRAWBERRIES_ORG_TITLE").map(_.trim).filter(_.nonEmpty)
       .getOrElse(env("ZSTRAWBERRIES_ORG", "default").trim),
