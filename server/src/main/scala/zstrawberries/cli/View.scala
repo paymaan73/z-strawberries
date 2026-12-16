@@ -22,7 +22,9 @@ object View:
           q.counts.toList.sortBy(_._1).map((s, n) => s"$s $n").mkString(", "))
       }
     )
-    val notes = list.flatMap(q => q.saturation.flatMap(_.hint).map(h => s"${q.config.name}: $h"))
+    val notes = list.flatMap(q => q.saturation.flatMap(_.hint).map(h => s"${q.config.name}: $h")) ++
+      list.filter(_.stuck > 0)
+        .map(q => s"${q.config.name}: ${count(q.stuck, "stuck job")} (see busy)")
     if notes.isEmpty then table else table + "\n\nhints:\n" + notes.map("  " + _).mkString("\n")
 
   /** "3 waiting, 1 running" */
@@ -50,8 +52,12 @@ object View:
         r.jobs.map(j => List(j.id.take(8), j.project, j.queue, j.handler, j.node, date(j.startedAt),
           took(j.runningMillis), s"${j.attempt}/${j.maxAttempts}", s"${j.cpuMillis} ms",
           mb(j.memoryBytes),
-          j.activity.map(_.take(50)).getOrElse("-"))))
-    (List(head) ++ missing ++ paused.toList ++ List("", table)).mkString("\n")
+          (if j.stuck then s"STUCK, idle ${took(j.idleSeconds * 1000)}: " else "") +
+            j.activity.map(_.take(50)).getOrElse("-"))))
+    val stuck = Option.when(r.jobs.exists(_.stuck))(
+      s"${count(r.jobs.count(_.stuck), "job")} stuck (no activity for longer than its limit): " +
+        "stop it, or `z-strawberries kill ID` if it does not respond")
+    (List(head) ++ missing ++ paused.toList ++ stuck.toList ++ List("", table)).mkString("\n")
 
   def org(o: OrgInfo): String =
     val where = if o.cluster then "cluster" else "single server"
@@ -75,19 +81,20 @@ object View:
     ).map((k, v) => s"${k.padTo(12, ' ')}$v").mkString("\n")
     val queues = render(
       List("QUEUE", "LANES", "LIMIT", "WHEN FULL", "ATTEMPTS", "BACKOFF", "TIMEOUT", "KEY FIELD", "RATE",
-        "MAX PAYLOAD", "MEMORY"),
+        "MAX PAYLOAD", "MEMORY", "RUNTIME", "STUCK AFTER"),
       p.queues.map(q => List(q.name, q.partitions.toString, q.capacity.fold("unbounded")(_.toString),
         q.strategy.toString, q.maxAttempts.toString, s"${q.backoffMillis} ms", s"${q.timeoutSeconds} s",
         q.keyField.getOrElse("-"), q.rateLimit.fold("-")(_.describe), q.maxPayloadKb.fold("-")(kb => s"$kb KB"),
-        q.memoryMb.fold("-")(mb => s"$mb MB")))
+        q.memoryMb.fold("-")(mb => s"$mb MB"), q.maxRuntimeSeconds.fold("-")(s => s"$s s"),
+        q.stuckAfterSeconds.fold("-")(s => s"$s s")))
     )
     s"$head\n\n$queues"
 
   def jobs(list: List[Job]): String =
     render(
-      List("ID", "QUEUE", "HANDLER", "STATUS", "PROGRESS", "KEY", "UPDATED"),
-      list.map(j => List(short(j.id), j.queue, j.handler, j.status.toString, progress(j),
-        j.key.getOrElse("-"), date(j.updatedAt)))
+      List("ID", "QUEUE", "HANDLER", "STATUS", "PRIORITY", "PROGRESS", "KEY", "UPDATED"),
+      list.map(j => List(short(j.id), j.queue, j.handler, j.status.toString, j.priority.toString,
+        progress(j), j.key.getOrElse("-"), date(j.updatedAt)))
     )
 
   def job(d: JobDetails): String =
@@ -99,7 +106,11 @@ object View:
       "status"   -> j.status.toString,
       "progress" -> progress(j),
       "attempts" -> j.attempts.toString,
+      "priority" -> Priority.describe(j.priority),
       "key"      -> j.key.getOrElse("-"),
+      "unique"   -> j.unique.fold("-")(u => s"${u.key} (held ${u.describe})"),
+      "runtime"  -> j.maxRuntimeSeconds.fold("-")(s => s"at most $s s over all attempts"),
+      "stuck"    -> j.stuckAfterSeconds.fold("-")(s => s"after $s s without activity"),
       "payload"  -> j.payload.toList.sortBy(_._1).map((k, v) => s"$k=$v").mkString(" "),
       "parent"   -> j.parentId.getOrElse("-"),
       "schedule" -> when(j),

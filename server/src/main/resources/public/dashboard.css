@@ -228,6 +228,9 @@ a.tile:hover, a.card:hover { box-shadow: 0 4px 14px rgba(212, 47, 71, 0.12); tra
 
 .form { max-width: 720px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+/* A unique key and how long it is held, side by side. */
+.unique-field { display: flex; gap: 8px; }
+.unique-field input { flex: 1; min-width: 0; }
 .kv-editor { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .kv-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; width: 100%; align-items: center; }
 .kv-row input { min-width: 0; }
@@ -885,12 +888,19 @@ td.nowrap, td .kind-tag { white-space: nowrap; overflow-wrap: normal; }
 }
 
 /* Busy: what runs now. Actions stay on one line; the newest timeline line is cut short. */
-.busy-tiles { grid-template-columns: repeat(4, 1fr); }
+.busy-tiles { grid-template-columns: repeat(5, 1fr); }
 .busy-tiles .tile { border-left-color: var(--line); }
 .busy-table .busy-activity { max-width: 280px; }
 .busy-table .busy-actions { white-space: nowrap; }
 .busy-table .busy-actions .button + .button { margin-left: 6px; }
 .quiet-pill { margin-left: 6px; }
+/* A stuck job: its row is tinted and a red pill says how long it has been idle. */
+.busy-table tr.stuck-row td { background: #FFF4F5; }
+.stuck-pill { margin-left: 6px; background: #FCE3E7; color: var(--red-dark); font-weight: 600; }
+/* Priorities other than the usual 5: higher ones stand out, lower ones are quiet. */
+.pill.priority-high { background: #FCE3E7; color: var(--red-dark); padding: 0 8px;
+  font-weight: 600; }
+.pill.priority-low { background: #EEF0F4; color: var(--muted); padding: 0 8px; }
 .paused-notice ul { margin: 8px 0 0; padding-left: 18px; }
 .paused-notice li { margin: 4px 0; }
 .paused-notice li .button { margin-left: 6px; }

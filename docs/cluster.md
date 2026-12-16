@@ -36,7 +36,14 @@ Groups of one node:
 - **one group per project**: the project's jobs, timelines, side effects and topics.
 
 All groups share one Raft port per node. A project's queues change without a restart: its
-leader stops the engine and starts it with the new queues.
+leader applies the new queues to the running engine (new queues get workers, changed ones
+their new settings, removed ones let their workers end after their job); running jobs go
+on. See [Live queue changes](api.md#live-queue-changes).
+
+Unique jobs are decided by the project's leader against the project's replicated jobs:
+one enqueue of a key at a time, and the key is saved with the job, so a new leader after a
+failover sees it held. An enqueue on a follower is forwarded to the leader, as every
+enqueue.
 
 ## What you get
 
@@ -188,7 +195,8 @@ answer. Give every node its own persistent volume.
   in `/cluster`) when every node reports that version in `/readyz`. Until then the new
   features wait (from 0.7.0 to 0.8.0: no lease release marker, so a new leader waits the
   lease; no rebalancing; until every node runs 0.10.0, cluster version 3, pausing a queue
-  answers 409). A node older than the cluster version refuses to start. A node that
+  answers 409; until every node knows cluster version 4, a unique enqueue answers 409 and
+  the `Stuck` and `Killed` timeline events are written as `Log` lines). A node older than the cluster version refuses to start. A node that
   meets a change it can not read skips only that change, logs a warning and counts it in
   `unreadableEntries`.
 - **Changing the member list** (adding or replacing nodes) needs a restart of all nodes with

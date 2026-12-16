@@ -35,6 +35,15 @@ type Job struct {
 	Checkpoints    map[string]string `json:"checkpoints"` // saved steps; a retry starts after them
 	IdempotencyKey *string           `json:"idempotencyKey"`
 	Retry          []RetryRule       `json:"retry"`
+	Priority       int               `json:"priority"` // 0 to 9
+	// Unique is the job's unique key and how long it holds it, if it has one.
+	Unique *struct {
+		Key           string `json:"key"`
+		Scope         string `json:"scope"`
+		WindowSeconds *int64 `json:"windowSeconds"`
+	} `json:"unique"`
+	MaxRuntimeSeconds *int64 `json:"maxRuntimeSeconds"`
+	StuckAfterSeconds *int64 `json:"stuckAfterSeconds"`
 }
 
 // RetryRule says what happens when an attempt fails with Error (a code, or "*"):
@@ -96,6 +105,24 @@ type EnqueueRequest struct {
 	// The same IdempotencyKey again returns the same job; nothing new is enqueued.
 	IdempotencyKey string      `json:"idempotencyKey,omitempty"`
 	Retry          []RetryRule `json:"retry,omitempty"` // before the queue's own rules
+	// 0 to 9, higher starts first; nil is the default, 5.
+	Priority *int `json:"priority,omitempty"`
+	// No second job with this key while this one holds it; a taken key is a 409 (see
+	// IsConflict) whose Error.JobID names the holder.
+	UniqueKey         string         `json:"uniqueKey,omitempty"`
+	Unique            *UniqueOptions `json:"unique,omitempty"`
+	MaxRuntimeSeconds int64          `json:"maxRuntimeSeconds,omitempty"` // all attempts together
+	StuckAfterSeconds int64          `json:"stuckAfterSeconds,omitempty"` // no activity this long
+}
+
+// UniqueOptions say how long a unique key is held (Scope "Queued", "Active" or "Window"
+// with WindowSeconds), build it from payload Fields, and what a taken key does
+// (OnConflict "Reject" or "ReturnExisting").
+type UniqueOptions struct {
+	Fields        []string `json:"fields,omitempty"`
+	Scope         string   `json:"scope,omitempty"`
+	WindowSeconds int64    `json:"windowSeconds,omitempty"`
+	OnConflict    string   `json:"onConflict,omitempty"`
 }
 
 // RescheduleRequest is a new time for a scheduled job: one of DelaySeconds (0 is not
@@ -113,6 +140,7 @@ type RescheduleRequest struct {
 type Error struct {
 	Status  int
 	Message string
+	JobID   string // a 409 for a unique key: the job that holds it
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Message) }
@@ -193,6 +221,13 @@ func (c *Client) Jobs(ctx context.Context, queue, status string, limit int) ([]J
 func (c *Client) Stop(ctx context.Context, id string) (*Job, error) {
 	var job Job
 	return &job, c.do(ctx, http.MethodPost, "/jobs/"+id+"/stop", nil, &job)
+}
+
+// Kill force kills a running job that does not respond: Failed (code killed) at once, not
+// run again; a side effect it had started may still finish.
+func (c *Client) Kill(ctx context.Context, id string) (*Job, error) {
+	var job Job
+	return &job, c.do(ctx, http.MethodPost, "/jobs/"+id+"/kill", nil, &job)
 }
 
 // Interrupt interrupts a running job and keeps its side effects.
@@ -311,9 +346,10 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if res.StatusCode >= 300 {
 		var e struct {
 			Message string `json:"message"`
+			JobID   string `json:"jobId"`
 		}
 		_ = json.NewDecoder(res.Body).Decode(&e)
-		return &Error{Status: res.StatusCode, Message: e.Message}
+		return &Error{Status: res.StatusCode, Message: e.Message, JobID: e.JobID}
 	}
 	if out == nil {
 		return nil

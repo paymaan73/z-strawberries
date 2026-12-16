@@ -17,8 +17,8 @@ final class Races(
   /** Stores both jobs, starts the race in the background and answers at once. */
   def start(req: RaceRequest): IO[ApiError, RaceResponse] =
     for
-      a <- jobs.build(req.a)
-      b <- jobs.build(req.b)
+      a <- jobs.buildPart(req.a)
+      b <- jobs.buildPart(req.b)
       _ <- store.save(a).orDie *> recorder.event(a.id, EventKind.Enqueued, s"races ${b.id}")
       _ <- store.save(b).orDie *> recorder.event(b.id, EventKind.Enqueued, s"races ${a.id}")
       _ <- race(a, b).forkDaemon

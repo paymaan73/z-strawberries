@@ -32,6 +32,18 @@ object TestKit:
   def engine(setup: Setup): ZIO[Scope, Throwable, Engine] =
     InMemoryStore.make().flatMap(store => engine(setup, store))
 
+  /** An engine that sees the cluster at this protocol version (a single server sees all). */
+  def engineAt(setup: Setup, version: Int, store: Option[JobStore] = None)
+      : ZIO[Scope, Throwable, Engine] =
+    for
+      calls <- Ref.make(Vector.empty[String])
+      name  <- Random.nextUUID
+      db    <- AppDb.make(s"test-$name")
+      tools  = Tools(FakeHttp(calls), db, "http://fake", clusterVersion = () => version)
+      st    <- store.fold(InMemoryStore.make().map(s => s: JobStore))(ZIO.succeed(_))
+      eng   <- Engine.make(setup).provideSome[Scope](ZLayer.succeed(st), ZLayer.succeed(tools))
+    yield eng
+
   /** Waits (real time, max 10 s) until the job matches. Works with TestClock too. */
   def waitFor(engine: Engine, id: String)(ok: Job => Boolean): Task[Job] =
     engine.store.get(id).flatMap {

@@ -198,6 +198,11 @@ final class AiTools(system: JobSystem, val write: Boolean):
             "payload" -> payload(j.payload, 30, 300),
             "progress" -> (if j.progress > 0 then num(j.progress.toLong) else Json.Null),
             "timeZone" -> opt(j.timeZone),
+            "priority" -> str(Priority.describe(j.priority)),
+            "uniqueKey" -> opt(j.unique.map(u => cut(u.key, 300))),
+            "uniqueHeld" -> opt(j.unique.map(_.describe)),
+            "maxRuntimeSeconds" -> j.maxRuntimeSeconds.fold(Json.Null)(num(_)),
+            "stuckAfterSeconds" -> j.stuckAfterSeconds.fold(Json.Null)(num(_)),
             "savedSteps" -> strs(j.checkpoints.keys.toList.sorted.take(30)),
             "usage" -> j.usage.fold(Json.Null)(u =>
               obj(
@@ -401,20 +406,28 @@ final class AiTools(system: JobSystem, val write: Boolean):
           "lastActivity" -> opt(j.activity.map(cut(_, 160))),
           "lastActivityAt" -> time(j.activityAt),
           "cpuMillis" -> num(j.cpuMillis),
-          "memoryMb" -> num(j.memoryBytes / (1024L * 1024L))
+          "memoryMb" -> num(j.memoryBytes / (1024L * 1024L)),
+          "priority" -> num(j.priority.toLong),
+          "idleSeconds" -> num(j.idleSeconds),
+          "stuck" -> bool(j.stuck),
+          "stuckAfterSeconds" -> j.stuckAfterSeconds.fold(Json.Null)(num(_)),
+          "maxRuntimeSeconds" -> j.maxRuntimeSeconds.fold(Json.Null)(num(_))
         ))
       val missing = r.nodes.filterNot(_.answered).map(n => obj(
         "node" -> str(n.node), "reason" -> opt(n.message)))
       ToolOutcome(
         obj(
           "running" -> num(r.jobs.size.toLong),
+          "stuck" -> num(r.jobs.count(_.stuck).toLong),
           "jobs" -> arr(rows),
           "pausedQueues" -> strs(r.pausedQueues.map(p => s"${p.project}/${p.queue}")),
           "partial" -> bool(r.partial),
           "nodesNotAnswering" -> arr(missing),
           "note" -> str(untrusted)
         ),
-        s"${r.jobs.size} running" + (if r.partial then " (some nodes did not answer)" else ""))
+        s"${r.jobs.size} running" +
+          (if r.jobs.exists(_.stuck) then s", ${r.jobs.count(_.stuck)} stuck" else "") +
+          (if r.partial then " (some nodes did not answer)" else ""))
     }
 
   private def batches(project: String, limit: Int): ZIO[Client, String, ToolOutcome] =

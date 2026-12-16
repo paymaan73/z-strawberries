@@ -46,6 +46,22 @@ subclasses of `ZsError` with `status` and `serverMessage`); in Go, `zs.IsUnautho
 `IsNotFound`, `IsConflict` and `IsRejected`. Each client folder has a runnable example
 (`example.rb`, `example.py`, `example.mjs`, `example/main.go`).
 
+Every client's enqueue takes the job's `priority` (0 to 9, higher starts first), a unique
+key (`unique_key` / `uniqueKey` / `UniqueKey`, or `unique` with `fields`, `scope` and
+`onConflict`; see [Unique jobs](api.md#unique-jobs)) and the limits `max_runtime_seconds`
+and `stuck_after_seconds` (`maxRuntimeSeconds`, `stuckAfterSeconds`; Go
+`MaxRuntimeSeconds`, `StuckAfterSeconds`). A unique key another job holds is a `Conflict`
+that names the holder: `job_id` in Ruby and Python, `jobId` in Node.js, `Error.JobID` in
+Go. `kill(id)` (`Kill` in Go) force kills a running job that does not respond.
+
+```python
+try:
+    zs.enqueue("reports", "send_report", {"user": "7"}, priority=7,
+               unique={"fields": ["user"]})      # one report per user at a time
+except Conflict as e:
+    print("already queued or running:", e.job_id)
+```
+
 <details>
 <summary>Node.js example and methods</summary>
 

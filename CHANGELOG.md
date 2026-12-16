@@ -6,6 +6,56 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Unique jobs: `uniqueKey`, or `unique.fields` to build the key from the handler and
+  payload fields, with a scope (`Queued`: while it waits, `Active`: until it ended,
+  `Window`: for `windowSeconds`) and `onConflict` (`Reject`: 409 with the holder's `jobId`,
+  `ReturnExisting`: the holder). The key is saved with the job, so it holds after a restart
+  and on a new cluster leader, which decides it against the replicated jobs. Recurring
+  runs skip while the last run holds the key; bulk rows with a taken key count as
+  existing; running an ended job again is a 409 while another job holds its key. The job
+  page shows the key; `z-strawberries enqueue --unique KEY | --unique-fields F,G
+  [--unique-scope] [--unique-window] [--on-conflict]`.
+- Job priority 0 to 9 (`low` 0, `normal` 5, `high` 7, `critical` 9) inside a queue: higher
+  starts first, arrival order within a priority, and aging (queue `agingSeconds`, default
+  60, one level per wait) so a low job is never starved. `GET /jobs?priority=`, a Priority
+  column and filter on the Jobs page, `--priority` on `enqueue` and `jobs`.
+- Stuck jobs: `stuckAfterSeconds` (queue or job) marks a running job with no timeline line
+  and no heartbeat (`ctx.heartbeat`; a script's output lines count) for that long: a
+  `Stuck` event, `stuck` and `idleSeconds` in `GET /busy`, a stuck count per queue, the
+  metrics `zstrawberries_jobs_stuck` and `_stuck_total`, and a mark on the Busy page and
+  queue cards. It is only marked, never stopped.
+- Runtime limit over all attempts (`maxRuntimeSeconds`, queue or job): a job past it fails
+  with the code `runtime_limit` and is not retried.
+- Force kill: `POST /jobs/{id}/kill`, `z-strawberries kill ID` and a Kill button on the Busy
+  and job pages end a running job at once as `Failed` (code `killed`), not run again,
+  without waiting for a handler that ignores interruption. A stop, interrupt, timeout or
+  runtime limit the handler ignores for `killAfterSeconds` (queue, default 30) becomes a
+  kill. A `Killed` event warns that a side effect it had started may still finish; metrics
+  `zstrawberries_jobs_killed_total{code}` and `zstrawberries_zombie_fibers`.
+- `z-strawberries queue update NAME [options]` changes only the options given. The queue
+  editor on the Projects page takes the runtime and stuck limits.
+- The `busy_jobs` and `get_job` assistant and MCP tools show stuck jobs, idle time,
+  priority, unique key and limits. The clients take the new enqueue fields, give a 409's
+  holder (`job_id`, `jobId`, `JobID`) and have `kill`.
+
+### Changed
+- A project's queue changes (settings, new and removed queues) apply in the running
+  engine: no restart, no running job interrupted, waiting jobs keep their place. A queue
+  removed while paused and added again with the same name is no longer paused, and an
+  engine that starts forgets pauses of queues it does not have. Removing a queue with
+  unfinished jobs is still refused with 409.
+- A queue's workers take from one shared list instead of one lane each: a free worker
+  takes the best job whose key is not busy, so one slow key no longer holds up other keys
+  that hashed to its lane. Jobs of one key still run one at a time and in order. `capacity`
+  now limits the waiting jobs of the whole queue (before: of each lane); `lanes` in
+  `GET /queues` counts waiting jobs per worker as before.
+- Cluster protocol version 4: unique jobs and the `Stuck` and `Killed` events are written
+  once every node runs it; until then a unique enqueue is a 409 and the events are `Log`
+  lines.
+- A stop or interrupt of a job that does not respond now ends after `killAfterSeconds`
+  (force kill) instead of waiting for the handler forever.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added
