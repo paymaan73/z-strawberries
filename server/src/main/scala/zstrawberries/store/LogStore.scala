@@ -52,6 +52,10 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
   def deleteScript(name: String): Task[Unit] =
     change(memory.deleteScript(name).orDie, ScriptDeleted(name)).flatMap(_.await)
 
+  def aiContext: UIO[Option[AssistantContext]] = memory.aiContext
+  def saveAiContext(c: AssistantContext): Task[Unit] =
+    change(memory.saveAiContext(c).orDie, AiContextSaved(c)).flatMap(_.await)
+
 object LogStore:
   /** Replays the files in the data dir, then starts the batch writer. */
   def make(config: LogStoreConfig): ZIO[Scope, Throwable, LogStore] =

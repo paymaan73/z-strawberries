@@ -47,6 +47,12 @@ trait JobStore:
 
   def deleteScript(name: String): Task[Unit]
 
+  /** The assistant's business context, if one was saved (docs/ai.md). */
+  def aiContext: UIO[Option[AssistantContext]]
+
+  /** Saves it and waits until it is stored; empty text removes it. */
+  def saveAiContext(context: AssistantContext): Task[Unit]
+
   /** True when the write line is full and new jobs would wait in memory for the disk. Only
     * the log store has such a line; the others are never full. */
   def writesFull: Boolean = false
