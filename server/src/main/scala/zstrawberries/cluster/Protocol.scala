@@ -21,8 +21,9 @@ object Protocol:
     * 3: 0.10.0: QueuePaused (pause and resume one queue) in project logs.
     * 4: 0.11.0: unique jobs (the UniqueScope enum on a job) and the Stuck and Killed timeline
     *    events in project logs.
-    * 5: 0.11.0: AlertChanged (alert rules, channels and incidents) in project logs. */
-  val version: Int = 5
+    * 5: 0.11.0: AlertChanged (alert rules, channels and incidents) in project logs.
+    * 6: Security (API keys, SSO users, settings, the audit log) in the meta group. */
+  val version: Int = 6
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -39,6 +40,9 @@ object Protocol:
 
   /** The version that brought alert rules, channels and incidents into project logs. */
   val alerts: Int = 5
+
+  /** The version that brought access control and the audit log into the meta group. */
+  val security: Int = 6
 
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =

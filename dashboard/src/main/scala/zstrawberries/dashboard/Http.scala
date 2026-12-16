@@ -12,6 +12,15 @@ type Reply[A] = Either[String, A]
 object Http:
   private val jsonHeader = "Content-Type" -> "application/json"
 
+  // After an SSO sign-in every change carries the session's CSRF token (from the zs_csrf
+  // cookie); the server refuses changes without it.
+  private def csrf: Seq[(String, String)] =
+    dom.document.cookie.split(';').map(_.trim).collectFirst {
+      case c if c.startsWith("zs_csrf=") => "X-CSRF-Token" -> c.drop("zs_csrf=".length)
+    }.toSeq
+
+  private def writeHeaders: Seq[(String, String)] = jsonHeader +: csrf
+
   def get[A: JsonDecoder](url: String): EventStream[Reply[A]] =
     FetchStream.raw.get(url).flatMapSwitch(read[A]).recover(networkError)
 
@@ -25,15 +34,15 @@ object Http:
     }.recover(networkError)
 
   def post[A: JsonDecoder](url: String, body: String): EventStream[Reply[A]] =
-    FetchStream.raw.post(url, _.body(body), _.headers(jsonHeader))
+    FetchStream.raw.post(url, _.body(body), _.headers(writeHeaders*))
       .flatMapSwitch(read[A]).recover(networkError)
 
   def put[A: JsonDecoder](url: String, body: String): EventStream[Reply[A]] =
-    FetchStream.raw(_.PUT, url, _.body(body), _.headers(jsonHeader))
+    FetchStream.raw(_.PUT, url, _.body(body), _.headers(writeHeaders*))
       .flatMapSwitch(read[A]).recover(networkError)
 
   def delete[A: JsonDecoder](url: String): EventStream[Reply[A]] =
-    FetchStream.raw(_.DELETE, url).flatMapSwitch(read[A]).recover(networkError)
+    FetchStream.raw(_.DELETE, url, _.headers(csrf*)).flatMapSwitch(read[A]).recover(networkError)
 
   // FetchStream.raw gives us the whole Response, so we can look at the status code.
   // A 2xx answer is decoded as A; any other answer becomes its error message.

@@ -22,9 +22,16 @@ final class RegistryMachine extends BaseStateMachine:
   private val state   = AtomicReference(Saved(Nil))
   private val log     = org.slf4j.LoggerFactory.getLogger(classOf[RegistryMachine])
   private val unreadable = AtomicLong(0)
+  private val secured = AtomicReference(zstrawberries.security.SecurityState.empty)
 
   /** The projects (and the cluster version) after the last applied change. */
   def current: Saved = state.get
+
+  /** Keys, users, settings and the audit log (protocol 6), after the last applied change. */
+  def security: zstrawberries.security.SecurityState = secured.get
+
+  /** The index of the last change applied on this node. */
+  def appliedIndex: Long = Option(getLastAppliedTermIndex).fold(-1L)(_.getIndex)
 
   /** Changes skipped because this build could not read them (since this process started). */
   def unreadableEntries: Long = unreadable.get
@@ -41,6 +48,8 @@ final class RegistryMachine extends BaseStateMachine:
   override def applyTransaction(trx: TransactionContext): CompletableFuture[Message] =
     val entry = trx.getLogEntry
     entry.getStateMachineLogEntry.getLogData.toStringUtf8.fromJson[Change] match
+      case Right(Change.Security(c)) =>
+        secured.updateAndGet(s => zstrawberries.security.SecurityState.applyChange(s, c))
       case Right(change) => state.updateAndGet(s => applyTo(s, change))
       case Left(error)   =>
         // A change from a newer node (a newer protocol version). Writers only use new kinds
@@ -57,15 +66,18 @@ final class RegistryMachine extends BaseStateMachine:
     if last == null then -1L
     else
       val file = storage.getSnapshotFile(last.getTerm, last.getIndex)
-      Files.writeString(file.toPath, state.get.toJson, UTF_8)
+      Files.writeString(file.toPath, ClusterSecurity.snapshot(state.get, secured.get), UTF_8)
       val md5 = MD5FileUtil.computeAndSaveMd5ForFile(file)
       storage.updateLatestSnapshot(SingleFileSnapshotInfo(FileInfo(file.toPath, md5), last))
       last.getIndex
 
   private def load(snapshot: SingleFileSnapshotInfo): Unit =
     if snapshot != null then
-      Files.readString(snapshot.getFile.getPath, UTF_8).fromJson[Saved] match
-        case Right(saved) => state.set(saved)
+      val text = Files.readString(snapshot.getFile.getPath, UTF_8)
+      text.fromJson[Saved] match
+        case Right(saved) =>
+          state.set(saved)
+          secured.set(ClusterSecurity.fromSnapshot(text))
         case Left(error) =>
           unreadable.incrementAndGet()
           Metrics.unreadable("meta", 1)
@@ -80,6 +92,9 @@ object RegistryMachine:
     // Every node runs at least this protocol version (see Protocol). Never lowered.
     // New in protocol 1; written only after every node reported version 1 or higher.
     case SetClusterVersion(version: Int)
+    // Access control and audit (see security/). New in protocol 6; written only after every
+    // node reported version 6 or higher.
+    case Security(change: zstrawberries.security.SecurityChange)
 
   def applyTo(saved: Saved, change: Change): Saved = change match
     case Change.Put(p) =>
@@ -87,3 +102,4 @@ object RegistryMachine:
       else saved.copy(projects = saved.projects :+ p)
     case Change.Remove(name) => saved.copy(projects = saved.projects.filterNot(_.name == name))
     case Change.SetClusterVersion(v) => saved.copy(clusterVersion = saved.clusterVersion max v)
+    case Change.Security(_)          => saved // kept beside the project list
