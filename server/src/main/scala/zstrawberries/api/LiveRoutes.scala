@@ -28,9 +28,17 @@ object LiveRoutes:
   def system(monitor: SystemMonitor): Routes[Any, Response] =
     Routes(Endpoints.system.implement(_ => monitor.info))
 
-  /** GET /quiet, POST /quiet and POST /resume: this server's quiet switch. */
-  def quiet(work: zstrawberries.engine.WorkSwitch): Routes[Any, Response] =
-    val state = work.isQuiet.zipWith(work.running)(zstrawberries.model.QuietState(_, _))
+  /** GET /quiet, POST /quiet and POST /resume: this server's quiet switch. The state also
+    * lists the paused queues of every project (project/queue). */
+  def quiet(work: zstrawberries.engine.WorkSwitch,
+      paused: UIO[List[zstrawberries.model.PausedQueue]] = ZIO.succeed(Nil))
+      : Routes[Any, Response] =
+    val state =
+      for
+        on      <- work.isQuiet
+        running <- work.running
+        queues  <- paused
+      yield zstrawberries.model.QuietState(on, running, queues.map(p => s"${p.project}/${p.queue}"))
     Routes(
       Endpoints.quietState.implement(_ => state),
       Endpoints.quiet.implement(_ => work.quiet *> ZIO.logInfo("quiet: no new job starts") *> state),

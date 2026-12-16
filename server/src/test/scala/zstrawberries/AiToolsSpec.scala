@@ -155,6 +155,31 @@ object AiToolsSpec extends ZIOSpecDefault:
           "Stop job abcdef12 and undo its side effects in project shop"
       )
     },
+    test("busy_jobs lists running jobs; pause_queue and resume_queue are write tools") {
+      for
+        engine  <- TestKit.engine(AiTestKit.setup)
+        running <- TestKit.enqueue(engine, TestKit.request("emails", "wait"))
+        _       <- TestKit.waitForStatus(engine, running.id, JobStatus.Running)
+        reader  <- tools(engine, write = false)
+        writer  <- tools(engine, write = true)
+        busy    <- call(reader, "busy_jobs")
+        refused <- call(reader, "pause_queue", "queue" -> Json.Str("payments"))
+        paused  <- call(writer, "pause_queue", "queue" -> Json.Str("payments"))
+        info    <- engine.queues.infos.map(_.find(_.config.name == "payments").get)
+        resumed <- call(writer, "resume_queue", "queue" -> Json.Str("payments"))
+        unknown <- call(writer, "pause_queue", "queue" -> Json.Str("nope"))
+        _       <- engine.jobs.stop(running.id).ignore
+      yield assertTrue(
+        !busy.isError, busy.text.contains(running.id), busy.text.contains("\"queue\":\"emails\""),
+        busy.summary.contains("1 running"),
+        refused.isError, refused.summary.contains("write tool"),
+        !paused.isError, paused.text.contains("\"paused\":true"), info.paused,
+        resumed.text.contains("\"paused\":false"),
+        unknown.isError,
+        writer.describe("pause_queue", Json.Obj("queue" -> Json.Str("emails")), "shop")
+          .contains("Pause queue emails")
+      )
+    },
     test("long results are cut and say so; long texts are cut with a note") {
       val big =
         Json.Obj("jobs" -> Json.Arr((1 to 2000).map(i => Json.Obj("id" -> Json.Str(s"job-$i")))*))

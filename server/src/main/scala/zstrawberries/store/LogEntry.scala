@@ -19,6 +19,9 @@ enum LogEntry derives JsonCodec:
   // Written only when every node knows it (cluster version 1, see cluster/Protocol).
   case LeaseReleased(node: String, term: Long)
   case AiContextSaved(context: AssistantContext) // the assistant's business context (docs/ai.md)
+  // A queue paused (no job starts) or resumed, kept in the project's own log so a restart or
+  // a new leader keeps it. Written only from cluster version 3 (see cluster/Protocol).
+  case QueuePaused(queue: String, paused: Boolean, at: Long)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -34,6 +37,9 @@ object LogEntry:
     case ScriptDeleted(name) => state.deleteScript(name)
     case LeaseReleased(_, _) => state
     case AiContextSaved(c)   => state.copy(aiContext = Option.when(c.text.nonEmpty)(c))
+    case QueuePaused(q, on, at) =>
+      val paused = if on then state.pausedQueues.updated(q, at) else state.pausedQueues - q
+      state.copy(pausedQueues = paused)
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
@@ -43,4 +49,5 @@ object LogEntry:
     val topics  = state.topics.iterator.flatMap(all => Iterator(TopicsSeeded(0L)) ++ all.values.map(TopicSaved(_)))
     val scripts = state.scripts.valuesIterator.map(ScriptSaved(_))
     val context = state.aiContext.iterator.map(AiContextSaved(_))
-    topics ++ scripts ++ context ++ jobs ++ events ++ effects
+    val paused  = state.pausedQueues.iterator.map((q, at) => QueuePaused(q, paused = true, at))
+    topics ++ scripts ++ context ++ paused ++ jobs ++ events ++ effects
