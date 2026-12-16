@@ -55,6 +55,7 @@ object App:
       case Page.Ask           => AskPage.view
       case Page.Busy          => BusyPage.view
       case Page.Cluster       => ClusterPage.view
+      case Page.Alerts        => AlertsPage.view
       case Page.NotFound(a)   => notFound(a)
 
   private def title(page: Page): String =
@@ -80,6 +81,7 @@ object App:
       case Page.Ask            => "Ask"
       case Page.Busy           => "Busy"
       case Page.Cluster        => "Cluster"
+      case Page.Alerts         => "Alerts"
       case Page.NotFound(_)    => "Page not found"
 
   // An address the dashboard does not know: say so, with the way to every page.

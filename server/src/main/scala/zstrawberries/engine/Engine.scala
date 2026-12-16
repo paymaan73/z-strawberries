@@ -65,7 +65,9 @@ object Engine:
                        queues.zeroGauges *> JobMetrics.leading(tools.labels, on = false))
       _           <- JobMetrics.leading(tools.labels, on = true)
       _           <- queues.sample.repeat(Schedule.spaced(sampleEvery)).forkScoped
-    yield Engine(tools.project, tools.node, jobs, queues, topics, races, flows, recorder, running,
-      store, handlers, backups, scripts, batches)
+      engine       = Engine(tools.project, tools.node, jobs, queues, topics, races, flows, recorder,
+                       running, store, handlers, backups, scripts, batches)
+      _           <- tools.started(engine)
+    yield engine
 
   def layer(setup: Setup): ZLayer[JobStore & Tools, Nothing, Engine] = ZLayer.scoped(make(setup))

@@ -22,10 +22,12 @@ final class ZioHttpCalls(client: Client) extends HttpCalls:
 /** Everything handlers get besides the job itself. `baseUrl` points at this server. `work`
   * is the server's quiet switch, shared by all its engines. `project` and `node` name the
   * engine in metrics and on the Busy page. `clusterVersion` is the version every cluster
-  * node has reached (see cluster/Protocol); a single server has reached every version. */
+  * node has reached (see cluster/Protocol); a single server has reached every version.
+  * `started` runs in the scope of every engine once it is up (alerting, docs/alerts.md). */
 final case class Tools(http: HttpCalls, appDb: AppDb, baseUrl: String, scripts: ScriptConfig = ScriptConfig.off,
     work: WorkSwitch = WorkSwitch(), project: String = "default", node: String = Tools.singleNode,
-    clusterVersion: () => Int = () => Int.MaxValue):
+    clusterVersion: () => Int = () => Int.MaxValue,
+    started: Engine => URIO[Scope, Unit] = _ => ZIO.unit):
   def labels: JobMetrics.Labels = JobMetrics.Labels(project, node)
 
 object Tools:

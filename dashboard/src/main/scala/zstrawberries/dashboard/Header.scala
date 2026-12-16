@@ -16,6 +16,7 @@ object Header:
     Page.Workers   -> "Workers",
     Page.Console   -> "Console",
     Page.Backups   -> "Backup",
+    Page.Alerts    -> "Alerts",
     Page.Ask       -> "Ask"
   )
 

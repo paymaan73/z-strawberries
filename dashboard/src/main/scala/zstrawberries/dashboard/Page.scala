@@ -38,6 +38,8 @@ enum Page:
   case Busy
   /** The cluster's nodes: ready, draining, what each leads and runs. */
   case Cluster
+  /** Alert rules, channels and incidents of the project. */
+  case Alerts
   /** An address the dashboard does not know (a typo, an old bookmark). */
   case NotFound(address: String)
 
@@ -73,6 +75,7 @@ object Page:
       case List("ask")       => Ask
       case List("busy")      => Busy
       case List("cluster")   => Cluster
+      case List("alerts")    => Alerts
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
       case Nil | List("")    => Overview
       case _                 => NotFound(path)
@@ -102,6 +105,7 @@ object Page:
       case Ask              => "#/ask"
       case Busy             => "#/busy"
       case Cluster          => "#/cluster"
+      case Alerts           => "#/alerts"
       case NotFound(path)   => s"#/$path"
       case Import(h, q)     =>
         val query = List("handler" -> h, "queue" -> q).filter(_._2.nonEmpty)

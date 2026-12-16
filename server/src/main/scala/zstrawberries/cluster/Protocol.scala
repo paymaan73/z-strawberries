@@ -18,8 +18,9 @@ object Protocol:
   /** 0: 0.7.0 and older (they report no version).
     * 1: 0.8.0: the LeaseReleased marker in project logs, SetClusterVersion in the meta group.
     * 2: 0.9.0: AiContextSaved (the assistant's business context) in the default project.
-    * 3: 0.10.0: QueuePaused (pause and resume one queue) in project logs. */
-  val version: Int = 3
+    * 3: 0.10.0: QueuePaused (pause and resume one queue) in project logs.
+    * 5: AlertChanged (alert rules, channels and incidents) in project logs. */
+  val version: Int = 5
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -29,6 +30,9 @@ object Protocol:
 
   /** The version that brought pausing one queue into project logs. */
   val queuePause: Int = 3
+
+  /** The version that brought alert rules, channels and incidents into project logs. */
+  val alerts: Int = 5
 
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =

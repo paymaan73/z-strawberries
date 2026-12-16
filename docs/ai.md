@@ -10,6 +10,10 @@ your team's chat: "Why did payments fail in the last hour?", "What is running ri
   `z-strawberries ask "..."`. The server calls the Claude API itself. Needs
   `ANTHROPIC_API_KEY` on the server.
 
+The assistant also answers in Slack: `/zs <question>`, a mention of the app, or a direct
+message ([slack.md](slack.md)), with the same tools and context; a change it proposes there
+comes with a Confirm button.
+
 Both know your business through the **business context**: a Markdown text in which you say
 what your projects, queues, handlers and jobs mean, who owns them and which runbook applies.
 
@@ -28,6 +32,7 @@ Read-only, always there:
 | `server_health` | Version, uptime, CPU, memory, disk, quiet mode; in a cluster the nodes and every project's leader |
 | `metrics_summary` | Per queue and handler over N minutes: succeeded, failed, failure rate, time from enqueue to end, top CPU |
 | `list_batches` | Bulk enqueues and file imports with their progress |
+| `alert_incidents` | The project's alert incidents (open ones unless `open_only` is false): rule, severity, title, detail, count, when it opened and was last seen, resolved or acknowledged; see [alerts.md](alerts.md) |
 | `busy_jobs` | What runs right now in every project (and, in a cluster, on every node), longest running first: node, start, attempt, newest timeline line, CPU and memory; the paused queues; nodes that did not answer |
 
 Write tools, only with `ZSTRAWBERRIES_AI_WRITE=on`:
