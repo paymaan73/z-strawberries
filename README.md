@@ -120,6 +120,7 @@ JavaScript, Python or Ruby from the dashboard, or stay in your own app behind th
 | **Run again** | One ended job, or every failed job of a queue, handler, error code or batch, after a count of what would run. |
 | **Batches** | Every import is a batch: its progress as a whole, its failures run again in one click, and a callback job once every job has ended. |
 | **Idempotency** | The same key returns the same job, also under concurrent requests. |
+| **Durable writes** | Every new job is fsynced before the API answers, many jobs per fsync (group commit). When the disk falls behind, new jobs get `503` with `Retry-After` instead of piling up in memory; fsync time is a metric. |
 | **Backup and restore** | The whole state, or one queue, as one file; restoring makes the server exactly as it was. |
 
 **Operate and integrate**
