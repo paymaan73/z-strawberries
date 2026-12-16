@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-16
+
 ### Added
 - Unique jobs: `uniqueKey`, or `unique.fields` to build the key from the handler and
   payload fields, with a scope (`Queued`: while it waits, `Active`: until it ended,
@@ -58,6 +60,8 @@ All notable changes to this project are documented here. The format follows
   is checked with Slack's signing secret; changes need `ZSTRAWBERRIES_AI_WRITE=on` and a
   click on Confirm. See docs/slack.md for the app manifest, scopes and settings.
 - The assistant and MCP server have an `alert_incidents` tool.
+- A `JobStuck` alert rule also fires for a job the engine marked stuck (`stuckAfterSeconds`),
+  and counts heartbeats as activity; `/zs busy` marks and counts stuck jobs.
 
 ### Changed
 - A project's queue changes (settings, new and removed queues) apply in the running

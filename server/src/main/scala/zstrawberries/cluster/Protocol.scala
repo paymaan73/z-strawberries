@@ -19,9 +19,9 @@ object Protocol:
     * 1: 0.8.0: the LeaseReleased marker in project logs, SetClusterVersion in the meta group.
     * 2: 0.9.0: AiContextSaved (the assistant's business context) in the default project.
     * 3: 0.10.0: QueuePaused (pause and resume one queue) in project logs.
-    * 4: unique jobs (the UniqueScope enum on a job) and the Stuck and Killed timeline events
-    *    in project logs.
-    * 5: AlertChanged (alert rules, channels and incidents) in project logs. */
+    * 4: 0.11.0: unique jobs (the UniqueScope enum on a job) and the Stuck and Killed timeline
+    *    events in project logs.
+    * 5: 0.11.0: AlertChanged (alert rules, channels and incidents) in project logs. */
   val version: Int = 5
 
   /** The version that brought the lease release marker (graceful handover). */
