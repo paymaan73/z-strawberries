@@ -27,7 +27,8 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 - **Batches, flows, races and topics.**
 - **Handlers in any language.** Scala, JavaScript, Python or Ruby, or your own service
   through the `webhook` handler. Clients for Node.js, Python, Ruby and Go.
-- **High availability.** An optional 3 or 5 node cluster on Apache Ratis.
+- **High availability.** An optional 3 or 5 node cluster on Apache Ratis, multi-master by
+  project. A leader lease makes sure a job never runs on two nodes at once.
 - **Operable.** A live dashboard, a command line tool, an OpenAPI 3.1 API, Prometheus
   metrics, and per-job CPU and memory use.
 

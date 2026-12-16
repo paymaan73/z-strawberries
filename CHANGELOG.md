@@ -6,7 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
+### Added
+- Cluster mode: a job never runs on two nodes at once. A leader runs jobs only while it
+  holds a lease renewed through the majority; cut off from it, the leader stops its workers
+  within 3/5 of the lease, and a new leader waits one whole lease before it starts jobs.
+  `ZSTRAWBERRIES_LEADER_LEASE_MS` sets the lease (5000 by default).
+
 ### Changed
+- Cluster mode: failover takes one lease longer (5 s by default), the time a new leader
+  waits before it runs jobs.
 - A shorter README: what it is, features, installation, usage and links to the docs.
   Screenshots stay in [docs/screenshots.md](docs/screenshots.md).
 
