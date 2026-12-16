@@ -120,13 +120,59 @@ z-strawberries resume           # only if the same process keeps running
 Quiet is the dashboard's **Quiet** button on the Overview and `POST /quiet` in the API; a
 banner on every page shows it, with **Resume**. A new process always starts working.
 
-**Rolling update of a cluster.** Restart one node at a time. Followers have nothing to
-wait for; a node that leads projects goes quiet, lets their running jobs end, and stops. The
-other nodes then elect new leaders, which wait out the old leader's lease (5 s) and carry on
-with the waiting jobs. No job runs on two nodes at once, and a job that ended before the stop
-does not run again. Before the next node, wait until `GET /cluster` on the restarted one
-shows it as `FOLLOWER` with the leader's `appliedIndex`. Restarting the followers first and
-the leaders last moves each project's leadership only once.
+**Rolling update of a cluster.** Restart one node at a time. A stop signal makes the node
+**hand over** every project it leads instead of going quiet as a whole: each project goes
+quiet on its own, waits only for its own running jobs (up to the timeout above), and is then
+handed to another node, which starts it at once (the old leader released its lease, so there
+is no 5 s wait). Projects with no running job move within about a second, while busy ones
+are still finishing. Followers have nothing to hand over and stop at once. No job runs on
+two nodes at once, and a job that ended before the stop does not run again.
+
+Before the next node, wait until `GET /readyz` on the restarted one answers 200 (it has
+caught up). The projects it prefers then move back to it by themselves, one at a time and
+again by graceful handover, so leadership is spread as before when the update is done. In
+0.7.0 and older, leaders did not move back after a restart, and a stop paused every project
+of the node; restarting in any order is fine now.
+
+To move the projects off a node without stopping it (before maintenance, or to check that
+the others can take the load):
+
+```bash
+z-strawberries node drain n1 --wait   # returns when n1 leads nothing
+z-strawberries node undrain n1        # n1 may lead projects again
+```
+
+### Health probes
+
+Two public endpoints (no API key, no job data) tell a load balancer or Kubernetes what a
+server can do:
+
+| Path | Answers |
+|---|---|
+| `GET /livez` | `200 {"live":true}` while the process serves HTTP. Restart the server when it fails. |
+| `GET /readyz` | `200` when the server can take API traffic, else `503`, with the reason: `{"node":"n1","version":1,"ready":false,"reason":"catching up in 2 group(s)","draining":false,"stopping":false}`. A single server is ready once its log is replayed (before that it does not listen) and until a stop signal. A cluster node is also not ready while it starts, catches up after a restart, or is drained. |
+
+Quiet mode does not make a server unready: it still accepts jobs and answers the API, so a
+single server behind a load balancer stays reachable while it is quiet.
+
+```yaml
+# Kubernetes, in the container spec
+livenessProbe:
+  httpGet: { path: /livez, port: 8080 }
+  periodSeconds: 10
+  failureThreshold: 6         # a long GC pause is not a reason to restart
+readinessProbe:
+  httpGet: { path: /readyz, port: 8080 }
+  periodSeconds: 2
+  failureThreshold: 2
+# terminationGracePeriodSeconds: 40 in the pod spec (see the table above)
+```
+
+For a cluster as a StatefulSet, use `podManagementPolicy: OrderedReady` and the default
+rolling update: Kubernetes restarts one pod at a time and waits for its readiness, which is
+exactly the rolling update above. Any node can answer any request (it forwards to the
+project's leader), so a plain Service over all ready pods is enough. With HAProxy or nginx,
+check `/readyz` every 2 s and take a node out after 2 failures.
 
 ## Performance
 

@@ -11,7 +11,8 @@ on every node, and its own **leader** (master). The leader of a project runs tha
 workers and accepts its changes; the other nodes are its **followers**: they keep a full
 copy and take over when the leader goes away. Every project prefers one node (chosen by its
 name), so the leaders are spread over the nodes and every node is the master of some
-projects (**multi-master**).
+projects (**multi-master**). When a project's preferred node comes back after a restart,
+the project moves back to it with a graceful handover (see Rebalancing below).
 
 ```
               Rails / Python / Go / dashboard  (any node)
@@ -57,6 +58,14 @@ leader stops the engine and starts it with the new queues.
   the old leader has stopped before the new one starts. Both sides measure durations with
   a monotonic clock: their clocks need not agree on the time, only run at about the same
   rate (2/5 of the lease is left for drift and pauses).
+- **Planned moves without interruption.** A stop signal, a drain and the rebalancer move a
+  project with a **graceful handover**: the project goes quiet on its old leader (only that
+  project), its running jobs end (up to `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS`), the old
+  leader closes its engine and writes a "lease released" marker to the log, and Raft makes
+  the new leader at once. The new leader sees the marker and starts within about a second,
+  without the lease wait. It skips the wait only when that is provably safe: the marker is
+  in the log and nothing from any other leader came after it; otherwise it waits the lease
+  as after a crash.
 - **Call any node.** A follower forwards API requests to the leader and returns its answer.
   `/events` (live events) is served by every node from its own copy of the log.
 - **A job never runs on two leaders at once** in normal operation: only a node that Raft
@@ -73,7 +82,9 @@ Every node gets the same member list and its own id:
 | `ZSTRAWBERRIES_NODE_ID` | `n1` | this node's id |
 | `ZSTRAWBERRIES_PORT` | `8080` | this node's HTTP port (must match its entry) |
 | `ZSTRAWBERRIES_DATA_DIR` | `/data` | the Raft log and snapshots live in `<data dir>/raft` |
-| `ZSTRAWBERRIES_LEADER_LEASE_MS` | `5000` | a leader runs jobs only while the majority has confirmed it within 3/5 of this; a new leader waits this long before it runs jobs. Same on every node. Longer is safer against long pauses (GC, a stalled VM), shorter fails over faster |
+| `ZSTRAWBERRIES_LEADER_LEASE_MS` | `5000` | a leader runs jobs only while the majority has confirmed it within 3/5 of this; a new leader waits this long before it runs jobs (unless the old leader released its lease in a graceful handover). Same on every node. Longer is safer against long pauses (GC, a stalled VM), shorter fails over faster |
+| `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal or a drain, how long the running jobs of a project may take to end before it is handed over; jobs still running then are interrupted and run again on the new leader |
+| `ZSTRAWBERRIES_REBALANCE` | `auto` | `auto` moves projects back to their preferred node with a graceful handover once it is up and ready; `off` leaves leaders where they are |
 
 All other settings (API keys, retention, batch size) work as in single-node mode and
 should be the same on every node. Without `ZSTRAWBERRIES_CLUSTER` the server runs in
@@ -123,17 +134,49 @@ answer. Give every node its own persistent volume.
 
 ## Operations
 
+- **`GET /readyz`** and **`GET /livez`** (public, no API key) are the probes for a load
+  balancer or Kubernetes. A node is ready once it knows the leader of the project list, has
+  joined every project's group and has caught up with each; it is not ready while it starts,
+  catches up, drains or stops. The answer says why:
+  `{"node":"n1","version":1,"ready":false,"reason":"draining","draining":true,"stopping":false}`.
+  See [deployment.md](deployment.md#health-probes).
 - **`GET /cluster`** (needs an API key when keys are on) shows the node's role, the current
-  leader, the Raft term and the applied log index. Alert when no node reports `LEADER`, or
-  when a follower's `appliedIndex` stays far behind the leader's.
-- **`/metrics`** is per node; scrape every node.
+  leader, the Raft term and the applied log index, and per project the leader and what this
+  node does for it (`engine`: `follower`, `starting`, `running` or `handing over`). Also
+  `version` (this build's cluster protocol version), `clusterVersion` (the version every
+  node has reached), `ready`, `draining` and `unreadableEntries`. Alert when no node reports
+  `LEADER`, when a follower's `appliedIndex` stays far behind the leader's, and when
+  `unreadableEntries` is above 0.
+- **`/metrics`** is per node; scrape every node. `zstrawberries_raft_unreadable_entries_total`
+  counts log changes this node could not read (labelled by project, `meta` for the project
+  list); it should stay at 0.
 - **Size.** Use 3 nodes (survives 1 failure) or 5 (survives 2). Even numbers add no safety.
 - **Snapshots.** Every 2000 log entries each node writes a snapshot and drops the log before
   it. A node that was down for long receives the leader's snapshot and then the newer log.
-- **Rolling restarts.** Restart one node at a time and wait until `/cluster` shows it as
-  `FOLLOWER` with the leader's `appliedIndex` before the next one. A stopping leader goes
-  quiet and lets its running jobs end before it stops, so nothing runs twice; see
+- **Drain a node** before maintenance: `z-strawberries node drain n1 --wait` (or
+  `POST /cluster/nodes/n1/drain`, from any node). The node hands every project it leads to
+  other nodes with a graceful handover and then leads nothing; it keeps voting and keeps its
+  copy of every log, so the cluster still survives one more failure. `node undrain n1` lets
+  it lead again. A restarted node is never drained.
+- **Rolling restarts.** Restart one node at a time and wait until its `GET /readyz` answers
+  200 before the next one. A stopping node hands its projects over (each waits only for its
+  own running jobs) and stops; see
   [Restarts and rolling updates](deployment.md#restarts-and-rolling-updates).
+- **Rebalancing.** When a node comes back, every node that leads one of its preferred
+  projects hands it back, one project at a time per node, at most one every 5 s, once the
+  node has been ready for 30 s and the project has been led where it is for 30 s. An idle
+  project moves at once; a busy one waits for a moment with no running job, and after 2
+  minutes goes quiet for up to the shutdown timeout so its jobs can end. A rebalancing never
+  interrupts a job: if they do not end, the project stays and tries again later. Turn it
+  off with `ZSTRAWBERRIES_REBALANCE=off`.
+- **Upgrades and mixed versions.** During a rolling upgrade old and new nodes run side by
+  side. A new kind of log entry is written only once every node runs a version that
+  understands it: the leader of the project list raises the cluster version (`clusterVersion`
+  in `/cluster`) when every node reports that version in `/readyz`. Until then the new
+  features wait (from 0.7.0 to 0.8.0: no lease release marker, so a new leader waits the
+  lease; no rebalancing). A node older than the cluster version refuses to start. A node that
+  meets a change it can not read skips only that change, logs a warning and counts it in
+  `unreadableEntries`.
 - **Changing the member list** (adding or replacing nodes) needs a restart of all nodes with
   the new list today; online membership changes are not supported yet.
 
@@ -155,4 +198,11 @@ answer. Give every node its own persistent volume.
 - **Security.** The Raft port has no authentication or encryption. Only the cluster nodes
   may reach it (private network, firewall or security group). API keys protect the HTTP
   port as in single-node mode; forwarded requests keep their `Authorization` header.
+- **Handover waits for jobs, not for single steps.** A graceful handover moves a project
+  once its running jobs have ended; a job still running after the shutdown timeout (on a
+  stop or a drain) is interrupted and runs again on the new leader. A project with a job
+  that runs for hours is therefore best drained after `quiet --wait`, or accepts that rerun.
+- **Downgrades.** Once every node ran 0.8.0 (cluster version 1), going back to 0.7.0 is not
+  supported: 0.7.0 does not know the cluster version and logs an error for each lease release
+  marker (it skips them; they change no job).
 - **The demo services** under `/fake/...` and the demo H2 database are per node.

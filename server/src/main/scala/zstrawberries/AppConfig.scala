@@ -18,6 +18,7 @@ final case class AppConfig(
     cluster: Option[String], // cluster mode: id=host:raftPort:httpPort,...
     leaderLeaseMs: Int,      // cluster mode: a leader runs jobs only while the majority confirms it
     shutdownTimeoutSeconds: Int, // on a stop signal: how long running jobs may take to end
+    rebalance: Boolean,      // cluster mode: move leaders back to their preferred node (auto) or not (off)
     org: String,             // the organization this server belongs to (fixed at build or start)
     orgTitle: String,
     scripts: zstrawberries.engine.ScriptConfig // script workers: on or off, and the program per language
@@ -61,6 +62,7 @@ object AppConfig:
     cluster = sys.env.get("ZSTRAWBERRIES_CLUSTER").filter(_.nonEmpty),
     leaderLeaseMs = env("ZSTRAWBERRIES_LEADER_LEASE_MS", "5000").toInt,
     shutdownTimeoutSeconds = env("ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS", "25").toInt,
+    rebalance = env("ZSTRAWBERRIES_REBALANCE", "auto").trim.toLowerCase != "off",
     org = env("ZSTRAWBERRIES_ORG", "default").trim,
     orgTitle = sys.env.get("ZSTRAWBERRIES_ORG_TITLE").map(_.trim).filter(_.nonEmpty)
       .getOrElse(env("ZSTRAWBERRIES_ORG", "default").trim),
