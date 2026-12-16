@@ -233,6 +233,7 @@ application/json"}` (for `curl -d` without `-H 'Content-Type: application/json'`
 | 404 | unknown job, queue or topic |
 | 409 | the action conflicts with the job's state |
 | 429 | a full `Dropping` queue rejected the job |
+| 503 | the disk is behind: the store's write queue is full. Sent only to requests that add jobs, with `Retry-After` (seconds); try again then |
 
 ## Scheduling and time zones
 

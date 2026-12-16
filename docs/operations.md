@@ -110,6 +110,10 @@ data/
   - `zstrawberries_jobs_finished_total{queue,status}`
   - `zstrawberries_jobs_running{queue}`
   - `zstrawberries_job_duration_ms{queue}` (histogram)
+  - `zstrawberries_store_fsync_ms` (histogram): time to write and fsync one batch; alert on
+    its high quantiles to see a slow disk before memory or `503`s do
+  - `zstrawberries_store_batch_size` (histogram): changes per fsync
+  - `zstrawberries_store_pending_writes`: changes not on disk yet
 - `GET /queues` returns waiting and running counts per queue and per lane; useful for
   alerting on backlog.
 - `GET /events` streams every timeline event (Server-Sent Events).

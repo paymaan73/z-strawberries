@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-16
+
+### Added
+- Back pressure at the door: when the store's write queue is full (fsync is slower than the
+  jobs coming in), requests that add jobs get `503` with `Retry-After: 1` at once instead of
+  waiting in memory. Reads, stops and cancels still go through.
+- Store metrics: `zstrawberries_store_fsync_ms` (time per batch write and fsync),
+  `zstrawberries_store_batch_size` and `zstrawberries_store_pending_writes`, so a slow disk
+  shows up before memory does.
+
 ## [0.5.0] - 2026-12-15
 
 ### Fixed
