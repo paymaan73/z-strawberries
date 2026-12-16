@@ -38,15 +38,24 @@ object Header:
         LiveEvents.watched --> Observer.empty
       ),
       switcher,
-      // The Cluster page only where there is a cluster.
-      navTag(children <-- ServerApi.org.map(_.toOption.exists(_.cluster)).startWith(false).map(
-        cluster => (if cluster then menu.patch(2, List(Page.Cluster -> "Cluster"), 0) else menu)
-          .map((page, text) => menuLink(page, text)))),
+      // The Cluster page only where there is a cluster; Admin and Audit only for admins.
+      navTag(children <-- ServerApi.org.map(_.toOption.exists(_.cluster)).startWith(false)
+        .combineWith(SecurityApi.isAdmin).map { (cluster, admin) =>
+          val withCluster =
+            if cluster then menu.patch(2, List(Page.Cluster -> "Cluster"), 0) else menu
+          val all = if admin then withCluster ++ List(Page.Admin -> "Admin", Page.Audit -> "Audit")
+                    else withCluster
+          all.map((page, text) => menuLink(page, text))
+        }),
       a(cls := "docs", href := "/docs", target := "_blank", "API docs"),
       // New job, Import and Copy jobs belong to this button, so it shows where we are.
       Router.link(Page.Enqueue, cls := "button primary new-job", "New job",
         cls("active") <-- Router.page.map(current => menuOf(current) == Page.Enqueue),
         aria.current <-- Router.page.map(current => if menuOf(current) == Page.Enqueue then "page" else "false")),
+      // Who is signed in, with which role in the organization.
+      child.maybe <-- SecurityApi.me.map(_.filter(w => !w.open && w.authenticated).map(w =>
+        span(cls := "whoami muted small", title := SecurityApi.grantsText(w.grants),
+          w.name, w.orgRole.fold("")(r => s" (${r.toString.toLowerCase})")))),
       Option.when(Auth.signedIn)(button(cls := "button signout", onClick --> (_ => Auth.signOut()), "Sign out"))
     )
 

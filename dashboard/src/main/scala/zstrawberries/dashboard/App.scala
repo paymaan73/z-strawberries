@@ -19,7 +19,9 @@ object App:
       Quiet.watch,
       Quiet.banner,
       // While the live connection is lost, say so on every page; it goes when it is back.
-      child.maybe <-- LiveEvents.connected.signal.map(state => Option.when(state.contains(false))(
+      // Not on the sign-in form: there the connection is refused on purpose.
+      child.maybe <-- LiveEvents.connected.signal.combineWith(Auth.needed.signal)
+        .map((state, signIn) => Option.when(state.contains(false) && !signIn)(
         div(cls := "offline-banner", role := "status",
           strong("Offline. "), "The server can not be reached; trying again. The numbers on this page may be old.")
       )),
@@ -55,6 +57,8 @@ object App:
       case Page.Ask           => AskPage.view
       case Page.Busy          => BusyPage.view
       case Page.Cluster       => ClusterPage.view
+      case Page.Admin         => AdminPage.view
+      case Page.Audit         => AuditPage.view
       case Page.NotFound(a)   => notFound(a)
 
   private def title(page: Page): String =
@@ -80,6 +84,8 @@ object App:
       case Page.Ask            => "Ask"
       case Page.Busy           => "Busy"
       case Page.Cluster        => "Cluster"
+      case Page.Admin          => "Admin"
+      case Page.Audit          => "Audit"
       case Page.NotFound(_)    => "Page not found"
 
   // An address the dashboard does not know: say so, with the way to every page.

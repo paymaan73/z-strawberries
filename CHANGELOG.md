@@ -6,6 +6,45 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Roles: viewer (reads everything it can see), operator (also enqueues, retries, stops,
+  interrupts, deletes and reschedules jobs, pauses queues, quiets the server, drains nodes)
+  and admin (also manages projects, scripts, topics, backups, the console, API keys, SSO
+  users and settings). A grant is for the whole organization or one project. Every route is
+  in one permission table; the server refuses to start if a route has none, and an unknown
+  route answers 404. A too low role answers 403 with the role needed. See docs/security.md.
+- Named API keys with a name, grants and an optional expiry: created, rotated (with a grace
+  period of up to 7 days) and revoked from the dashboard's new Admin page,
+  `z-strawberries key create|rotate|revoke`, `keys`, or `/auth/keys`. The token
+  (`zsk_...`, 256 random bits) is shown once and only its SHA-256 hash is stored.
+  `GET /auth/me` and `z-strawberries whoami` show who a key is.
+- Audit log: every change, and every refused one, with actor, role, action, target,
+  project, result, status, client address, time, node and request id (`X-Request-Id`, now
+  sent back with every answer). Records are hash chained; `GET /audit/verify`, the new Audit
+  page and `z-strawberries audit verify [--file]` find a changed, removed or reordered
+  record. Query with filters (`GET /audit`, `z-strawberries audit`), export as JSON lines
+  (`GET /audit/export`, `audit export`). Retention by days and count (default 90 days,
+  100000 records) and auditing reads (off by default) are admin settings.
+- SSO login for the dashboard with OpenID Connect (authorization code with PKCE, discovery,
+  signature, issuer, audience, expiry and nonce checks): Google, Okta, Azure AD / Entra ID,
+  Keycloak and others. Roles from `ZSTRAWBERRIES_SSO_ROLES` by email, email domain or
+  group, plus grants given on the Admin page; users can be disabled and their sessions
+  ended. Sessions are encrypted `HttpOnly`, `SameSite=Lax` cookies (`Secure` behind https),
+  with a CSRF token for every change. New settings `ZSTRAWBERRIES_PUBLIC_URL`,
+  `ZSTRAWBERRIES_SSO_*`, `ZSTRAWBERRIES_SESSION_SECRET`, `ZSTRAWBERRIES_SESSION_HOURS` and
+  `ZSTRAWBERRIES_TRUST_PROXY`.
+- In a cluster, keys, SSO users, settings, ended sessions and the audit log are replicated
+  in the meta Raft group (cluster protocol version 6): a key made on one node works on every
+  node, and every node holds the same audit chain.
+
+### Changed
+- The console (`POST /console`) needs an admin; MCP and the assistant need an organization
+  role (viewer to read, operator for write tools and Confirm, admin for the business
+  context). With only the server's own keys, as before, nothing changes: they are admin
+  keys. Without keys and SSO the server stays open, as before.
+- Cluster protocol version 6. Until every node runs it, creating keys or users answers 409
+  and audit records wait in memory. Old logs, snapshots and settings are read as before.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added

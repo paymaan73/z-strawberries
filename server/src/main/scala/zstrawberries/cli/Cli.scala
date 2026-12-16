@@ -146,8 +146,8 @@ object Cli:
       |                                              change a subscriber
       |  unsubscribe TOPIC NAME                      remove a subscriber
       |  publish TOPIC [k=v ...]                     publish an event to a topic
-      |
-      |ID may be the first characters of a job id, as shown by `jobs`.
+      |""".stripMargin + "\n" + SecurityCli.usage + "\n\n" +
+    """ID may be the first characters of a job id, as shown by `jobs`.
       |The server is $ZSTRAWBERRIES_URL (default http://localhost:8080). The API key is
       |$ZSTRAWBERRIES_API_KEY, or else the first of the server's own keys
       |($ZSTRAWBERRIES_API_KEYS / _FILE), so it works as is next to the server.
@@ -544,6 +544,8 @@ object Cli:
                     Console.printLine(line).orDie
                   }
         yield ""
+      case (w @ ("whoami" | "keys" | "key" | "users" | "user" | "audit" | "access")) :: rest =>
+        SecurityCli.run(api, w :: rest, o, json, flags)
       case other =>
         // A known command with the wrong arguments gets its own usage, not the whole help.
         usageOf(other.head) match

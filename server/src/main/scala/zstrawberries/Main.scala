@@ -14,6 +14,7 @@ import zstrawberries.cluster.*
 import zstrawberries.engine.*
 import zstrawberries.examples.*
 import zstrawberries.model.PausedQueue
+import zstrawberries.security.{Security, SecurityConfig, SecurityStore, FileSecurityStore}
 import zstrawberries.store.LogStore
 
 object Main extends ZIOAppDefault:
@@ -31,10 +32,23 @@ object Main extends ZIOAppDefault:
   private val setup = DemoSetup.setup(config.baseUrl)
 
   // What every project serves: its jobs, queues, topics, backup, live events and console.
-  private def projectRoutes(name: String, engine: Engine): ProjectRoutes.Answer =
+  private def projectRoutes(key: Option[String])(name: String, engine: Engine)
+      : ProjectRoutes.Answer =
     WriteGate.guard(engine.store)(
       ProjectRoutes.answer(ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.events(engine) ++
-        LiveRoutes.console(self, config.apiKeys.headOption, name)))
+        LiveRoutes.console(self, key, name)))
+
+  // Access control (docs/security.md): API keys, roles, SSO and the audit log.
+  private def security(store: SecurityStore, node: String, cluster: Boolean) =
+    for
+      cfg    <- ZIO.fromEither(SecurityConfig.from(sys.env.get, config.apiKeys, config.port, node))
+                  .mapError(IllegalArgumentException(_))
+      client <- ZIO.service[Client]
+      sec    <- Security.make(cfg, store, client, config.dataDir, cluster)
+    yield sec
+
+  private def names(projects: ProjectDirectory[?]): UIO[Set[String]] =
+    projects.org.map(_.projects.map(_.name).toSet)
 
   // A stop signal (SIGTERM, Ctrl-C) does not cut running jobs off: the server goes quiet
   // (no new job starts), waits up to ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS for the running
@@ -78,10 +92,10 @@ object Main extends ZIOAppDefault:
 
   private val org = ZIO.fromEither(Projects.checkOrg(config.org)).mapError(IllegalArgumentException(_))
 
-  private val warnIfOpen =
-    if config.apiKeys.nonEmpty then ZIO.logInfo(s"API keys: ${config.apiKeys.size}")
+  private def warnIfOpen(sec: Security) =
+    if !sec.config.open then ZIO.unit
     else ZIO.logWarning("No API keys set: anyone who can reach this port can use " +
-      "the API. Set ZSTRAWBERRIES_API_KEYS or ZSTRAWBERRIES_API_KEYS_FILE.")
+      "the API. Set ZSTRAWBERRIES_API_KEYS or ZSTRAWBERRIES_API_KEYS_FILE (or SSO).")
 
   /** One server that owns all jobs, stored in append-only logs under the data dir: the
     * built-in project's in the data dir itself, every other project's in its own folder. */
@@ -93,20 +107,25 @@ object Main extends ZIOAppDefault:
       monitor  <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
       stopping <- Ref.make(false)
       _        <- org
-      projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine, projectRoutes)
+      sec      <- FileSecurityStore.make(config.dataDir)
+                    .flatMap(security(_, "single", cluster = false))
+      key       = sec.serverKey
+      projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine,
+                    projectRoutes(key))
       paused    = pausedIn(projects.engines)
       busy      = BusyRoutes.routes(BusyRoutes.Local(Tools.singleNode, projects.engines, paused))
       node      = LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work, paused) ++ busy
-      ai       <- AiSetup.routes(AiConfig.fromEnv, projects, node, config.apiKeys.headOption,
+      ai       <- AiSetup.routes(AiConfig.fromEnv, projects, node, key,
                     ContextStore.of(engine.store), ApiDocs.version)
-      locked    = ApiAuth.protect(config.apiKeys)(
+      locked    = sec.protect(
                     ProjectRoutes.manage(projects) ++ LiveRoutes.metrics ++ node ++ ai ++
-                      ProjectRoutes.dispatch(projects))
+                      sec.routes(names(projects)) ++ ProjectRoutes.dispatch(projects))
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
-      _      <- warnIfOpen
+      _      <- warnIfOpen(sec)
       ready     = stopping.get.map(s => Readiness("single", zstrawberries.cluster.Protocol.version, !s,
                     if s then "stopping" else "ready", stopping = s))
-      _      <- Server.serve(locked ++ localRoutes(fake) ++ HealthRoutes.routes(ready))
+      _      <- Server.serve(
+                  locked ++ sec.public ++ localRoutes(fake) ++ HealthRoutes.routes(ready))
                   .onInterrupt(stopping.set(true) *> stopGently(tools.work))
     yield ()
 
@@ -118,12 +137,15 @@ object Main extends ZIOAppDefault:
       _        <- org
       cluster  <- ZIO.fromEither(ClusterConfig.parse(nodeId, members)).mapError(IllegalArgumentException(_))
       server   <- ClusterServer.make(cluster, config.dataDir, config.keepFinished)
+      sec      <- ClusterSecurity.store(server)
+                    .flatMap(security(_, cluster.self.id, cluster = true))
+      key       = sec.serverKey
       tools    <- ZIO.service[Tools]
       fake     <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
       projects <- ClusterProjects.make(config.org, config.orgTitle, server, setup, tools, config.batchSize,
                     config.store.batchWait,
                     (name, member) => ClusterRoutes.project(name, member,
-                      LiveRoutes.console(self, config.apiKeys.headOption, name)),
+                      LiveRoutes.console(self, key, name)),
                     ClusterSettings(lease = Duration.fromMillis(config.leaderLeaseMs.toLong),
                       handoverWait = timeout, rebalance = config.rebalance))
       client   <- ZIO.service[Client]
@@ -134,7 +156,6 @@ object Main extends ZIOAppDefault:
                       case None    => ZIO.succeed(s"cluster node ${cluster.self.id}")
                     },
                     config.dataDir)
-      key       = config.apiKeys.headOption
       extras    = ClusterRoutes.Extras(monitor, tools.work)
       others    = cluster.peers.filterNot(_.id == cluster.self.id).map(p => p.id -> p.httpUrl)
       here      = BusyRoutes.Local(cluster.self.id, projects.engines, projects.pausedQueues)
@@ -145,17 +166,18 @@ object Main extends ZIOAppDefault:
       overview  = ClusterRoutes.overview(projects, control, extras, client, key)
       ai       <- AiSetup.routes(AiConfig.fromEnv, projects, node, key,
                     ClusterContext.store(projects, client, key), ApiDocs.version)
-      locked    = ApiAuth.protect(config.apiKeys)(
+      locked    = sec.protect(
                     ClusterRoutes.manage(projects) ++ node ++ overview ++
                       ClusterRoutes.drain(projects, control) ++ LiveRoutes.metrics ++ ai ++
-                      ProjectRoutes.dispatch(projects))
+                      sec.routes(names(projects)) ++ ProjectRoutes.dispatch(projects))
       peers     = cluster.peers.map(_.id).mkString(", ")
       _        <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}, organization ${config.org}")
-      _        <- warnIfOpen
+      _        <- warnIfOpen(sec)
       // The stop handler wraps the race, not the server inside it: a race does not wait for
       // its interrupted sides, so a handler in there would still be handing over projects
       // while the Raft server is already being closed.
-      _        <- Server.serve(locked ++ localRoutes(fake) ++ HealthRoutes.routes(control.readiness))
+      _        <- Server.serve(locked ++ sec.public ++ localRoutes(fake) ++
+                    HealthRoutes.routes(control.readiness))
                     .raceFirst(refuseIfTooOld(server))
                     .onInterrupt(stopNode(control, tools.work))
     yield ()
