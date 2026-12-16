@@ -43,9 +43,20 @@ leader stops the engine and starts it with the new queues.
   `POST /jobs`) only after a majority of nodes has written it to disk. With 3 nodes, any one
   node can fail, disk included.
 - **Automatic failover.** When the leader stops answering, the other nodes elect a new
-  leader within a few seconds. It starts the workers, re-enqueues the jobs that were running
-  on the old leader (they get a `Recovered` event and run again) and carries on with
-  scheduled jobs, flows and races.
+  leader within a few seconds. It waits out the old leader's lease (below), then starts the
+  workers, re-enqueues the jobs that were running on the old leader (they get a `Recovered`
+  event and run again) and carries on with scheduled jobs, flows and races.
+- **A job never runs on two nodes at once.** Raft alone does not promise this: a leader
+  cut off from the majority still thinks it leads for a while. So a leader runs jobs only
+  while it holds a lease, renewed through the majority every lease / 5:
+  - when no renewal has been confirmed for 3/5 of the lease, the leader stops its own
+    workers (they are interrupted) and writes nothing more;
+  - a new leader waits one whole lease after it is elected before it starts any job.
+
+  A new leader is elected only after the old leader's last confirmed renewal was sent, so
+  the old leader has stopped before the new one starts. Both sides measure durations with
+  a monotonic clock: their clocks need not agree on the time, only run at about the same
+  rate (2/5 of the lease is left for drift and pauses).
 - **Call any node.** A follower forwards API requests to the leader and returns its answer.
   `/events` (live events) is served by every node from its own copy of the log.
 - **A job never runs on two leaders at once** in normal operation: only a node that Raft
@@ -62,6 +73,7 @@ Every node gets the same member list and its own id:
 | `ZSTRAWBERRIES_NODE_ID` | `n1` | this node's id |
 | `ZSTRAWBERRIES_PORT` | `8080` | this node's HTTP port (must match its entry) |
 | `ZSTRAWBERRIES_DATA_DIR` | `/data` | the Raft log and snapshots live in `<data dir>/raft` |
+| `ZSTRAWBERRIES_LEADER_LEASE_MS` | `5000` | a leader runs jobs only while the majority has confirmed it within 3/5 of this; a new leader waits this long before it runs jobs. Same on every node. Longer is safer against long pauses (GC, a stalled VM), shorter fails over faster |
 
 All other settings (API keys, retention, batch size) work as in single-node mode and
 should be the same on every node. Without `ZSTRAWBERRIES_CLUSTER` the server runs in
@@ -125,13 +137,14 @@ answer. Give every node its own persistent volume.
 
 ## Limits and guarantees
 
-- **At least once.** After a failover, jobs that were running on the old leader run again
-  from the start. Handlers and webhook endpoints must be idempotent (use `job_id`), exactly
-  as with a crash in single-node mode.
-- **Network partitions.** A leader cut off from the majority keeps running its current jobs
-  until it notices it lost the leadership (a few seconds); meanwhile the majority side may
-  elect a new leader and recover those jobs. In that window a job can run twice, which is
-  again covered by idempotent handlers. No change from the minority side is ever committed.
+- **Never twice at once, at least once in all.** A job never runs on two nodes at the same
+  time (see the lease above). A job that was running when its leader stopped runs again on
+  the new leader, from its last saved step (`ctx.step`). What happened between that step and
+  the stop may happen again, exactly as after a crash in single-node mode, so side effects
+  outside z-strawberries should be idempotent (use `job_id`).
+- **Network partitions.** A leader cut off from the majority stops its workers within 3/5
+  of the lease, before a new leader on the majority side may start any job. No change from
+  the minority side is ever committed.
 - **Throughput.** Every change is a network round trip to a majority plus an fsync on each
   of those nodes, so cluster mode handles fewer enqueues per second than one node (see the
   README's Performance section). It does not add capacity: only the leader runs jobs.

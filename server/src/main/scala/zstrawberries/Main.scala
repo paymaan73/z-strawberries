@@ -71,7 +71,8 @@ object Main extends ZIOAppDefault:
       projects <- ClusterProjects.make(config.org, config.orgTitle, server, setup, tools, config.batchSize,
                     config.store.batchWait,
                     (name, member) => ClusterRoutes.project(name, member,
-                      LiveRoutes.console(self, config.apiKeys.headOption, name)))
+                      LiveRoutes.console(self, config.apiKeys.headOption, name)),
+                    Duration.fromMillis(config.leaderLeaseMs.toLong))
       monitor  <- SystemMonitor.make(
                     projects.member(Projects.builtInName).flatMap {
                       case Some(m) => m.node.status.map(s => s"cluster node ${cluster.self.id} (${s.role.toLowerCase} of default)")
