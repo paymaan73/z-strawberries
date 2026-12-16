@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- A shorter README: what it is, features, installation, usage and links to the docs.
+  Screenshots stay in [docs/screenshots.md](docs/screenshots.md).
+
 ## [0.5.1] - 2026-12-16
 
 ### Added
