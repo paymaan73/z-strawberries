@@ -27,7 +27,8 @@ final class ClusterProjects(
     batchWait: Duration,
     born: Long,
     answerFor: (String, ClusterProjects.Member) => Answer,
-    members: Ref.Synchronized[Map[String, ClusterProjects.Member]]
+    members: Ref.Synchronized[Map[String, ClusterProjects.Member]],
+    lease: Duration
 ) extends ProjectDirectory[Answer]:
   import ClusterProjects.*
 
@@ -111,7 +112,7 @@ final class ClusterProjects(
       node    = cluster.node(id)
       scope  <- Scope.make
       setup   = ZIO.succeed(cluster.registry.current.projects.find(_.name == name).map(p => Setup(p.queues, builtIn.handlers, Nil)))
-      leader <- scope.extend[Any](LeaderEngine.make(name, node, setup, tools, batchSize, batchWait))
+      leader <- scope.extend[Any](LeaderEngine.make(name, node, setup, tools, batchSize, batchWait, lease))
       _      <- ZIO.logInfo(s"project $name: joined its Raft group")
     yield Member(node, leader, scope)
 
@@ -126,15 +127,18 @@ object ClusterProjects:
       tools: Tools,
       batchSize: Int,
       batchWait: Duration,
-      answerFor: (String, Member) => Answer
+      answerFor: (String, Member) => Answer,
+      lease: Duration = LeaderEngine.defaultLease
   ): ZIO[Scope, Nothing, ClusterProjects] =
     for
       born    <- Time.now
       node     = cluster.node(ClusterServer.defaultGroupId)
       scope   <- Scope.make
-      leader  <- scope.extend[Any](LeaderEngine.make(builtInName, node, ZIO.some(builtIn), tools, batchSize, batchWait))
+      leader  <- scope.extend[Any](LeaderEngine.make(builtInName, node, ZIO.some(builtIn), tools, batchSize, batchWait,
+                   lease))
       members <- Ref.Synchronized.make(Map(builtInName -> Member(node, leader, scope)))
-      projects = ClusterProjects(orgName, orgTitle, cluster, builtIn, tools, batchSize, batchWait, born, answerFor, members)
+      projects = ClusterProjects(orgName, orgTitle, cluster, builtIn, tools, batchSize, batchWait, born, answerFor, members,
+                   lease)
       _       <- ZIO.addFinalizer(members.get.flatMap(m => ZIO.foreachDiscard(m.values)(_.scope.close(Exit.unit))))
       _       <- projects.sync.repeat(Schedule.spaced(500.millis)).forkScoped
     yield projects
