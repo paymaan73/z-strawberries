@@ -12,6 +12,8 @@ enum EventKind derives JsonCodec, Schema:
   case Retrying, Succeeded, Failed, TimedOut
   case Stopped, Reverted, Interrupted, Cancelled, Dropped, Deleted
   case ChildAdded, Recovered, Rescheduled, Checkpoint, FollowUp
+  // From cluster protocol 4: no activity for too long, and a force kill (see Protocol).
+  case Stuck, Killed
 
 final case class TimelineEvent(
     jobId: String,

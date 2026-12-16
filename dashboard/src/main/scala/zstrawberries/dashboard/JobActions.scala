@@ -1,7 +1,8 @@
-// The buttons of a job. A running job can be stopped (its side effects are undone) or
-// interrupted (they are kept); a scheduled job can get a new time or run now; a job that
-// is not running can be deleted; an ended job that did not succeed can run again. Only the buttons
-// that work now are shown, each asks for confirmation, and the answer comes as a notice.
+// The buttons of a job. A running job can be stopped (its side effects are undone),
+// interrupted (they are kept) or, when it does not respond, killed; a scheduled job can
+// get a new time or run now; a job that is not running can be deleted; an ended job that
+// did not succeed can run again. Only the buttons that work now are shown, each asks for
+// confirmation, and the answer comes as a notice.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
@@ -10,7 +11,7 @@ import zstrawberries.model.*
 
 object JobActions:
   enum Action:
-    case Stop, Interrupt, Delete, RunAgain
+    case Stop, Interrupt, Kill, Delete, RunAgain
 
   def view(jobId: String, details: Signal[Option[JobDetails]], reload: Observer[Unit]): HtmlElement =
     val clicks  = EventBus[Action]()
@@ -66,8 +67,12 @@ object JobActions:
           button(cls := "button danger", disabled <-- working, onClick.mapTo(Action.Stop) --> clicks,
             child.text <-- working.map(if _ then "Working..." else "Stop and revert")),
           button(cls := "button", disabled <-- working, onClick.mapTo(Action.Interrupt) --> clicks, "Interrupt"),
+          button(cls := "button danger-outline", disabled <-- working,
+            onClick.mapTo(Action.Kill) --> clicks,
+            title := "End it now as Failed, without waiting for it to respond", "Kill"),
           span(cls := "muted small hint", child.text <-- details.map(_.fold("")(x =>
-            s"Stop undoes its ${Format.plural(x.sideEffects.size, "side effect")}, newest first. Interrupt keeps them.")))
+            s"Stop undoes its ${Format.plural(x.sideEffects.size, "side effect")}, newest first. " +
+              "Interrupt keeps them. Kill ends a job that does not respond.")))
         )
       else
         val again = JobsPage.retryable.contains(d.job.status) && !d.job.isRecurring
@@ -85,6 +90,10 @@ object JobActions:
     action match
       case Action.Stop      => s"Stop job $id and undo its side effects?"
       case Action.Interrupt => s"Interrupt job $id? Its side effects are kept."
+      case Action.Kill      =>
+        s"Kill job $id? It is closed as Failed at once and not run again. Its work is left " +
+          "behind without waiting, so a side effect it had started may still finish. Use Stop " +
+          "first when the job still responds."
       case Action.Delete    => s"Delete job $id and its history? This can not be undone."
       case Action.RunAgain  => s"Run job $id again? It starts from the first attempt; its saved steps are kept."
 
@@ -93,5 +102,6 @@ object JobActions:
     action match
       case Action.Stop      => ServerApi.stop(jobId).map(_.map(_ => s"Job $id stopped and reverted."))
       case Action.Interrupt => ServerApi.interrupt(jobId).map(_.map(_ => s"Job $id interrupted."))
+      case Action.Kill      => ServerApi.kill(jobId).map(_.map(_ => s"Job $id killed."))
       case Action.Delete    => ServerApi.delete(jobId).map(_.map(_ => s"Job $id deleted."))
       case Action.RunAgain  => ServerApi.retryJob(jobId).map(_.map(_ => s"Job $id is back in its queue."))

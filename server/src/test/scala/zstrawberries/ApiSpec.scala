@@ -44,6 +44,37 @@ object ApiSpec extends ZIOSpecDefault:
         info.history.nonEmpty && info.history.last == info.current
       )
     },
+    test("unique, priority and kill over HTTP: a 409 names the holder, ?priority filters") {
+      for
+        engine <- TestKit.engine(setup)
+        routes  = ApiRoutes.routes(engine)
+        body    = """{"queue":"q","handler":"wait","priority":9,"uniqueKey":"inv-1"}"""
+        first  <- call(routes, post("/jobs", body))
+        job     = first.body.fromJson[Job].toOption.get
+        dup    <- call(routes, post("/jobs", body))
+        error   = dup.body.fromJson[ApiError.Conflict].toOption
+        same   <- call(routes, post("/jobs",
+                    """{"queue":"q","handler":"wait","uniqueKey":"inv-1",""" +
+                      """"unique":{"onConflict":"ReturnExisting"}}"""))
+        bad    <- call(routes, post("/jobs", """{"queue":"q","handler":"wait","priority":12}"""))
+        nines  <- call(routes, Request.get(URL.decode("/jobs?priority=9").toOption.get))
+        fives  <- call(routes, Request.get(URL.decode("/jobs?priority=5").toOption.get))
+        badQ   <- call(routes, Request.get(URL.decode("/jobs?priority=10").toOption.get))
+        _      <- waitForStatus(engine, job.id, JobStatus.Running)
+        kill   <- call(routes, Request.post(s"/jobs/${job.id}/kill", Body.empty))
+        again  <- call(routes, Request.post(s"/jobs/${job.id}/kill", Body.empty))
+        killed  = kill.body.fromJson[Job].toOption
+      yield assertTrue(
+        first.code == 200 || first.code == 201,
+        job.priority == 9, job.unique.map(_.key).contains("inv-1"),
+        dup.code == 409, error.flatMap(_.jobId).contains(job.id),
+        same.body.fromJson[Job].toOption.map(_.id).contains(job.id),
+        bad.code == 400,
+        nines.body.contains(job.id), !fives.body.contains(job.id), badQ.code == 400,
+        kill.code == 200, killed.exists(_.errorCode.contains("killed")),
+        again.code == 409
+      )
+    },
     test("console lines are split like a shell") {
       assertTrue(
         zstrawberries.cli.Cli.words("""enqueue q h a="x y" b='it''s' c=d\ e""") ==

@@ -14,6 +14,14 @@ z-strawberries run-now 3f2a                 # a recurring job keeps its schedule
 z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
                                             # (a stopped job run again does its steps again)
 z-strawberries interrupt 1cf0d6ef           # interrupt and keep its side effects
+z-strawberries kill 1cf0d6ef                # end a job that does not respond: Failed, not
+                                            # run again (its call may still finish)
+z-strawberries enqueue reports send_report user=7 --priority high --unique-fields user
+                                            # one report per user until it ended (409 names
+                                            # the job that holds the key)
+z-strawberries enqueue imports import_users --unique nightly --on-conflict existing \
+  --max-runtime 3600 --stuck-after 300      # the running import if there is one; limits
+z-strawberries jobs --priority 9            # only critical jobs
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
 z-strawberries retry 1cf0d6ef               # run an ended job again
 z-strawberries retry --queue emails --code smtp_down --yes   # many at once (without --yes: count)
@@ -24,6 +32,8 @@ z-strawberries queues                       # lanes, running, waiting, counts, s
 z-strawberries queue pause emails           # start no job of this queue (running ones end,
                                             # new ones wait); kept across restarts
 z-strawberries queue resume emails          # its jobs start again
+z-strawberries queue update emails --project shop --partitions 8 --stuck-after 120
+                                            # applies at once, no restart; running jobs go on
 z-strawberries busy [--project P]           # every running job of every project and node:
                                             # where, since when, attempt, what it does now
 z-strawberries system                       # uptime, workers, CPU, memory, threads, disk

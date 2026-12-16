@@ -41,7 +41,9 @@ object MigrationSpec extends ZIOSpecDefault:
   def on[A](port: Int)(f: Jedis => A): Task[A] =
     ZIO.attemptBlocking { val j = Jedis("localhost", port); try f(j) finally j.close() }
 
-  val now = java.lang.System.currentTimeMillis()
+  // A day ahead: set when the suite is built, which in a long run can be minutes before a
+  // test runs, so the times "now + 2 min" must still be in the future then.
+  val now = java.lang.System.currentTimeMillis() + 86400000L
 
   def sidekiq(j: Jedis, ns: String = ""): Unit =
     j.sadd(ns + "queues", "mailers", "default")

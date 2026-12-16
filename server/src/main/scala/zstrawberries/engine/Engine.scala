@@ -37,16 +37,18 @@ object Engine:
       tools       <- ZIO.service[Tools]
       handlers     = Handlers(setup.handlers)
       scripts     <- ScriptWorkers.make(store, handlers, tools.scripts)
-      recorder    <- Recorder.make(store)
       running     <- RunningJobs.make(tools.work)
+      recorder    <- Recorder.make(store, running.touch)
       completions <- Completions.make
       jobsLater   <- Promise.make[Nothing, Jobs]
       runner       = Runner(store, recorder, running, completions, handlers, tools, jobsLater)
       queues      <- QueueManager.make(setup.queues, store, recorder, runner, running, completions,
                        tools.work, tools.labels, tools.clusterVersion)
-      scheduler   <- JobScheduler.make(store, recorder, queues)
+      uniques     <- UniqueKeys.make(store)
+      scheduler   <- JobScheduler.make(store, recorder, queues, uniques)
       once        <- Semaphore.make(1)
-      jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once)
+      jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once,
+                       tools.clusterVersion, uniques)
       _           <- jobsLater.succeed(jobs)
       batches     <- Batches.make(store, jobs, completions)
       _           <- ZIO.foreachDiscard(setup.queues)(q =>
@@ -56,8 +58,8 @@ object Engine:
       races        = Races(jobs, queues, runner, running, store, recorder, tools.work)
       topics      <- Topics.make(setup.topics, store, jobs, queues, () => handlers.names.toSet)
       restoring   <- Semaphore.make(1)
-      backups      = Backups(store, queues, scheduler, running, flows, recorder, topics, setup.queues,
-                       () => handlers.names.toSet, restoring, scripts)
+      backups      = Backups(store, queues, scheduler, running, flows, recorder, topics,
+                       () => queues.configs, () => handlers.names.toSet, restoring, scripts)
       _           <- queues.startWorkers
       _           <- Recovery.run(store, queues, scheduler, flows, recorder)
       // Gauges go to 0 when the engine stops (added before the sampler, so it stops first).
@@ -65,6 +67,8 @@ object Engine:
                        queues.zeroGauges *> JobMetrics.leading(tools.labels, on = false))
       _           <- JobMetrics.leading(tools.labels, on = true)
       _           <- queues.sample.repeat(Schedule.spaced(sampleEvery)).forkScoped
+      _           <- StuckWatch.check(queues, running, recorder, tools)
+                       .repeat(Schedule.spaced(StuckWatch.every)).forkScoped
     yield Engine(tools.project, tools.node, jobs, queues, topics, races, flows, recorder, running,
       store, handlers, backups, scripts, batches)
 

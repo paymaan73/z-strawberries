@@ -28,7 +28,7 @@ final class Backups(
     flows: Flows,
     recorder: Recorder,
     topics: Topics,
-    configs: List[QueueConfig],
+    configs: () => List[QueueConfig], // the queues now (they may change while it runs)
     handlerNames: () => Set[String],
     restoring: Semaphore,
     scripts: ScriptWorkers
@@ -42,7 +42,8 @@ final class Backups(
       effects <- ZIO.foreach(jobs)(j => store.sideEffects(j.id)).map(_.flatten)
       hub     <- ZIO.when(queue.isEmpty)(topics.infos)
       code    <- ZIO.when(queue.isEmpty)(store.scripts)
-    yield Backup(1, version, now, queue, configs.filter(c => queue.forall(_ == c.name)), jobs, events, effects, hub, code)
+      kept     = configs().filter(c => queue.forall(_ == c.name))
+    yield Backup(1, version, now, queue, kept, jobs, events, effects, hub, code)
 
   /** Restores `backup`, or only the part of it in `only` (a queue). */
   def restore(backup: Backup, only: Option[String]): IO[ApiError, RestoreResult] =

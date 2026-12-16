@@ -19,14 +19,16 @@ object ApiRoutes:
     val jobs = engine.jobs
     Routes(
       Endpoints.enqueue.implement(req => jobs.enqueue(req)),
-      Endpoints.listJobs.implement { (queue, status, limit, batch, offset, text) =>
+      Endpoints.listJobs.implement { (queue, status, limit, batch, offset, text, priority) =>
         for
           s    <- ZIO.fromEither(parseStatus(status))
           _    <- knownQueue(engine, queue)
           n    <- ZIO.fromEither(atLeastOne("limit", limit.getOrElse(100)))
           skip  = offset.getOrElse(0)
           _    <- ZIO.when(skip < 0)(ZIO.fail(ApiError.BadRequest("offset can not be negative")))
-          list <- jobs.list(JobFilter(queue, s, batch, text), n, skip)
+          _    <- ZIO.foreachDiscard(priority)(p =>
+                    ZIO.fromEither(Priority.check(p)).mapError(ApiError.BadRequest(_)))
+          list <- jobs.list(JobFilter(queue, s, batch, text, priority), n, skip)
         yield list
       },
       Endpoints.retryJob.implement(id => jobs.retry(id)),
@@ -47,6 +49,7 @@ object ApiRoutes:
       Endpoints.deleteJob.implement(id => jobs.delete(id).as(Ack(s"job $id deleted"))),
       Endpoints.stopJob.implement(id => jobs.stop(id)),
       Endpoints.interruptJob.implement(id => jobs.interrupt(id)),
+      Endpoints.killJob.implement(id => jobs.kill(id)),
       Endpoints.rescheduleJob.implement((id, req) => jobs.reschedule(id, req)),
       Endpoints.runNow.implement(id => jobs.runNow(id)),
       Endpoints.listQueues.implement(_ => engine.queues.infos),

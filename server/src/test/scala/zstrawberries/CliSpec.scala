@@ -49,6 +49,38 @@ object CliSpec extends ZIOSpecDefault:
       )
     }
 ,
+    test("enqueue with priority, a unique key and limits; filter by priority; kill") {
+      for
+        engine <- TestKit.engine(setup)
+        port   <- Server.install(ApiRoutes.routes(engine))
+        url     = s"http://localhost:$port"
+        first  <- cli(url, "enqueue", "q", "wait", "user=7", "--priority", "high",
+                    "--unique-fields", "user", "--max-runtime", "600", "--stuck-after", "60")
+        id      = first._2.takeWhile(_ != ' ')
+        dup    <- cli(url, "enqueue", "q", "wait", "user=7", "--unique-fields", "user")
+        same   <- cli(url, "enqueue", "q", "wait", "user=7", "--unique-fields", "user",
+                    "--on-conflict", "existing")
+        both   <- cli(url, "enqueue", "q", "wait", "--unique", "k", "--unique-fields", "user")
+        badP   <- cli(url, "enqueue", "q", "wait", "--priority", "urgent")
+        _      <- waitForStatus(engine, id, JobStatus.Running)
+        sevens <- cli(url, "jobs", "--priority", "7")
+        none   <- cli(url, "jobs", "--priority", "0")
+        shown  <- cli(url, "job", id.take(8))
+        killed <- cli(url, "kill", id.take(8))
+        job    <- engine.store.get(id)
+      yield assertTrue(
+        first._1 == 0,
+        dup._1 == 1, dup._2.contains("409"), dup._2.contains(id),
+        same._1 == 0, same._2.startsWith(id),
+        both._1 != 0, badP._1 != 0,
+        sevens._2.contains(id.take(8)), !none._2.contains(id.take(8)),
+        shown._2.contains("7 (high)"), shown._2.contains("""wait:{"user":"7"}"""),
+        killed._1 == 0,
+        job.exists(j => j.status == JobStatus.Failed && j.errorCode.contains("killed") &&
+          j.priority == 7 && j.maxRuntimeSeconds.contains(600L) &&
+          j.stuckAfterSeconds.contains(60L))
+      )
+    },
     test("a command with missing arguments shows its own usage; a typo in a filter is an error") {
       for
         engine  <- TestKit.engine(setup)

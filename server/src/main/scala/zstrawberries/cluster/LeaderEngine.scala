@@ -3,7 +3,7 @@
 //   becomes leader -> wait until it has applied the whole log, then start an engine on a copy
 //                     of the replicated state; recovery re-enqueues jobs that were running
 //   stops leading  -> stop that engine (workers interrupted, nothing more is written)
-//   queues changed -> stop the engine and start it again with the new queues
+//   queues changed -> change them in the running engine (no restart, no job interrupted)
 //   project gone   -> stop
 // In between, the project's API on this node is forwarded to its leader (see ClusterRoutes).
 //
@@ -214,8 +214,9 @@ object LeaderEngine:
                      // A handover in progress decides itself when the engine stops.
                      case (true, Some(s), None) if !over && allowed => start(s)
                      case (true, Some(s), Some(a)) if a.setup.queues != s.queues && !over =>
-                       ZIO.logInfo(s"project $name: queues changed, engine restarted") *> stop(current) *>
-                         ZIO.when(allowed)(start(s))
+                       ZIO.logInfo(s"project $name: queues changed, applied without a restart") *>
+                         a.engine.queues.reconfigure(s.queues) *>
+                         current.set(Some(a.copy(setup = s)))
                      case (_, None, Some(_))     => stop(current)
                      case (false, _, Some(_))    =>
                        ZIO.logWarning(s"project $name: no longer the leader, engine stopped") *> stop(current)

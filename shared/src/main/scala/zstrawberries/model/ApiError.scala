@@ -9,6 +9,8 @@ sealed trait ApiError:
 
 object ApiError:
   final case class NotFound(message: String) extends ApiError derives JsonCodec, Schema
-  final case class Conflict(message: String) extends ApiError derives JsonCodec, Schema
+  /** `jobId`: the job that holds a unique key, when that is the conflict. */
+  final case class Conflict(message: String, jobId: Option[String] = None) extends ApiError
+      derives JsonCodec, Schema
   final case class BadRequest(message: String) extends ApiError derives JsonCodec, Schema
   final case class Rejected(message: String) extends ApiError derives JsonCodec, Schema

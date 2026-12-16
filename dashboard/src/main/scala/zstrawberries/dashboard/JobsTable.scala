@@ -7,7 +7,7 @@
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
-import zstrawberries.model.{Job, JobStatus}
+import zstrawberries.model.{Job, JobStatus, Priority}
 
 object JobsTable:
   /** A list that does not change while it is shown. */
@@ -17,8 +17,9 @@ object JobsTable:
     table(
       cls := "jobs-table",
       thead(
-        tr(th("Job"), th("Queue"), th(cls := "opt", "Handler"), th("Status"), th(cls := "opt", "Progress"),
-          th(cls := "opt", "Key"), th("Updated"))
+        tr(th("Job"), th("Queue"), th(cls := "opt", "Handler"), th("Status"),
+          th(cls := "opt", "Priority"), th(cls := "opt", "Progress"), th(cls := "opt", "Key"),
+          th("Updated"))
       ),
       tbody(children <-- jobs.split(_.id)((id, _, job) => row(id, job)))
     )
@@ -38,6 +39,7 @@ object JobsTable:
           j.error.map(text => div(cls := "error-text small clip", title := text, text))
         ).flatten)
       ),
+      td(cls := "opt", child <-- job.map(j => priority(j.priority))),
       td(cls := "opt", child <-- job.map(progress)),
       td(cls := "opt", child <-- job.map(_.key.fold[HtmlElement](span(cls := "muted", "-"))(k =>
         div(cls := "clip", title := k, code(k))))),
@@ -49,6 +51,12 @@ object JobsTable:
     )
 
   private def clipped(text: String): HtmlElement = div(cls := "clip", title := text, text)
+
+  // The usual priority is quiet; others stand out, higher ones more.
+  def priority(p: Int): HtmlElement =
+    if p == Priority.normal then span(cls := "muted", p.toString)
+    else span(cls := (if p > Priority.normal then "pill priority-high" else "pill priority-low"),
+      title := Priority.describe(p), p.toString)
 
   // A bar only says something for jobs that report progress.
   private def progress(job: Job): HtmlElement =
