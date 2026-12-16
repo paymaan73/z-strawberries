@@ -47,6 +47,10 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
   def saveScript(script: ScriptWorker): Task[Unit] = state.update(_.saveScript(script))
   def deleteScript(name: String): Task[Unit]       = state.update(_.deleteScript(name))
 
+  def aiContext: UIO[Option[AssistantContext]] = state.get.map(_.aiContext)
+  def saveAiContext(c: AssistantContext): Task[Unit] =
+    state.update(s => LogEntry.applyTo(s, LogEntry.AiContextSaved(c)))
+
   /** The whole state at once (used by the log store to write a snapshot). */
   def snapshot: UIO[MemoryState] = state.get
 

@@ -16,11 +16,15 @@ package zstrawberries.cluster
 
 object Protocol:
   /** 0: 0.7.0 and older (they report no version).
-    * 1: 0.8.0: the LeaseReleased marker in project logs, SetClusterVersion in the meta group. */
-  val version: Int = 1
+    * 1: 0.8.0: the LeaseReleased marker in project logs, SetClusterVersion in the meta group.
+    * 2: 0.9.0: AiContextSaved (the assistant's business context) in the default project. */
+  val version: Int = 2
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
+
+  /** The version that brought the assistant's business context into the log. */
+  val aiContext: Int = 2
 
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =
