@@ -45,7 +45,10 @@ final case class QueueInfo(
     lanes: List[Int] = Nil,             // waiting jobs per lane (partition)
     counts: Map[String, Int] = Map.empty, // remembered jobs of this queue by status
     waitingBytes: Long = 0,             // memory the payloads of the waiting jobs use
-    heldByRate: Int = 0                 // of `waiting`: taken from a lane, held by the rate limit
+    heldByRate: Int = 0,                // of `waiting`: taken from a lane, held by the rate limit
+    paused: Boolean = false,            // paused: accepts jobs, starts none
+    pausedSince: Option[Long] = None,
+    saturation: Option[QueueSaturation] = None // how busy its workers are, with a scaling hint
 ) derives JsonCodec, Schema
 
 /** A subscriber turns every event of its topic into a job in its own queue. `extra` is
@@ -93,8 +96,13 @@ final case class FlowResponse(parent: Job, children: List[Job]) derives JsonCode
 
 final case class Ack(message: String) derives JsonCodec, Schema
 
-/** Whether this server is quiet (starts no new job) and how many jobs it still runs. */
-final case class QuietState(quiet: Boolean, running: Int) derives JsonCodec, Schema
+/** Whether this server is quiet (starts no new job), how many jobs it still runs, and
+  * which queues are paused. */
+final case class QuietState(
+    quiet: Boolean,
+    running: Int,
+    pausedQueues: List[String] = Nil // paused queues of every project, as project/queue
+) derives JsonCodec, Schema
 
 /** Everything the server knows, or one queue's part of it, as one JSON document. Restoring
   * it brings that state back: the jobs with their status, payload, attempts, saved steps,

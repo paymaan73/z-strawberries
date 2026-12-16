@@ -50,6 +50,8 @@ object ApiRoutes:
       Endpoints.rescheduleJob.implement((id, req) => jobs.reschedule(id, req)),
       Endpoints.runNow.implement(id => jobs.runNow(id)),
       Endpoints.listQueues.implement(_ => engine.queues.infos),
+      Endpoints.pauseQueue.implement(name => engine.queues.pause(name, on = true)),
+      Endpoints.resumeQueue.implement(name => engine.queues.pause(name, on = false)),
       Endpoints.listHandlers.implement(_ => ZIO.succeed(engine.handlerNames)),
       Endpoints.enqueueMany.implement(req => engine.jobs.enqueueMany(req)),
       Endpoints.listScripts.implement(_ => engine.scripts.info),

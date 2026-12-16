@@ -3,6 +3,7 @@ package zstrawberries.engine
 
 import zio.*
 import zstrawberries.model.*
+import zstrawberries.model.ApiError.*
 import zstrawberries.store.JobStore
 
 final class QueueManager(
@@ -12,7 +13,10 @@ final class QueueManager(
     runner: Runner,
     running: RunningJobs,
     completions: Completions,
-    work: WorkSwitch
+    work: WorkSwitch,
+    labels: JobMetrics.Labels,
+    clusterVersion: () => Int,
+    tracks: Ref[Map[String, (Saturation.Track, QueueSaturation)]]
 ):
   def config(name: String): Option[QueueConfig] = queues.get(name).map(_.config)
 
@@ -23,7 +27,7 @@ final class QueueManager(
       ready    = job.copy(status = JobStatus.Enqueued, updatedAt = now)
       _       <- store.save(ready)
       _       <- recorder.event(job.id, EventKind.Enqueued, laneText(ready))
-      _       <- JobMetrics.jobEnqueued(job.queue)
+      _       <- JobMetrics.jobEnqueued(labels, job.queue)
       added   <- push(ready)
       dropped  = ready.copy(status = JobStatus.Dropped)
       result  <- if added then ZIO.succeed(ready)
@@ -39,7 +43,7 @@ final class QueueManager(
                   errorCode = None, updatedAt = now)
       _      <- store.update(again)
       _      <- recorder.event(job.id, EventKind.Retrying, why)
-      _      <- JobMetrics.jobRetried(job.queue)
+      _      <- JobMetrics.jobRetried(labels, job.queue)
       added  <- push(again)
       result <- if added then ZIO.succeed(again)
                 else store.get(job.id).flatMap {
@@ -91,7 +95,8 @@ final class QueueManager(
     ZIO.foreachDiscard(queue.budget)(_.give(job))
 
   private def bytesGauge(queue: JobQueue): UIO[Unit] =
-    ZIO.foreachDiscard(queue.budget)(b => b.used.flatMap(JobMetrics.waitingBytes(queue.config.name, _)))
+    ZIO.foreachDiscard(queue.budget)(b =>
+      b.used.flatMap(JobMetrics.waitingBytes(labels, queue.config.name, _)))
 
   private def fullText(name: String): String =
     config(name).flatMap(_.memoryMb) match
@@ -108,44 +113,120 @@ final class QueueManager(
 
   /** Every queue with its lane sizes, running jobs and job counts by status. */
   def infos: UIO[List[QueueInfo]] =
-    ZIO.foreach(queues.values.toList.sortBy(_.config.name)) { queue =>
-      val name = queue.config.name
-      for
-        lanes <- queue.laneSizes
-        held  <- queue.held // taken from a lane, waiting for the rate limit: still waiting
-        busy  <- running.count(name)
-        jobs  <- store.list(Some(name), None, Int.MaxValue)
-        bytes <- queue.waitingBytes
-        counts = jobs.groupBy(_.status.toString).map((status, list) => status -> list.size)
-      yield QueueInfo(queue.config, lanes.sum + held, busy, lanes, counts, bytes, held)
-    }
+    ZIO.foreach(queues.values.toList.sortBy(_.config.name))(info)
+
+  private def info(queue: JobQueue): UIO[QueueInfo] =
+    val name = queue.config.name
+    for
+      lanes  <- queue.laneSizes
+      held   <- queue.held // taken from a lane, waiting for the rate limit: still waiting
+      busy   <- running.count(name)
+      jobs   <- store.list(Some(name), None, Int.MaxValue)
+      bytes  <- queue.waitingBytes
+      paused <- queue.pausedSince
+      seen   <- tracks.get.map(_.get(name).map(_._2))
+      counts  = jobs.groupBy(_.status.toString).map((status, list) => status -> list.size)
+    yield QueueInfo(queue.config, lanes.sum + held, busy, lanes, counts, bytes, held,
+      paused.isDefined, paused, seen)
+
+  /** Pauses (no job of the queue starts, running ones go on to their end, new jobs are still
+    * accepted) or resumes a queue. Kept in the project's log, so it survives a restart and,
+    * in a cluster, a new leader. A cluster writes it only once every node knows it. */
+  def pause(name: String, on: Boolean): IO[ApiError, QueueInfo] =
+    queues.get(name) match
+      case None => ZIO.fail(NotFound(s"no queue named '$name'"))
+      case Some(queue) =>
+        val reached = clusterVersion()
+        val needed  = zstrawberries.cluster.Protocol.queuePause
+        for
+          _   <- ZIO.when(reached < needed)(ZIO.fail(Conflict(
+                   "the cluster is being upgraded: pausing a queue works once every node runs " +
+                     s"0.10.0 or newer (cluster version $needed, now $reached)")))
+          was <- queue.pausedSince
+          now <- Time.now
+          _   <- ZIO.when(was.isDefined != on)(
+                   store.savePaused(name, on, now)
+                     .mapError(e => Conflict(s"the change was not stored: ${e.getMessage}; retry"))
+                     *> queue.setPaused(Option.when(on)(now))
+                     *> ZIO.logInfo(s"queue $name of project ${labels.project} " +
+                       (if on then "paused: no job of it starts"
+                        else "resumed: its jobs start again")))
+          out <- info(queue)
+        yield out
+
+  /** The paused queues of this engine, with the time each was paused. */
+  def paused: UIO[List[(String, Long)]] =
+    ZIO.foreach(queues.values.toList)(q => q.pausedSince.map(_.map(q.config.name -> _)))
+      .map(_.flatten.sortBy(_._1))
+
+  /** One saturation sample of every queue: remembered for the hints and set as gauges. */
+  def sample: UIO[Unit] =
+    for
+      now   <- Time.now
+      since <- store.waitingSince
+      _     <- ZIO.foreachDiscard(queues.values) { queue =>
+                 val c = queue.config
+                 for
+                   waiting <- queue.waiting
+                   held    <- queue.held
+                   busy    <- running.count(c.name)
+                   paused  <- queue.pausedSince
+                   oldest   = since.get(c.name).fold(0L)((_, at) => (now - at).max(0L))
+                   s        = Saturation.Sample(now, c.partitions, busy.min(c.partitions), waiting,
+                                held, oldest, paused.isDefined, c.rateLimit.map(_.describe))
+                   track   <- tracks.get.map(_.get(c.name).fold(Saturation.Track())(_._1).next(s))
+                   view     = QueueSaturation(s.workers, s.busy, waiting, oldest / 1000,
+                                track.saturatedMillis(now) / 1000, Saturation.hint(s, track))
+                   _       <- tracks.update(_.updated(c.name, track -> view))
+                   _       <- gauges(c.name, s, view)
+                 yield ()
+               }
+    yield ()
+
+  private def gauges(name: String, s: Saturation.Sample, view: QueueSaturation): UIO[Unit] =
+    val m = JobMetrics
+    def set(g: zio.metrics.Metric.Gauge[Double], v: Double) = m.gauge(g, labels, name, v)
+    set(m.workers, s.workers.toDouble) *> set(m.busyWorkers, s.busy.toDouble) *>
+      set(m.waiting, s.waiting.toDouble) *> set(m.held, s.held.toDouble) *>
+      set(m.oldestWait, (s.oldestWaitMs / 1000).toDouble) *>
+      set(m.paused, if s.paused then 1.0 else 0.0) *>
+      set(m.saturatedFor, view.saturatedSeconds.toDouble)
+
+  /** Sets this engine's gauges to 0 when it stops, so a node that no longer runs the project
+    * does not go on reporting its last numbers (sum the series over nodes). */
+  def zeroGauges: UIO[Unit] =
+    ZIO.foreachDiscard(queues.keys)(name =>
+      gauges(name, Saturation.Sample(0, 0, 0, 0, 0, 0, paused = false, None),
+        QueueSaturation(0, 0, 0, 0, 0)))
 
   /** Empties the lanes of one queue, or of all: the jobs waiting there are not run. */
   def drain(queue: Option[String]): UIO[Unit] =
     ZIO.foreachDiscard(queues.values.filter(q => queue.forall(_ == q.config.name)))(q =>
       ZIO.foreachDiscard(q.lanes)(_.takeAll.flatMap(ZIO.foreachDiscard(_)(giveBack(q, _)))) *> bytesGauge(q))
 
-  /** One worker fiber per lane: take a job, wait while the server is quiet and for the rate
-    * limit, run it, take the next one. Forever. A job taken while the server is quiet stays
-    * with its worker (still Enqueued, counted as held), so the lane keeps its order. */
+  /** One worker fiber per lane: take a job, wait while the server is quiet or the queue is
+    * paused and for the rate limit, run it, take the next one. Forever. A job taken while
+    * the server is quiet stays with its worker (still Enqueued, counted as held), so the
+    * lane keeps its order. */
   def startWorkers: URIO[Scope, Unit] =
     ZIO.foreachDiscard(queues.values) { queue =>
       ZIO.foreachDiscard(queue.lanes) { lane =>
         lane.take
           .tap(job => giveBack(queue, job) *> bytesGauge(queue))
-          .flatMap(job => queue.passGate(work.awake) *> runIfStillWanted(job, queue))
+          .flatMap(job =>
+            queue.passGate(work.awake *> queue.unpaused) *> runIfStillWanted(job, queue))
           .forever.forkScoped
       }
     }
 
   // The job may have been deleted or cancelled while it waited in the lane.
   // Its retries wait for the rate limit too (the job is running, so it is not counted held),
-  // and while the server is quiet no new attempt starts.
+  // and while the server is quiet or the queue is paused no new attempt starts.
   private def runIfStillWanted(job: Job, queue: JobQueue): UIO[Unit] =
     store.get(job.id).flatMap {
       case Some(current) if current.status == JobStatus.Enqueued =>
         runner.run(current, queue.config, StopMode.Interrupt,
-          work.awake *> ZIO.foreachDiscard(queue.gate)(_.pass)).ignore
+          work.awake *> queue.unpaused *> ZIO.foreachDiscard(queue.gate)(_.pass)).ignore
       case _ => ZIO.unit
     }
 
@@ -168,7 +249,15 @@ object QueueManager:
       runner: Runner,
       running: RunningJobs,
       completions: Completions,
-      work: WorkSwitch
+      work: WorkSwitch,
+      labels: JobMetrics.Labels = JobMetrics.Labels("default", Tools.singleNode),
+      clusterVersion: () => Int = () => Int.MaxValue
   ): UIO[QueueManager] =
-    ZIO.foreach(configs)(c => JobQueue.make(c).map(c.name -> _))
-      .map(pairs => QueueManager(pairs.toMap, store, recorder, runner, running, completions, work))
+    for
+      pairs  <- ZIO.foreach(configs)(c => JobQueue.make(c).map(c.name -> _))
+      // Paused queues stay paused after a restart or on a new leader: before any worker starts.
+      paused <- store.pausedQueues
+      _      <- ZIO.foreachDiscard(pairs)((name, q) => q.setPaused(paused.get(name)))
+      tracks <- Ref.make(Map.empty[String, (Saturation.Track, QueueSaturation)])
+    yield QueueManager(pairs.toMap, store, recorder, runner, running, completions, work, labels,
+      clusterVersion, tracks)

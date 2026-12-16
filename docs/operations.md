@@ -28,7 +28,7 @@ All settings are environment variables.
 | `ANTHROPIC_API_KEY` | (none: assistant off) | turns on the built-in assistant (Ask page, `/assistant/chat`, `ask`); see [ai.md](ai.md). Never logged |
 | `ZSTRAWBERRIES_AI_MODEL` | `claude-opus-5-5` | the assistant's model |
 | `ZSTRAWBERRIES_AI_EFFORT` | `low` | the assistant's effort: `low`, `medium`, `high`, `xhigh` or `max` |
-| `ZSTRAWBERRIES_AI_WRITE` | `off` | `on` offers write tools (retry, stop, cancel, quiet) to MCP clients and the assistant; the assistant's changes need a Confirm |
+| `ZSTRAWBERRIES_AI_WRITE` | `off` | `on` offers write tools (retry, stop, cancel, quiet, pause and resume a queue) to MCP clients and the assistant; the assistant's changes need a Confirm |
 | `ZSTRAWBERRIES_MCP` | `on` | `off` removes the MCP server at `POST /mcp` |
 | `ZSTRAWBERRIES_AI_CONTEXT_FILE` | (none) | Markdown file with the business context for the AI; text saved in the dashboard wins over it |
 | `ZSTRAWBERRIES_AI_MAX_ROUNDS` | `8` | most tool rounds per question (1 to 30) |
@@ -122,21 +122,90 @@ data/
 
 - `GET /livez` and `GET /readyz` (public, no API key): liveness and readiness probes for
   load balancers and Kubernetes; see [deployment.md](deployment.md#health-probes).
-- `GET /metrics` (Prometheus):
-  - `zstrawberries_jobs_enqueued_total{queue}`
-  - `zstrawberries_jobs_finished_total{queue,status}`
-  - `zstrawberries_jobs_running{queue}`
-  - `zstrawberries_job_duration_ms{queue}` (histogram)
+- `GET /metrics` (Prometheus). Job and queue metrics carry `project`, `queue` and `node`
+  (`single` on a single server; the node id in a cluster):
+  - `zstrawberries_jobs_enqueued_total`, `zstrawberries_jobs_retried_total`
+  - `zstrawberries_jobs_finished_total{...,status}`
+  - `zstrawberries_jobs_running`
+  - `zstrawberries_job_duration_ms` (histogram)
+  - `zstrawberries_queue_waiting_bytes`: payload bytes of the waiting jobs
+  - Saturation, sampled every 5 s by the engine that runs the project:
+    `zstrawberries_queue_workers` (lanes), `zstrawberries_queue_busy_workers` (lanes running
+    a job), `zstrawberries_queue_waiting` (jobs waiting, held ones included),
+    `zstrawberries_queue_held` (held back by the rate limit),
+    `zstrawberries_queue_oldest_wait_seconds`, `zstrawberries_queue_paused` (1 while
+    paused), `zstrawberries_queue_saturated_seconds` (how long every lane has been busy while
+    jobs wait; 0 otherwise)
+  - `zstrawberries_project_leader{project,node}`: 1 on the node that runs the project
   - `zstrawberries_store_fsync_ms` (histogram): time to write and fsync one batch; alert on
     its high quantiles to see a slow disk before memory or `503`s do
   - `zstrawberries_store_batch_size` (histogram): changes per fsync
   - `zstrawberries_store_pending_writes`: changes not on disk yet
   - `zstrawberries_raft_unreadable_entries_total{group}` (cluster): Raft log changes this
     node skipped because it could not read them (written by a newer node); alert above 0
-- `GET /queues` returns waiting and running counts per queue and per lane; useful for
-  alerting on backlog.
+- `GET /queues` returns waiting and running counts per queue and per lane, whether a queue
+  is paused, and `saturation` with a scaling hint (see below).
+- `GET /busy` (dashboard Busy page, `z-strawberries busy`): every running job of every
+  project and, in a cluster, every node.
 - `GET /events` streams every timeline event (Server-Sent Events).
 - Logs go to stdout. Lines written while a job runs carry `job_id`.
+
+In a cluster only the node that runs a project reports its queue gauges; the others report
+0 (a node sets them to 0 when it stops running a project). Use `max by (project, queue)` or
+`sum by (project, queue)` over nodes. Until 0.10.0 the job metrics had only a `queue` label:
+dashboards and alerts that match on it exactly need the new labels.
+
+### Saturation and scaling hints
+
+A queue runs at most one job per lane (`partitions`). The engine samples every queue every
+5 s and `GET /queues` (dashboard queue cards, `z-strawberries queues`, the `queue_overview`
+AI tool) adds a short hint when one of these lasts 5 minutes or more:
+
+- every lane busy while jobs wait: add lanes, if the work allows it, or split the queue;
+- jobs held back by the queue's rate limit: more lanes will not help, a higher limit would;
+- the oldest waiting job waits longer and longer (at least a minute, and 50% more than 5
+  minutes ago): the queue does not keep up.
+
+A paused queue gets no hint. Example Prometheus alert rules:
+
+```yaml
+groups:
+  - name: z-strawberries
+    rules:
+      - alert: QueueSaturated
+        expr: max by (project, queue) (zstrawberries_queue_saturated_seconds) > 600
+        for: 1m
+        annotations:
+          summary: "{{ $labels.project }}/{{ $labels.queue }}: every lane busy for 10 min while jobs wait"
+      - alert: QueueBacklogOld
+        expr: max by (project, queue) (zstrawberries_queue_oldest_wait_seconds) > 900
+        for: 5m
+        annotations:
+          summary: "{{ $labels.project }}/{{ $labels.queue }}: the oldest job waits over 15 min"
+      - alert: QueuePausedLong
+        expr: max by (project, queue) (zstrawberries_queue_paused) == 1
+        for: 1h
+        annotations:
+          summary: "{{ $labels.project }}/{{ $labels.queue }} has been paused for an hour"
+      - alert: ProjectWithoutLeader
+        expr: sum by (project) (zstrawberries_project_leader) == 0
+        for: 2m
+        annotations:
+          summary: "no node runs project {{ $labels.project }}"
+```
+
+`ProjectWithoutLeader` needs a series per project, so it fires only for a project that had
+a leader since Prometheus last saw the node.
+
+### Pausing one queue
+
+`z-strawberries queue pause NAME` (or `POST /queues/NAME/pause`, or the Pause button on the
+dashboard's queue card) stops one queue of a project from starting jobs: running jobs go on
+to their end, new jobs are accepted and wait, other queues go on. A retry of a running job
+waits too. The pause is written to the project's log, so it stays after a restart and, in a
+cluster, on a new leader, until `queue resume NAME`. `GET /quiet` and `z-strawberries quiet
+status` list paused queues, as does the Busy page. Quiet mode (`/quiet`) is the whole
+server's switch; a paused queue stays paused when quiet mode ends.
 
 ## Performance and tuning
 

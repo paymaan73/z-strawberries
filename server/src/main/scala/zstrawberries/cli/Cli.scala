@@ -52,7 +52,14 @@ object Cli:
       |                                              far); every list unless --by
       |
       |Server
-      |  queues                                      queues, lanes and job counts
+      |  busy [--project P]                          running jobs of every project (in a cluster,
+      |                                              of every node), longest first: node, start,
+      |                                              attempt, newest timeline line, CPU, memory
+      |  queues                                      queues, lanes and job counts, paused queues
+      |                                              and scaling hints
+      |  queue pause NAME                            start no job of queue NAME (running ones end,
+      |                                              new ones wait); kept across restarts
+      |  queue resume NAME                           its jobs start again
       |  handlers                                    job handler names
       |  cluster                                     this node's role in a cluster
       |  node drain [ID] [--wait] [--timeout SEC]    hand every project node ID (default: the
@@ -68,7 +75,8 @@ object Cli:
       |                                              a restart); --wait returns when none runs,
       |                                              exit 1 if some still run after --timeout
       |                                              (default 300)
-      |  quiet status                                is the server quiet, how many jobs run
+      |  quiet status                                is the server quiet, how many jobs run,
+      |                                              which queues are paused
       |  resume                                      end quiet mode: jobs start again
       |
       |Assistant (needs ANTHROPIC_API_KEY on the server; see docs/ai.md)
@@ -267,6 +275,16 @@ object Cli:
                        t => api.as[ProjectInfo](t).map(p =>
                          s"queue $name ${if adding then "added to" else "removed from"} ${p.name}\n\n${View.project(p)}"))
         yield out
+      case "queue" :: ("pause" | "resume") :: name :: Nil =>
+        val verb = words(1)
+        raw(api.post(s"/queues/${enc(name)}/$verb"))(t => api.as[QueueInfo](t).map(q =>
+          if q.paused then s"queue ${q.config.name} paused: none of its jobs starts; running " +
+            s"ones go on to their end, new ones wait (${View.waitingText(q)})"
+          else s"queue ${q.config.name} resumed: its jobs start again (${View.waitingText(q)})"))
+      case "busy" :: Nil =>
+        // Every project unless --project is given on the command line (not from the environment).
+        val only = o.get("project").fold("")(p => s"?project=${enc(p)}")
+        raw(api.get(s"/busy$only"))(t => api.as[BusyReport](t).map(View.busy))
       case "ask" :: question if question.nonEmpty => Ask.run(api, question.mkString(" "), json)
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))

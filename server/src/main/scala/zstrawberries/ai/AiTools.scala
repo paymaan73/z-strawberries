@@ -37,6 +37,7 @@ final class AiTools(system: JobSystem, val write: Boolean):
       case "server_health"   => health
       case "metrics_summary" => metrics(a.project, a.int("since_minutes", 60))
       case "list_batches"    => batches(a.project, a.int("limit", 10).min(50))
+      case "busy_jobs"       => busy(a.str("project"), a.int("limit", 30).min(100))
       case w if !write && ToolSpecs.write.exists(_.name == w) =>
         ZIO.fail(s"$w is a write tool; it is off (ZSTRAWBERRIES_AI_WRITE=on turns write tools on)")
       case "retry_job"         => a.required("job_id").flatMap(retryJob(a.project, _))
@@ -44,6 +45,8 @@ final class AiTools(system: JobSystem, val write: Boolean):
       case "stop_job" => a.required("job_id").flatMap(stopJob(a.project, _, a.bool("revert", true)))
       case "cancel_scheduled_job" => a.required("job_id").flatMap(cancelScheduled(a.project, _))
       case "set_quiet"            => setQuiet(a.bool("quiet", true))
+      case "pause_queue"          => a.required("queue").flatMap(pauseQueue(a.project, _, true))
+      case "resume_queue"         => a.required("queue").flatMap(pauseQueue(a.project, _, false))
       case other                  => ZIO.fail(s"no tool named '$other'")
     run.catchAll(e => ZIO.succeed(ToolOutcome.failed(e)))
 
@@ -66,6 +69,8 @@ final class AiTools(system: JobSystem, val write: Boolean):
       case "cancel_scheduled_job" => s"Cancel scheduled job$id$in"
       case "set_quiet" => if a.bool("quiet", true) then "Quiet this server (no new job starts)"
         else "Resume this server (jobs start again)"
+      case "pause_queue" => s"Pause queue ${queueOf(a)}$in (none of its jobs starts)"
+      case "resume_queue" => s"Resume queue ${queueOf(a)}$in (its jobs start again)"
       case other => s"$other$in"
 
   // ---- read tools ----
@@ -107,6 +112,9 @@ final class AiTools(system: JobSystem, val write: Boolean):
           "waiting" -> num(q.waiting.toLong),
           "running" -> num(q.running.toLong),
           "heldByRateLimit" -> (if q.heldByRate > 0 then num(q.heldByRate.toLong) else Json.Null),
+          "paused" -> bool(q.paused),
+          "oldestWaitSeconds" -> q.saturation.fold(Json.Null)(s => num(s.oldestWaitSeconds)),
+          "scalingHint" -> opt(q.saturation.flatMap(_.hint)),
           "counts" -> counts(q.counts),
           "lanes" -> num(q.config.partitions.toLong),
           "maxAttempts" -> num(q.config.maxAttempts.toLong),
@@ -376,6 +384,39 @@ final class AiTools(system: JobSystem, val write: Boolean):
         s"${ended.size} job(s) ended in $project in the last $minutes min"
       )
 
+  private def busy(project: Option[String], limit: Int): ZIO[Client, String, ToolOutcome] =
+    val only = project.fold("")(p => s"?project=${enc(p)}")
+    system.node(Method.GET, s"/busy$only").flatMap(system.decode[BusyReport]).map { r =>
+      val rows = r.jobs.take(limit).map(j =>
+        obj(
+          "id" -> str(j.id),
+          "project" -> str(j.project),
+          "queue" -> str(j.queue),
+          "handler" -> str(j.handler),
+          "node" -> str(j.node),
+          "started" -> time(j.startedAt),
+          "runningSeconds" -> num(j.runningMillis / 1000),
+          "attempt" -> str(s"${j.attempt} of ${j.maxAttempts}"),
+          "progress" -> num(j.progress.toLong),
+          "lastActivity" -> opt(j.activity.map(cut(_, 160))),
+          "lastActivityAt" -> time(j.activityAt),
+          "cpuMillis" -> num(j.cpuMillis),
+          "memoryMb" -> num(j.memoryBytes / (1024L * 1024L))
+        ))
+      val missing = r.nodes.filterNot(_.answered).map(n => obj(
+        "node" -> str(n.node), "reason" -> opt(n.message)))
+      ToolOutcome(
+        obj(
+          "running" -> num(r.jobs.size.toLong),
+          "jobs" -> arr(rows),
+          "pausedQueues" -> strs(r.pausedQueues.map(p => s"${p.project}/${p.queue}")),
+          "partial" -> bool(r.partial),
+          "nodesNotAnswering" -> arr(missing),
+          "note" -> str(untrusted)
+        ),
+        s"${r.jobs.size} running" + (if r.partial then " (some nodes did not answer)" else ""))
+    }
+
   private def batches(project: String, limit: Int): ZIO[Client, String, ToolOutcome] =
     system.get[List[BatchInfo]](project, "/batches").map { list =>
       val rows = list.take(limit).map(b =>
@@ -451,6 +492,18 @@ final class AiTools(system: JobSystem, val write: Boolean):
     yield ToolOutcome(
       obj("message" -> str(ack.message)),
       s"scheduled job ${full.take(8)} cancelled")
+
+  private def queueOf(a: Args): String = a.str("queue").getOrElse("?")
+
+  private def pauseQueue(project: String, queue: String, on: Boolean)
+      : ZIO[Client, String, ToolOutcome] =
+    val verb = if on then "pause" else "resume"
+    system.project(project, Method.POST, s"/queues/${enc(queue)}/$verb")
+      .flatMap(system.decode[QueueInfo])
+      .map(q => ToolOutcome(
+        obj("project" -> str(project), "queue" -> str(q.config.name), "paused" -> bool(q.paused),
+          "waiting" -> num(q.waiting.toLong), "running" -> num(q.running.toLong)),
+        s"queue ${q.config.name} in $project ${if q.paused then "paused" else "resumed"}"))
 
   private def setQuiet(quiet: Boolean): ZIO[Client, String, ToolOutcome] =
     system.node(Method.POST, if quiet then "/quiet" else "/resume").flatMap(

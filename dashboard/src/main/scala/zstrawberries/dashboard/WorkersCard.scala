@@ -14,7 +14,9 @@ object WorkersCard:
     val both  = total.combineWith(busy)
     div(
       cls := "card panel",
-      div(cls := "panel-head", h2("Workers"), span(cls := "pill", text <-- both.map((t, b) => s"${percentOf(b, t)} busy"))),
+      div(cls := "panel-head", h2("Workers"),
+        span(cls := "pill", text <-- both.map((t, b) => s"${percentOf(b, t)} busy")),
+        Router.link(Page.Busy, cls := "see-all", "What runs now")),
       div(
         cls := "worker-numbers",
         number(total, "workers"),
@@ -29,7 +31,9 @@ object WorkersCard:
         tbody(children <-- queues.split(_.config.name) { (name, _, q) =>
           val used = q.map(x => x.running.min(x.config.partitions))
           tr(
-            td(Router.link(Page.Jobs(queue = name), name)),
+            td(Router.link(Page.Jobs(queue = name), name),
+              child <-- q.map(_.paused).distinct.map(on =>
+                if on then QueueCard.pausedPill else emptyNode)),
             td(text <-- q.map(_.config.partitions.toString)),
             td(text <-- used.map(_.toString)),
             td(text <-- q.map(_.waiting.toString)),

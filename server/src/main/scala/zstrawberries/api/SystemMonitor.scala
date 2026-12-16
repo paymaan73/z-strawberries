@@ -54,11 +54,19 @@ final class SystemMonitor private (mode: UIO[String], dataDir: String, history: 
         history = (past :+ current).toList
       )
 
+  /** The cheap part of `info` (no walk over the data dir), for the cluster view. */
+  def load: UIO[SystemMonitor.Load] =
+    ZIO.succeed(SystemMonitor.Load(share(os.getProcessCpuLoad), memory.getHeapMemoryUsage.getUsed,
+      memory.getHeapMemoryUsage.getMax, runtime.getStartTime))
+
   private def record: UIO[Unit] =
     Clock.currentTime(java.util.concurrent.TimeUnit.MILLISECONDS)
       .flatMap(now => history.update(h => (h :+ sample(now)).takeRight(keep)))
 
 object SystemMonitor:
+  /** This process's CPU (share of all cores), heap and start time. */
+  final case class Load(cpu: Double, heapUsed: Long, heapMax: Long, startedAt: Long)
+
   private val every = 5.seconds
   private val keep  = 120 // 10 minutes
 
