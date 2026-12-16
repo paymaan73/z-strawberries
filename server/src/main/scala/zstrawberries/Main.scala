@@ -34,6 +34,25 @@ object Main extends ZIOAppDefault:
       ProjectRoutes.answer(ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.events(engine) ++
         LiveRoutes.console(self, config.apiKeys.headOption, name)))
 
+  // A stop signal (SIGTERM, Ctrl-C) does not cut running jobs off: the server goes quiet
+  // (no new job starts), waits up to ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS for the running
+  // ones while it still answers the API, and only then stops. A job still running after
+  // that is interrupted and runs again on the next start, from its last saved step.
+  private def stopGently(work: WorkSwitch): UIO[Unit] =
+    val timeout = Duration.fromSeconds(config.shutdownTimeoutSeconds.toLong)
+    for
+      busy <- work.running
+      _    <- ZIO.logInfo(s"stopping: quiet, waiting up to ${timeout.toSeconds} s for $busy running job(s)")
+      left <- work.drain(timeout)
+      _    <- if left == 0 then ZIO.logInfo("stopping: no job is running")
+              else ZIO.logWarning(s"stopping: $left job(s) still running after ${timeout.toSeconds} s are " +
+                "interrupted; they run again on the next start, from their last saved step")
+    yield ()
+
+  // The app waits for the gentle stop above, with room to close everything after it.
+  override def gracefulShutdownTimeout: Duration =
+    Duration.fromSeconds(config.shutdownTimeoutSeconds.toLong + 30)
+
   private val org = ZIO.fromEither(Projects.checkOrg(config.org)).mapError(IllegalArgumentException(_))
 
   private val warnIfOpen =
@@ -46,16 +65,17 @@ object Main extends ZIOAppDefault:
   val single =
     for
       engine   <- ZIO.service[Engine]
+      tools    <- ZIO.service[Tools]
       fake     <- ZIO.serviceWithZIO[AppDb](FakeWorld.make)
       monitor  <- SystemMonitor.make(ZIO.succeed("single server"), config.dataDir)
       _        <- org
       projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine, projectRoutes)
       locked    = ApiAuth.protect(config.apiKeys)(
                     ProjectRoutes.manage(projects) ++ LiveRoutes.metrics ++ LiveRoutes.system(monitor) ++
-                      ProjectRoutes.dispatch(projects))
+                      LiveRoutes.quiet(tools.work) ++ ProjectRoutes.dispatch(projects))
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
       _      <- warnIfOpen
-      _      <- Server.serve(locked ++ localRoutes(fake))
+      _      <- Server.serve(locked ++ localRoutes(fake)).onInterrupt(stopGently(tools.work))
     yield ()
 
   /** One node of a cluster. Every project is its own Raft group: its own replicated log and
@@ -81,11 +101,11 @@ object Main extends ZIOAppDefault:
                     config.dataDir)
       locked    = ApiAuth.protect(config.apiKeys)(
                     ClusterRoutes.manage(projects) ++ ClusterRoutes.status(projects) ++ LiveRoutes.metrics ++
-                      LiveRoutes.system(monitor) ++ ProjectRoutes.dispatch(projects))
+                      LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work) ++ ProjectRoutes.dispatch(projects))
       peers     = cluster.peers.map(_.id).mkString(", ")
       _        <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}, organization ${config.org}")
       _        <- warnIfOpen
-      _        <- Server.serve(locked ++ localRoutes(fake))
+      _        <- Server.serve(locked ++ localRoutes(fake)).onInterrupt(stopGently(tools.work))
     yield ()
 
   private val common =

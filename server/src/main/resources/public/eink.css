@@ -236,6 +236,7 @@ html .message.ok { background: var(--sheet); color: var(--ink); border: 1px soli
 html .toast.ok { background: var(--ink); color: var(--sheet); }
 html .toast.error { background: var(--sheet); color: var(--ink); border-left-width: 6px; }
 html .offline-banner { background: var(--tint); color: var(--ink); border-bottom: 2px solid var(--ink); }
+html .quiet-banner { background: var(--sheet); color: var(--ink); border-bottom: 2px dashed var(--ink); }
 html .skeleton { background: var(--tint); border: 1px dashed var(--rule); border-radius: 4px; }
 html .error-state { background: var(--sheet); border: 1px solid var(--ink); border-left-width: 5px; border-radius: 4px; }
 html .error-state .error-title { color: var(--ink); }

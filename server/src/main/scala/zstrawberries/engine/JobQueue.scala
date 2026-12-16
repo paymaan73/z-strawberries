@@ -29,9 +29,11 @@ final class JobQueue(
 
   def waiting: UIO[Int] = laneSizes.map(_.sum).zipWith(held)(_ + _)
 
-  /** Waits for the rate limit (if any) while the job counts as held. */
-  def passGate: UIO[Unit] =
-    ZIO.foreachDiscard(gate)(g => ZIO.acquireReleaseWith(heldRef.update(_ + 1))(_ => heldRef.update(_ - 1))(_ => g.pass))
+  /** Waits for `first` (the server's quiet switch), then for the rate limit (if any), while
+    * the job counts as held. */
+  def passGate(first: UIO[Unit] = ZIO.unit): UIO[Unit] =
+    ZIO.acquireReleaseWith(heldRef.update(_ + 1))(_ => heldRef.update(_ - 1))(_ =>
+      first *> ZIO.foreachDiscard(gate)(_.pass))
 
   def waitingBytes: UIO[Long] = budget.fold(ZIO.succeed(0L))(_.used)
 

@@ -28,6 +28,15 @@ object LiveRoutes:
   def system(monitor: SystemMonitor): Routes[Any, Response] =
     Routes(Endpoints.system.implement(_ => monitor.info))
 
+  /** GET /quiet, POST /quiet and POST /resume: this server's quiet switch. */
+  def quiet(work: zstrawberries.engine.WorkSwitch): Routes[Any, Response] =
+    val state = work.isQuiet.zipWith(work.running)(zstrawberries.model.QuietState(_, _))
+    Routes(
+      Endpoints.quietState.implement(_ => state),
+      Endpoints.quiet.implement(_ => work.quiet *> ZIO.logInfo("quiet: no new job starts") *> state),
+      Endpoints.resume.implement(_ => work.resume *> ZIO.logInfo("resumed: jobs start again") *> state)
+    )
+
   /** POST /console: a command line tool command, run by this node against itself. */
   def console(self: String, serverKey: Option[String], project: String): Routes[zio.http.Client, Response] =
     Routes(Endpoints.console.implement(req => zstrawberries.cli.Cli.console(req.line, self, serverKey, project)))

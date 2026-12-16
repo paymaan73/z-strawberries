@@ -8,7 +8,7 @@ object ServerCard:
   def view(info: SystemInfo): HtmlElement =
     div(
       cls := "card panel",
-      div(cls := "panel-head", h2("Server"), span(cls := "pill", info.mode)),
+      div(cls := "panel-head", h2("Server"), span(cls := "pill", info.mode), Quiet.toggle),
       dl(
         cls := "facts",
         fact("Uptime", s"${Format.span(info.now - info.startedAt)} (since ${Format.stamp(info.startedAt)})"),

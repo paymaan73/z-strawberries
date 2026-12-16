@@ -17,9 +17,12 @@ final case class RunningJob(
     finished: Promise[Nothing, Unit]       // completed after the revert is done
 )
 
-final class RunningJobs(ref: Ref[Map[String, RunningJob]]):
-  def add(r: RunningJob): UIO[Unit]       = ref.update(_ + (r.job.id -> r))
-  def remove(id: String): UIO[Unit]       = ref.update(_ - id)
+final class RunningJobs(ref: Ref[Map[String, RunningJob]], work: WorkSwitch):
+  // The server-wide count (for a graceful stop) follows this engine's map.
+  def add(r: RunningJob): UIO[Unit] =
+    ref.modify(m => (!m.contains(r.job.id), m + (r.job.id -> r))).flatMap(n => ZIO.succeed(if n then work.started()))
+  def remove(id: String): UIO[Unit] =
+    ref.modify(m => (m.contains(id), m - id)).flatMap(had => ZIO.succeed(if had then work.ended()))
   def isRunning(id: String): UIO[Boolean] = ref.get.map(_.contains(id))
   def count(queue: String): UIO[Int]      = ref.get.map(_.values.count(_.job.queue == queue))
   /** The running jobs of one queue, or of all queues. */
@@ -39,4 +42,4 @@ final class RunningJobs(ref: Ref[Map[String, RunningJob]]):
     }
 
 object RunningJobs:
-  def make: UIO[RunningJobs] = Ref.make(Map.empty[String, RunningJob]).map(RunningJobs(_))
+  def make(work: WorkSwitch): UIO[RunningJobs] = Ref.make(Map.empty[String, RunningJob]).map(RunningJobs(_, work))

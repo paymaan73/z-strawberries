@@ -18,7 +18,7 @@ object ClusterSpec extends ZIOSpecDefault:
   )
 
   final case class TestNode(id: String, raft: RaftNode, leader: LeaderEngine, scope: Scope.Closeable,
-      server: ClusterServer, projects: ClusterProjects)
+      server: ClusterServer, projects: ClusterProjects, work: WorkSwitch)
 
   // Short, so the tests do not wait long; the server's default is 5 s.
   val lease: Duration = 1.second
@@ -31,12 +31,13 @@ object ClusterSpec extends ZIOSpecDefault:
       scope  <- Scope.make
       calls  <- Ref.make(Vector.empty[String])
       db     <- AppDb.make(s"cluster-${config.self.id}-${java.util.UUID.randomUUID}")
-      tools   = Tools(FakeHttp(calls), db, "http://fake")
+      work    = WorkSwitch()
+      tools   = Tools(FakeHttp(calls), db, "http://fake", work = work)
       server <- scope.extend[Any](ClusterServer.make(config, dir.resolve(config.self.id).toString, 10000))
       ps     <- scope.extend[Any](ClusterProjects.make("acme", "Acme", server, setup, tools, 100, 5.millis,
                   (_, _) => (_ => ZIO.succeed(zio.http.Response.ok)), lease))
       member <- ps.member("default").someOrFail(RuntimeException("no default project"))
-    yield TestNode(config.self.id, member.node, member.leader, scope, server, ps)
+    yield TestNode(config.self.id, member.node, member.leader, scope, server, ps, work)
 
   def cluster(dir: Path): Task[(List[ClusterConfig], List[TestNode])] =
     for
@@ -106,6 +107,36 @@ object ClusterSpec extends ZIOSpecDefault:
       )
     }
     ,
+    test("rolling update: the leader goes quiet, its running job ends, then the next leader takes over") {
+      for
+        dir     <- ZIO.attempt(Files.createTempDirectory("zs-cluster-rolling"))
+        started <- cluster(dir)
+        (_, nodes) = started
+        found   <- leaderOf(nodes)
+        (first, engine) = found
+        slow    <- enqueue(engine, request("q", "slow"))
+        _       <- replicated(nodes, slow.id, JobStatus.Running)
+        // What a stop signal does on the leader: quiet, then wait for the running jobs.
+        left    <- first.work.drain(10.seconds)
+        waiting <- enqueue(engine, request("q", "noop")) // accepted while quiet, not started
+        _       <- replicated(nodes, slow.id, JobStatus.Succeeded)
+        held    <- engine.store.get(waiting.id).map(_.map(_.status))
+        leads   <- first.leader.engine.map(_.isDefined) // the lease held all along
+        _       <- first.scope.close(Exit.unit)
+        others   = nodes.filterNot(_ == first)
+        again   <- leaderOf(others)
+        (_, next) = again
+        done    <- waitForStatus(next, waiting.id, JobStatus.Succeeded)
+        events  <- next.store.timeline(slow.id).map(_.map(_.kind))
+        _       <- ZIO.foreachDiscard(others)(_.scope.close(Exit.unit))
+      yield assertTrue(
+        left == 0,
+        held.contains(JobStatus.Enqueued),
+        leads,
+        done.status == JobStatus.Succeeded,
+        !events.contains(EventKind.Recovered) // it ended before the restart: nothing ran twice
+      )
+    },
     test("a leader cut off from the majority stops its jobs before any new leader may start them") {
       for
         dir     <- ZIO.attempt(Files.createTempDirectory("zs-cluster-fence"))
