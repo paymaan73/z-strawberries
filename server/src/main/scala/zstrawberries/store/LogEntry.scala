@@ -18,6 +18,7 @@ enum LogEntry derives JsonCodec:
   // `term`, so the next leader may start at once (see LeaderEngine). Changes no state.
   // Written only when every node knows it (cluster version 1, see cluster/Protocol).
   case LeaseReleased(node: String, term: Long)
+  case AiContextSaved(context: AssistantContext) // the assistant's business context (docs/ai.md)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -32,6 +33,7 @@ object LogEntry:
     case ScriptSaved(script) => state.saveScript(script)
     case ScriptDeleted(name) => state.deleteScript(name)
     case LeaseReleased(_, _) => state
+    case AiContextSaved(c)   => state.copy(aiContext = Option.when(c.text.nonEmpty)(c))
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
@@ -40,4 +42,5 @@ object LogEntry:
     val effects = state.effects.valuesIterator.flatten.map(EffectSaved(_))
     val topics  = state.topics.iterator.flatMap(all => Iterator(TopicsSeeded(0L)) ++ all.values.map(TopicSaved(_)))
     val scripts = state.scripts.valuesIterator.map(ScriptSaved(_))
-    topics ++ scripts ++ jobs ++ events ++ effects
+    val context = state.aiContext.iterator.map(AiContextSaved(_))
+    topics ++ scripts ++ context ++ jobs ++ events ++ effects

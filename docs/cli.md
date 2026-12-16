@@ -31,6 +31,8 @@ z-strawberries node drain n1 --wait         # cluster: hand n1's projects to oth
                                             # return when it leads nothing (--timeout, 300 s)
 z-strawberries node undrain n1              # cluster: n1 may lead projects again
 z-strawberries node n1                      # cluster: is n1 draining, what it leads
+z-strawberries ask "Why did payments fail in the last hour?"   # the built-in assistant
+                                            # (needs ANTHROPIC_API_KEY on the server; docs/ai.md)
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c

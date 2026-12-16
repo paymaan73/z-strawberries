@@ -32,6 +32,8 @@ enum Page:
   case Batch(id: String)
   /** The jobs that used the most CPU and memory. */
   case Usage
+  /** Questions in plain language to the built-in assistant, and its business context. */
+  case Ask
   /** An address the dashboard does not know (a typo, an old bookmark). */
   case NotFound(address: String)
 
@@ -64,6 +66,7 @@ object Page:
       case List("batches")   => Batches
       case List("batches", id) => Batch(decodeURIComponent(id))
       case List("usage")     => Usage
+      case List("ask")       => Ask
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
       case Nil | List("")    => Overview
       case _                 => NotFound(path)
@@ -90,6 +93,7 @@ object Page:
       case Batches          => "#/batches"
       case Batch(id)        => s"#/batches/${encodeURIComponent(id)}"
       case Usage            => "#/usage"
+      case Ask              => "#/ask"
       case NotFound(path)   => s"#/$path"
       case Import(h, q)     =>
         val query = List("handler" -> h, "queue" -> q).filter(_._2.nonEmpty)

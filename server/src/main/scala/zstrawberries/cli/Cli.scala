@@ -71,6 +71,10 @@ object Cli:
       |  quiet status                                is the server quiet, how many jobs run
       |  resume                                      end quiet mode: jobs start again
       |
+      |Assistant (needs ANTHROPIC_API_KEY on the server; see docs/ai.md)
+      |  ask "QUESTION"                              ask about jobs, queues and servers in plain
+      |                                              language; shows the tools it used
+      |
       |Organization and projects (every project has its own queues, jobs, topics and memory)
       |  org                                         this server's organization and its projects
       |  projects                                    projects with their queues and job counts
@@ -263,6 +267,7 @@ object Cli:
                        t => api.as[ProjectInfo](t).map(p =>
                          s"queue $name ${if adding then "added to" else "removed from"} ${p.name}\n\n${View.project(p)}"))
         yield out
+      case "ask" :: question if question.nonEmpty => Ask.run(api, question.mkString(" "), json)
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>

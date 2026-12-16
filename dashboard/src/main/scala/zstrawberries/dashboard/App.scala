@@ -52,6 +52,7 @@ object App:
       case Page.Batches       => BatchesPage.view
       case Page.Batch(id)     => BatchPage.view(id)
       case Page.Usage         => UsagePage.view
+      case Page.Ask           => AskPage.view
       case Page.NotFound(a)   => notFound(a)
 
   private def title(page: Page): String =
@@ -74,6 +75,7 @@ object App:
       case Page.Batches        => "Batches"
       case Page.Batch(id)      => s"Batch $id"
       case Page.Usage          => "Usage"
+      case Page.Ask            => "Ask"
       case Page.NotFound(_)    => "Page not found"
 
   // An address the dashboard does not know: say so, with the way to every page.
