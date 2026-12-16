@@ -11,6 +11,8 @@ object JobFactory:
       id   <- Random.nextUUID
       now  <- Time.now
       plan <- ZIO.fromEither(Timing.firstRun(req, now))
+      once <- ZIO.fromEither(Unique.of(req))
+      prio <- ZIO.fromEither(req.priority.fold(Right(Priority.normal))(Priority.check))
       at    = plan.map(_.runAt)
     yield Job(
       id = id.toString,
@@ -30,10 +32,15 @@ object JobFactory:
       updatedAt = now,
       timeZone = plan.flatMap(_.timeZone),
       retry = req.retry,
-      idempotencyKey = req.idempotencyKey.map(_.trim).filter(_.nonEmpty)
+      idempotencyKey = req.idempotencyKey.map(_.trim).filter(_.nonEmpty),
+      priority = prio,
+      unique = once,
+      maxRuntimeSeconds = req.maxRuntimeSeconds,
+      stuckAfterSeconds = req.stuckAfterSeconds
     )
 
-  /** One run of a recurring job: a normal job that remembers its template as parent. */
+  /** One run of a recurring job: a normal job that remembers its template as parent. It
+    * keeps the template's priority, limits and unique key (see JobScheduler). */
   def runOf(template: Job): UIO[Job] =
     for
       id  <- Random.nextUUID
@@ -48,6 +55,7 @@ object JobFactory:
       timeZone = None,
       idempotencyKey = None, // each run is its own job
       checkpoints = Map.empty,
+      runStartedAt = None,
       createdAt = now,
       updatedAt = now
     )

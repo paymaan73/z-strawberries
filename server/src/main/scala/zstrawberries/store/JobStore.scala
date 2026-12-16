@@ -20,6 +20,8 @@ trait JobStore:
   def get(id: String): UIO[Option[Job]]
   /** The job enqueued with this idempotency key, if it still exists. */
   def byIdempotencyKey(key: String): UIO[Option[Job]]
+  /** The remembered jobs with this unique key (finished ones too, until retention drops them). */
+  def byUniqueKey(key: String): UIO[List[Job]]
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]]
   def children(parentId: String): UIO[List[Job]]
   def timeline(id: String): UIO[List[TimelineEvent]]

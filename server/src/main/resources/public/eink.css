@@ -327,3 +327,10 @@ html .queue-card.paused { border: 2px dashed var(--e-ochre); }
 html .node-pill.down, html .node-pill.waiting { background: var(--e-red-bg); color: var(--e-red); border: 1px solid var(--e-red); }
 html .node-card.node-down { border: 2px dashed var(--e-red); }
 html .quiet-pill { background: var(--sheet); color: var(--ink); border: 1px dashed var(--ink); }
+html .pill.priority-high { background: var(--ink); color: var(--sheet); }
+html .pill.priority-low { background: var(--sheet); color: var(--ink);
+  border: 1px solid var(--ink); }
+/* A stuck job: a warning, in ochre, on its row and its pill. */
+html .busy-table tr.stuck-row td { background: var(--e-ochre-bg); }
+html .stuck-pill { background: var(--sheet); color: var(--e-ochre);
+  border: 2px solid var(--e-ochre); }

@@ -1,12 +1,13 @@
-// Jobs: the newest jobs, filtered by queue, status and batch (kept in the address) and by a
-// search box (id, handler, key, payload or error; the server searches every job). 500 at a
+// Jobs: the newest jobs, filtered by queue, status and batch (kept in the address), by
+// priority and by a search box (id, handler, key, payload, error or unique key; the server
+// searches every job). 500 at a
 // time, with a button for older ones. Reloads on live events. A list of ended jobs (Failed,
 // for example) can be run again as a whole.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
 import org.scalajs.dom
-import zstrawberries.model.{JobStatus, RetryJobs}
+import zstrawberries.model.{JobStatus, Priority, RetryJobs}
 
 object JobsPage:
   private val pageSize = 500
@@ -16,19 +17,20 @@ object JobsPage:
     val status = Var(startStatus) // "" = all statuses
     val batch  = Var(startBatch)  // "" = all batches (and jobs of none)
     val search = Var("")
+    val level  = Var("")          // "" = every priority, else "0" to "9"
     val pages  = Var(1)           // "Show older jobs" adds a page of 500
     // The server searches every job, not only those shown; it is asked once typing pauses.
     val searched = search.signal.map(_.trim).composeChanges(_.debounce(300)).distinct
     // Loaded with the filters, and again on live events; a new filter keeps the old list on
     // screen until its answer arrives.
     val filters = queue.signal.combineWith(status.signal, batch.signal)
-    val wanted  = filters.combineWith(searched, pages.signal)
+    val wanted  = filters.combineWith(searched, level.signal, pages.signal)
     // One more than shown: then we know whether there are older jobs.
-    val jobs = Refresh.keep(wanted, () => Refresh.onAnyChange) { (q, s, b, t, n) =>
-      ServerApi.jobs(chosen(q), chosen(s), n * pageSize + 1, chosen(b), chosen(t))
+    val jobs = Refresh.keep(wanted, () => Refresh.onAnyChange) { (q, s, b, t, l, n) =>
+      ServerApi.jobs(chosen(q), chosen(s), n * pageSize + 1, chosen(b), chosen(t), chosen(l))
     }
-    val filtered = filters.combineWith(search.signal).map((q, s, b, t) =>
-      q.nonEmpty || s.nonEmpty || b.nonEmpty || t.trim.nonEmpty)
+    val filtered = filters.combineWith(search.signal, level.signal).map((q, s, b, t, l) =>
+      q.nonEmpty || s.nonEmpty || b.nonEmpty || t.trim.nonEmpty || l.nonEmpty)
     val queueNames = ServerApi.queueNames.startWith(Nil)
     div(
       h1("Jobs"),
@@ -36,12 +38,13 @@ object JobsPage:
       // The address follows the filters, so a filtered list can be bookmarked or shared.
       filters --> ((q, s, b) => Router.replace(Page.Jobs(q, s, b))),
       // Other filters show the newest page again.
-      filters.combineWith(searched).changes --> (_ => pages.set(1)),
+      filters.combineWith(searched, level.signal).changes --> (_ => pages.set(1)),
       div(
         cls := "filters",
         Field("Search", "", Field.search(search, "id, handler, key, payload or error")),
         Field("Queue", "", Field.choice(queue, queueNames, "all queues")),
         Field("Status", "", Field.choice(status, Val(statusNames), "all statuses")),
+        Field("Priority", "", Field.choice(level, Val(priorityNames), "every priority")),
         child <-- batch.signal.map(b =>
           if b.isEmpty then emptyNode
           else
@@ -56,7 +59,9 @@ object JobsPage:
           else
             button(
               cls := "button link clear", typ := "button", "Clear filters",
-              onClick --> { _ => queue.set(""); status.set(""); batch.set(""); search.set("") }
+              onClick --> { _ =>
+                queue.set(""); status.set(""); batch.set(""); search.set(""); level.set("")
+              }
             )
         )
       ),
@@ -147,3 +152,7 @@ object JobsPage:
   private def chosen(text: String): Option[String] = Option(text).filter(_.nonEmpty)
 
   private val statusNames: List[String] = JobStatus.values.toList.map(_.toString)
+
+  // Highest first, as they start.
+  private val priorityNames: List[String] =
+    (Priority.highest to Priority.lowest by -1).toList.map(_.toString)

@@ -43,6 +43,9 @@ object ServerApi:
     Http.post(s"${inProject(project)}/jobs/$id/stop", "")
   def interruptIn(project: String, id: String): EventStream[Reply[Job]] =
     Http.post(s"${inProject(project)}/jobs/$id/interrupt", "")
+  /** Force kill: closes the job as Failed at once, without waiting for it. */
+  def killIn(project: String, id: String): EventStream[Reply[Job]] =
+    Http.post(s"${inProject(project)}/jobs/$id/kill", "")
 
   /** Pause or resume one queue of the project shown, or of another project. */
   def pauseQueue(name: String, on: Boolean): EventStream[Reply[QueueInfo]] =
@@ -72,9 +75,11 @@ object ServerApi:
   /** Newest jobs first. None means "no filter"; `search` is text found by the server in the
     * id, handler, key, payload or error of every job. */
   def jobs(queue: Option[String], status: Option[String], limit: Int, batch: Option[String] = None,
-      search: Option[String] = None): EventStream[Reply[List[Job]]] =
+      search: Option[String] = None, priority: Option[String] = None)
+      : EventStream[Reply[List[Job]]] =
     val filters = queue.map("queue" -> _).toList ++ status.map("status" -> _).toList ++
-      batch.map("batch" -> _).toList ++ search.map("q" -> _).toList
+      batch.map("batch" -> _).toList ++ search.map("q" -> _).toList ++
+      priority.map("priority" -> _).toList
     val query   = (filters :+ ("limit" -> limit.toString))
       .map((name, value) => s"$name=${encodeURIComponent(value)}")
       .mkString("&")
@@ -89,6 +94,8 @@ object ServerApi:
   def stop(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/stop", "")
 
   def interrupt(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/interrupt", "")
+
+  def kill(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/kill", "")
 
   def reschedule(id: String, req: RescheduleRequest): EventStream[Reply[Job]] =
     Http.post(s"/jobs/$id/reschedule", req.toJson)

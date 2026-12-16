@@ -73,6 +73,10 @@ final class JobContext(
 
   def log(message: String): UIO[Unit] = recorder.event(job.id, EventKind.Log, message)
 
+  /** Says the job is alive without writing a timeline line: a long step that writes nothing
+    * calls it now and then, so the job is not marked stuck (see stuckAfterSeconds). */
+  def heartbeat: UIO[Unit] = recorder.heartbeat(job.id)
+
   def progress(percent: Int): UIO[Unit] =
     store.get(job.id).flatMap(ZIO.foreachDiscard(_)(j => store.update(j.copy(progress = percent))))
       *> recorder.event(job.id, EventKind.Progress, s"$percent%")

@@ -27,6 +27,7 @@ object ApiDocs:
     ("/jobs/{id}", "delete")        -> Op("Jobs", "deleteJob", "Delete a job"),
     ("/jobs/{id}/stop", "post")     -> Op("Jobs", "stopJob", "Stop a job and revert its side effects"),
     ("/jobs/{id}/interrupt", "post")-> Op("Jobs", "interruptJob", "Interrupt a job and keep its side effects"),
+    ("/jobs/{id}/kill", "post")     -> Op("Jobs", "killJob", "Force kill a stuck job"),
     ("/jobs/{id}/reschedule", "post")-> Op("Jobs", "rescheduleJob", "Give a scheduled job a new time"),
     ("/jobs/{id}/run-now", "post")  -> Op("Jobs", "runNow", "Run a scheduled job now"),
     ("/system", "get")              -> Op("Monitoring", "getSystem", "Server version, uptime and resource usage"),

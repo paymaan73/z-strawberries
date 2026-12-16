@@ -3,7 +3,8 @@
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
-import zstrawberries.model.{EnqueueRequest, Job, RescheduleRequest}
+import zstrawberries.model.{EnqueueRequest, Job, OnConflict, Priority, RescheduleRequest}
+import zstrawberries.model.{UniqueOptions, UniqueScope}
 
 object EnqueuePage:
   def view: HtmlElement =
@@ -13,6 +14,9 @@ object EnqueuePage:
     val key     = Var("")
     val when    = WhenPicker(When.values.toList, When.Now)
     val once    = Var("")
+    val level   = Var("")    // "" = the usual priority (5)
+    val unique  = Var("")    // a unique key, or ""
+    val scope   = Var(UniqueScope.Active.toString)
     val rules   = RetryRulesEditor(queueNames, handlerNames)
     val sends   = EventBus[Unit]()
     // What is wrong, and the part of the form it is about ("queue", "handler", "when",
@@ -28,7 +32,13 @@ object EnqueuePage:
         else "rules"
       request(queue.now(), handler.now(), payload.values, key.now(), when.timing)
         .flatMap(r => rules.rules.map(rs => r.copy(retry = rs,
-          idempotencyKey = Option(once.now().trim).filter(_.nonEmpty)))) match
+          idempotencyKey = Option(once.now().trim).filter(_.nonEmpty),
+          priority = Option(level.now()).filter(_.nonEmpty).flatMap(_.toIntOption),
+          uniqueKey = Option(unique.now().trim).filter(_.nonEmpty),
+          unique = Option.when(unique.now().trim.nonEmpty)(UniqueOptions(
+            scope = UniqueScope.values.find(_.toString == scope.now())
+              .getOrElse(UniqueScope.Active),
+            onConflict = OnConflict.Reject))))) match
         case Left(problem) => EventStream.fromValue(Left(problemAt -> problem))
         case Right(req)    => ServerApi.enqueue(req).map(_.left.map("" -> _))
 
@@ -78,6 +88,18 @@ object EnqueuePage:
           Field("Idempotency key (optional)", "the same key again returns the same job; nothing new is enqueued",
             Field.textBox(once, "for example order-1001"))
         ),
+        div(
+          cls := "two",
+          Field("Priority", "0 to 9: a higher one starts first in its queue (5 is the usual)",
+            Field.choice(level, Val(priorities), "5 (normal)")),
+          Field("Unique key (optional)",
+            "no second job with this key is enqueued while this one holds it",
+            div(cls := "unique-field", Field.textBox(unique, "for example invoice-42"),
+              select(aria.label := "How long the key is held", onChange.mapToValue --> scope,
+                option(value := UniqueScope.Active.toString, "held until it has ended"),
+                option(value := UniqueScope.Queued.toString, "held while it waits"),
+                value <-- scope.signal)))
+        ),
         rulesBox,
         whenBox,
         div(
@@ -112,6 +134,11 @@ object EnqueuePage:
       runAtLocal = t.runAtLocal, timeZone = t.timeZone)
 
   private def queueNames: Signal[List[String]] = ServerApi.queueNames.startWith(Nil)
+
+  // Highest first; 5 is the empty choice.
+  private val priorities: List[String] =
+    (Priority.highest to Priority.lowest by -1).filterNot(_ == Priority.normal)
+      .map(_.toString).toList
 
   private def handlerNames: Signal[List[String]] =
     ServerApi.handlers.map(_.getOrElse(Nil)).startWith(Nil)

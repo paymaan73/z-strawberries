@@ -20,14 +20,17 @@ object Cli:
       |       z-strawberries            start the server
       |
       |Jobs
-      |  jobs [--queue Q] [--status S] [--batch B] [--search TEXT] [--limit N] [--offset N]
-      |                                              newest jobs first (--offset N skips the
+      |  jobs [--queue Q] [--status S] [--batch B] [--search TEXT] [--priority P] [--limit N]
+      |          [--offset N]                        newest jobs first (--offset N skips the
       |                                              newest N, for the next page)
       |  job ID                                      details: side effects, timeline, children
       |  watch [ID]                                  live timeline of one job or of all jobs
       |  enqueue QUEUE HANDLER [k=v ...] [--key K] [--delay SEC] [--at "YYYY-MM-DD HH:MM"]
       |          [--every SEC] [--cron "M H D M W"] [--tz ZONE]
-      |          [--idempotency-key K] [--retry RULES]
+      |          [--idempotency-key K] [--retry RULES] [--priority P]
+      |          [--unique KEY | --unique-fields F,...] [--unique-scope queued|active|window]
+      |          [--unique-window SEC] [--on-conflict reject|existing]
+      |          [--max-runtime SEC] [--stuck-after SEC]
       |                                              enqueue or schedule a job
       |  reschedule ID (--delay SEC | --at "YYYY-MM-DD HH:MM" | --every SEC | --cron "M H D M W")
       |          [--tz ZONE]                         give a scheduled job a new time
@@ -35,6 +38,10 @@ object Cli:
       |                                              gets one extra run and keeps its schedule)
       |  stop ID                                     interrupt and revert its side effects
       |  interrupt ID                                interrupt and keep its side effects
+      |  kill ID                                     force kill a job that does not respond:
+      |                                              it fails at once (code killed) and is not
+      |                                              run again; its fiber may still finish a
+      |                                              side effect it had started
       |  delete ID                                   delete a job that is not running
       |  retry ID                                    run an ended job again (it keeps its saved
       |                                              steps, so it goes on where it stopped)
@@ -94,10 +101,14 @@ object Cli:
       |  project delete NAME --yes                   remove a project with its jobs
       |  queue add NAME [--partitions N] [--attempts N] [--backoff MS] [--timeout SEC]
       |          [--capacity N] [--strategy BackPressure|Dropping|Sliding] [--key-field F]
-      |          [--rate JOBS/SEC] [--max-payload-kb N] [--memory-mb N]
+      |          [--rate JOBS/SEC] [--max-payload-kb N] [--memory-mb N] [--max-runtime SEC]
+      |          [--stuck-after SEC] [--kill-after SEC] [--aging SEC]
       |                                              add a queue to the project of --project;
       |                                              --rate 100/60 starts at most 100 jobs a
       |                                              minute, --memory-mb limits its waiting jobs
+      |  queue update NAME [the options of queue add] change only the options given, at once:
+      |                                              no restart, running jobs go on ("none"
+      |                                              removes a rate, memory or runtime limit)
       |  queue remove NAME                           remove a queue without unfinished jobs
       |
       |Script workers (job handlers written in JavaScript, Python or Ruby)
@@ -155,6 +166,12 @@ object Cli:
       |  CODE=retry[:N]   CODE=fail[:QUEUE/HANDLER]   CODE=fix:QUEUE/HANDLER[:N]
       |  for example "user_not_found=fix:default/create_customer;card_declined=fail;*=retry:5"
       |--idempotency-key: the same key again returns the same job, nothing new is enqueued.
+      |--priority is 0 to 9 or low (0), normal (5, the default), high (7), critical (9);
+      |higher starts first in its queue, and a waiting job gains a level per --aging seconds.
+      |--unique KEY (or a key made of the handler and --unique-fields) is held by the job
+      |while it waits (queued), until it has ended (active, the default) or for
+      |--unique-window seconds (window); another enqueue of the key is refused (exit 1,
+      |the holder's id) or, with --on-conflict existing, answers the holder.
       |--tz is a time zone like Asia/Tehran or Europe/Berlin for --at and --cron; --at
       |defaults to this computer's zone, --cron to UTC.
       |--project (or $ZSTRAWBERRIES_PROJECT) picks the project the job, queue, topic and
@@ -261,19 +278,29 @@ object Cli:
         else raw(api.delete(s"/projects/${enc(name)}?confirm=${enc(name)}"))(t => api.as[Ack](t).map(_.message))
       case "project" :: name :: Nil =>
         raw(api.get(s"/projects/${enc(name)}"))(t => api.as[ProjectInfo](t).map(View.project))
-      case "queue" :: ("add" | "remove") :: name :: Nil =>
-        val adding = words(1) == "add"
+      case "queue" :: ("add" | "remove" | "update") :: name :: Nil =>
+        val verb = words(1)
         for
           project <- ZIO.fromOption(api.projectName).orElseFail(
                        CliError("say which project with --project NAME (or $ZSTRAWBERRIES_PROJECT)", 2))
           path     = s"/projects/${enc(project)}"
           now     <- api.get(path).flatMap(api.as[ProjectInfo])
-          queues  <- if adding then ZIO.fromEither(queueOf(name, o)).map(q => now.queues :+ q)
-                     else if now.queues.exists(_.name == name) then ZIO.succeed(now.queues.filterNot(_.name == name))
-                     else ZIO.fail(CliError(s"project $project has no queue '$name'"))
+          old      = now.queues.find(_.name == name)
+          queues  <- (verb, old) match
+                       case ("add", _) => ZIO.fromEither(queueOf(name, o)).map(q => now.queues :+ q)
+                       case ("update", Some(q)) =>
+                         ZIO.fromEither(queueOf(name, o, q))
+                           .map(c => now.queues.map(x => if x.name == name then c else x))
+                       case ("remove", Some(_)) => ZIO.succeed(now.queues.filterNot(_.name == name))
+                       case _ => ZIO.fail(CliError(s"project $project has no queue '$name'"))
+          done     = verb match
+                       case "add"    => s"added to $project"
+                       case "update" =>
+                         s"of $project changed (at once, no restart; running jobs go on)"
+                       case _        => s"removed from $project"
           out     <- raw(api.put(path, ProjectChange(None, Some(queues)).toJson))(
-                       t => api.as[ProjectInfo](t).map(p =>
-                         s"queue $name ${if adding then "added to" else "removed from"} ${p.name}\n\n${View.project(p)}"))
+                       t => api.as[ProjectInfo](t)
+                         .map(p => s"queue $name $done\n\n${View.project(p)}"))
         yield out
       case "queue" :: ("pause" | "resume") :: name :: Nil =>
         val verb = words(1)
@@ -289,14 +316,20 @@ object Cli:
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>
-        val query = List("queue" -> "queue", "status" -> "status", "limit" -> "limit", "batch" -> "batch",
-          "offset" -> "offset", "search" -> "q").flatMap((flag, param) => o.get(flag).map(v => s"$param=${enc(v)}"))
-        raw(api.get("/jobs" + query.mkString("?", "&", "").stripSuffix("?")))(t =>
-          api.as[List[Job]](t).map(View.jobs))
+        for
+          prio  <- priorityOf(o)
+          flags  = List("queue" -> "queue", "status" -> "status", "limit" -> "limit",
+                     "batch" -> "batch", "offset" -> "offset", "search" -> "q")
+          query  = flags.flatMap((flag, param) => o.get(flag).map(v => s"$param=${enc(v)}")) ++
+                     prio.map(p => s"priority=$p")
+          out   <- raw(api.get("/jobs" + query.mkString("?", "&", "").stripSuffix("?")))(t =>
+                     api.as[List[Job]](t).map(View.jobs))
+        yield out
       case "job" :: id :: Nil =>
         resolve(api, id).flatMap(full => raw(api.get(s"/jobs/$full"))(t => api.as[JobDetails](t).map(View.job)))
       case "stop" :: id :: Nil      => action(api, id, "stop", json)
       case "interrupt" :: id :: Nil => action(api, id, "interrupt", json)
+      case "kill" :: id :: Nil      => action(api, id, "kill", json)
       case "retry" :: Nil =>
         for
           statuses <- ZIO.foreach(o.get("status").toList.flatMap(_.split(',').map(_.trim).filter(_.nonEmpty)))(s =>
@@ -593,11 +626,46 @@ object Cli:
 
   private def enqueueRequest(queue: String, handler: String, pairs: List[String], o: Map[String, String]) =
     for
-      p <- payload(pairs)
-      t <- timing(o)
-      r <- ZIO.fromEither(o.get("retry").fold(Right(Nil))(retryRules)).mapError(CliError(_, 2))
-    yield EnqueueRequest(queue, handler, p, o.get("key"), t.delaySeconds, None, t.everySeconds, t.cron,
-      t.runAtLocal, t.timeZone, r, o.get("idempotency-key"))
+      p       <- payload(pairs)
+      t       <- timing(o)
+      r       <- ZIO.fromEither(o.get("retry").fold(Right(Nil))(retryRules))
+                   .mapError(CliError(_, 2))
+      prio    <- priorityOf(o)
+      unique  <- ZIO.fromEither(uniqueOf(o))
+      runtime <- number(o, "max-runtime")
+      stuck   <- number(o, "stuck-after")
+    yield EnqueueRequest(queue, handler, p, o.get("key"), t.delaySeconds, None, t.everySeconds,
+      t.cron, t.runAtLocal, t.timeZone, r, o.get("idempotency-key"), prio, o.get("unique"), unique,
+      runtime, stuck)
+
+  // --priority: 0 to 9, or low, normal, high, critical.
+  private def priorityOf(o: Map[String, String]): IO[CliError, Option[Int]] =
+    ZIO.foreach(o.get("priority"))(v => ZIO.fromEither(Priority.parse(v)).mapError(CliError(_, 2)))
+
+  // --unique-fields, --unique-scope, --unique-window and --on-conflict as UniqueOptions;
+  // None when none of them is given (a bare --unique KEY then holds it while active).
+  private def uniqueOf(o: Map[String, String]): Either[CliError, Option[UniqueOptions]] =
+    val asked =
+      List("unique-fields", "unique-scope", "unique-window", "on-conflict").exists(o.contains)
+    if !asked then Right(None)
+    else
+      for
+        scope  <- o.get("unique-scope").fold(Right(UniqueScope.Active))(v =>
+                    UniqueScope.values.find(_.toString.equalsIgnoreCase(v.trim))
+                      .toRight(CliError(s"--unique-scope is queued, active or window, not '$v'",
+                        2)))
+        window <- o.get("unique-window").fold(Right(None))(v =>
+                    v.toLongOption.map(Some(_))
+                      .toRight(CliError("--unique-window needs a number of seconds", 2)))
+        policy <- o.get("on-conflict").fold(Right(OnConflict.Reject))(v => v.trim.toLowerCase match
+                    case "reject"                    => Right(OnConflict.Reject)
+                    case "existing" | "returnexisting" => Right(OnConflict.ReturnExisting)
+                    case _ => Left(CliError(s"--on-conflict is reject or existing, not '$v'", 2)))
+        fields  = o.get("unique-fields").toList.flatMap(_.split(',').map(_.trim).filter(_.nonEmpty))
+        _      <- Either.cond(fields.nonEmpty || o.contains("unique"), (),
+                    CliError("give --unique KEY or --unique-fields F,... with the other " +
+                      "--unique options", 2))
+      yield Some(UniqueOptions(fields, scope, window, policy))
 
   // "user_not_found=fix:default/create_customer:3;card_declined=fail;*=retry:5"
   private def retryRules(text: String): Either[String, List[RetryRule]] =
@@ -683,25 +751,46 @@ object Cli:
   private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
     o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
 
-  /** A queue from `queue add` options. */
-  private def queueOf(name: String, o: Map[String, String]): Either[CliError, QueueConfig] =
+  /** A queue from `queue add` options, or `base` with the options given (`queue update`). An
+    * optional limit given as "none" is removed. */
+  private def queueOf(name: String, o: Map[String, String], base: QueueConfig = QueueConfig(""))
+      : Either[CliError, QueueConfig] =
+    def opt[A](key: String, old: Option[A])(read: String => Option[A])
+        : Either[CliError, Option[A]] =
+      o.get(key) match
+        case None                                  => Right(old)
+        case Some(v) if v.equalsIgnoreCase("none") => Right(None)
+        case Some(v) =>
+          read(v.trim).map(Some(_)).toRight(CliError(s"--$key must be a number, not '$v'", 2))
     for
-      lanes    <- number(o, "partitions", 1)
-      attempts <- number(o, "attempts", 3)
-      backoff  <- number(o, "backoff", 1000)
-      timeout  <- number(o, "timeout", 300)
-      capacity <- o.get("capacity").fold(Right(None))(v => number(o, "capacity", 0).map(Some(_)))
-      rate     <- o.get("rate").fold(Right(None))(v => v.split('/') match
-                    case Array(j, s) if j.trim.toIntOption.isDefined && s.trim.toLongOption.isDefined =>
-                      Right(Some(RateLimit(j.trim.toInt, s.trim.toLong)))
-                    case _ => Left(CliError(s"--rate '$v' should look like JOBS/SECONDS, for example 100/60", 2)))
-      payload  <- o.get("max-payload-kb").fold(Right(None))(_ => number(o, "max-payload-kb", 0).map(n => Some(n.toInt)))
-      memory   <- o.get("memory-mb").fold(Right(None))(_ => number(o, "memory-mb", 0).map(n => Some(n.toInt)))
-      strategy <- o.get("strategy").fold(Right(FullStrategy.BackPressure))(s =>
+      lanes    <- number(o, "partitions", base.partitions)
+      attempts <- number(o, "attempts", base.maxAttempts)
+      backoff  <- number(o, "backoff", base.backoffMillis)
+      timeout  <- number(o, "timeout", base.timeoutSeconds)
+      capacity <- opt("capacity", base.capacity)(_.toIntOption)
+      rate     <- o.get("rate") match
+                    case None => Right(base.rateLimit)
+                    case Some(v) if v.equalsIgnoreCase("none") => Right(None)
+                    case Some(v) => v.split('/').map(_.trim) match
+                      case Array(j, s) if j.toIntOption.isDefined && s.toLongOption.isDefined =>
+                        Right(Some(RateLimit(j.toInt, s.toLong)))
+                      case _ => Left(CliError(s"--rate '$v' should look like JOBS/SECONDS, " +
+                        "for example 100/60", 2))
+      payload  <- opt("max-payload-kb", base.maxPayloadKb)(_.toIntOption)
+      memory   <- opt("memory-mb", base.memoryMb)(_.toIntOption)
+      runtime  <- opt("max-runtime", base.maxRuntimeSeconds)(_.toLongOption)
+      stuck    <- opt("stuck-after", base.stuckAfterSeconds)(_.toLongOption)
+      killAt   <- number(o, "kill-after", base.killAfterSeconds)
+      aging    <- number(o, "aging", base.agingSeconds)
+      strategy <- o.get("strategy").fold(Right(base.strategy))(s =>
                     FullStrategy.values.find(_.toString.equalsIgnoreCase(s))
                       .toRight(CliError(s"--strategy is BackPressure, Dropping or Sliding, not '$s'", 2)))
-    yield QueueConfig(name, capacity.map(_.toInt), strategy, lanes.toInt, attempts.toInt, backoff, timeout,
-      o.get("key-field"), rateLimit = rate, maxPayloadKb = payload, memoryMb = memory)
+    yield base.copy(name = name, capacity = capacity, strategy = strategy, partitions = lanes.toInt,
+      maxAttempts = attempts.toInt, backoffMillis = backoff, timeoutSeconds = timeout,
+      keyField = o.get("key-field")
+        .fold(base.keyField)(k => Option.when(!k.equalsIgnoreCase("none"))(k)),
+      rateLimit = rate, maxPayloadKb = payload, memoryMb = memory, maxRuntimeSeconds = runtime,
+      stuckAfterSeconds = stuck, killAfterSeconds = killAt, agingSeconds = aging)
 
   /** "emails:4:3,billing:2" as queues: NAME[:LANES[:ATTEMPTS[:TIMEOUT_SEC]]]. */
   private def queueSpecs(text: String): Either[CliError, List[QueueConfig]] =

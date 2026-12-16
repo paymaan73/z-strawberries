@@ -14,8 +14,10 @@ object Busy:
       rows <- ZIO.foreach(all) { r =>
                 val started = r.job
                 for
-                  job  <- engine.store.get(started.id).map(_.getOrElse(started))
-                  line <- engine.store.timeline(started.id)
+                  job   <- engine.store.get(started.id).map(_.getOrElse(started))
+                  line  <- engine.store.timeline(started.id)
+                  last  <- r.activity.get
+                  stuck <- r.stuckSince.get
                 yield
                   val u   = used.get(started.id)
                   // Progress has its own column: "doing now" is the newest other line.
@@ -39,7 +41,13 @@ object Busy:
                     activityAt = line.lastOption.map(_.at),
                     cpuMillis = u.fold(0L)(_.cpuMillis),
                     allocatedBytes = u.fold(0L)(_.allocatedBytes),
-                    peakRssBytes = u.fold(0L)(_.peakRssBytes)
+                    peakRssBytes = u.fold(0L)(_.peakRssBytes),
+                    priority = job.priority,
+                    idleSeconds = ((now - last) / 1000).max(0L),
+                    stuck = stuck.isDefined,
+                    stuckAfterSeconds = StuckWatch.limitOf(job, engine.queues.config(job.queue)),
+                    maxRuntimeSeconds = job.maxRuntimeSeconds
+                      .orElse(engine.queues.config(job.queue).flatMap(_.maxRuntimeSeconds))
                   )
               }
     yield rows.sortBy(r => (-r.runningMillis, r.id))
