@@ -1,0 +1,26 @@
+# helm test: the Service answers /readyz with 200.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "zs.fullname" . }}-test-readyz
+  labels:
+    {{- include "zs.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: readyz
+      image: curlimages/curl:8.11.1
+      args: ["-fsS", "http://{{ include "zs.fullname" . }}:{{ .Values.service.port }}/readyz"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]

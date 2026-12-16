@@ -25,6 +25,21 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal: the server goes quiet and waits this long for running jobs to end; in a cluster, how long each project this node leads may take to end its running jobs before it is handed over (also on a drain); see [deployment.md](deployment.md#restarts-and-rolling-updates) |
 | `ZSTRAWBERRIES_LEADER_LEASE_MS` | `5000` | cluster mode: how long a leader's right to run jobs lasts without the majority; see [cluster.md](cluster.md) |
 | `ZSTRAWBERRIES_REBALANCE` | `auto` | cluster mode: `auto` hands projects back to their preferred node (graceful handover) once it is up and ready again; `off` leaves leaders where they are |
+| `ZSTRAWBERRIES_ENCRYPTION` | `off` | `on` encrypts new log, snapshot and Raft lines (job payloads, results, steps, errors, timelines) with AES-256-GCM; see [encryption.md](encryption.md) |
+| `ZSTRAWBERRIES_ENCRYPTION_KEYS` | (none) | encryption keys `id:base64,...` (32-byte keys: `openssl rand -base64 32`); the first is active. Never logged |
+| `ZSTRAWBERRIES_ENCRYPTION_KEYS_FILE` | (none) | file with one `id:base64` key per line, e.g. a mounted secret; combined with the others |
+| `ZSTRAWBERRIES_ENCRYPTION_KEYS_COMMAND` | (none) | command run once at start that prints `id:base64` lines (a KMS or Vault hook); its output is never logged |
+| `ZSTRAWBERRIES_ENCRYPTION_KEY_ID` | the first key | the key new lines are encrypted with; the others stay for reading |
+| `ZSTRAWBERRIES_BACKUP_S3_BUCKET` | (none: off) | off-site backups to this S3 bucket; see [backups.md](backups.md) |
+| `ZSTRAWBERRIES_BACKUP_S3_ENDPOINT` | `https://s3.<region>.amazonaws.com` | another S3 service, e.g. `http://minio:9000` or `https://<account>.r2.cloudflarestorage.com` |
+| `ZSTRAWBERRIES_BACKUP_S3_REGION` | `AWS_REGION`, else `us-east-1` | the signing region (`auto` for R2) |
+| `ZSTRAWBERRIES_BACKUP_S3_PREFIX` | `z-strawberries` | keys start with `<prefix>/<org>/<node>/` |
+| `ZSTRAWBERRIES_BACKUP_S3_PATH_STYLE` | by endpoint | `true` for `host/bucket/key`; default false for AWS, true for anything else |
+| `ZSTRAWBERRIES_BACKUP_S3_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_SESSION_TOKEN` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | S3 credentials. Never logged |
+| `ZSTRAWBERRIES_BACKUP_EVERY_MINUTES` | `60` | scheduled backups (in a cluster, by the node that leads the project list); `0`: on demand only |
+| `ZSTRAWBERRIES_BACKUP_KEEP` | `24` | newest complete backups kept per node |
+| `ZSTRAWBERRIES_BACKUP_KEEP_DAYS` | `0` | also delete backups older than this (`0`: no age limit); the newest is always kept |
+| `ZSTRAWBERRIES_OTEL` | `off` | `on` exports traces and metrics over OTLP, configured by the standard `OTEL_*` variables (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_SERVICE_NAME`, ...); `OTEL_SDK_DISABLED=true` overrides it; see [tracing.md](tracing.md) |
 | `ANTHROPIC_API_KEY` | (none: assistant off) | turns on the built-in assistant (Ask page, `/assistant/chat`, `ask`); see [ai.md](ai.md). Never logged |
 | `ZSTRAWBERRIES_AI_MODEL` | `claude-opus-5-5` | the assistant's model |
 | `ZSTRAWBERRIES_AI_EFFORT` | `low` | the assistant's effort: `low`, `medium`, `high`, `xhigh` or `max` |
@@ -100,9 +115,12 @@ data/
 - **One server per directory.** Two processes writing the same log will corrupt it.
 - **Disk usage** is bounded by compaction: at most a snapshot plus a few 64 MB segments.
   One million finished no-op jobs used about 130 MB.
-- **Backup.** Stop the server and copy the directory, or copy it from a filesystem snapshot.
-  A copy taken while the server runs is still readable: the replay skips a half-written
-  last line.
+- **Backup.** Turn on off-site backups to S3, MinIO or R2 ([backups.md](backups.md)): the
+  server uploads the directory on a schedule with checksums, while it runs. Or stop the
+  server and copy the directory, or copy it from a filesystem snapshot. A copy taken while
+  the server runs is still readable: the replay skips a half-written last line.
+- **Encryption.** With [encryption at rest](encryption.md) on, lines are
+  `enc1:<key id>:...` instead of JSON; plain and encrypted lines can be in the same file.
 - **Restore.** Put the files back and start the server. It replays the newest snapshot and
   the segments after it.
 
@@ -142,7 +160,13 @@ data/
   - `zstrawberries_store_batch_size` (histogram): changes per fsync
   - `zstrawberries_store_pending_writes`: changes not on disk yet
   - `zstrawberries_raft_unreadable_entries_total{group}` (cluster): Raft log changes this
-    node skipped because it could not read them (written by a newer node); alert above 0
+    node skipped because it could not read them (written by a newer node, or encrypted with
+    a key it does not have); alert above 0
+  - `zstrawberries_backup_last_success_timestamp_seconds`, `zstrawberries_backup_last_bytes`,
+    `zstrawberries_backup_failures_total`: off-site backups ([backups.md](backups.md))
+- With `ZSTRAWBERRIES_OTEL=on`, traces of every job (enqueue, wait, attempts, steps, side
+  effects) and HTTP request, and the metrics above, go to an OpenTelemetry backend over
+  OTLP; see [tracing.md](tracing.md).
 - `GET /queues` returns waiting and running counts per queue and per lane, whether a queue
   is paused, and `saturation` with a scaling hint (see below).
 - `GET /busy` (dashboard Busy page, `z-strawberries busy`): every running job of every

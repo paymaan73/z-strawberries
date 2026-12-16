@@ -46,7 +46,8 @@ object Engine:
                        tools.work, tools.labels, tools.clusterVersion)
       scheduler   <- JobScheduler.make(store, recorder, queues)
       once        <- Semaphore.make(1)
-      jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once)
+      jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once,
+                       tools.telemetry, tools.project)
       _           <- jobsLater.succeed(jobs)
       batches     <- Batches.make(store, jobs, completions)
       _           <- ZIO.foreachDiscard(setup.queues)(q =>
