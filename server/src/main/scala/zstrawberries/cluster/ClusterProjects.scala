@@ -28,13 +28,21 @@ final class ClusterProjects(
     born: Long,
     answerFor: (String, ClusterProjects.Member) => Answer,
     members: Ref.Synchronized[Map[String, ClusterProjects.Member]],
-    lease: Duration
+    val settings: ClusterSettings,
+    val state: NodeState
 ) extends ProjectDirectory[Answer]:
   import ClusterProjects.*
 
   def find(name: String): UIO[Option[Answer]] = members.get.map(_.get(name).map(m => answerFor(name, m)))
 
   def member(name: String): UIO[Option[Member]] = members.get.map(_.get(name))
+
+  /** Every project this node is a member of, the built-in one included. */
+  def all: UIO[Map[String, Member]] = members.get
+
+  /** The projects in the list that this node has not joined yet. */
+  def notJoined: UIO[List[String]] =
+    members.get.map(now => cluster.registry.current.projects.map(_.name).filterNot(now.contains))
 
   private def saved: List[SavedProject] =
     builtInProject(born).copy(queues = builtIn.queues) :: cluster.registry.current.projects
@@ -108,16 +116,22 @@ final class ClusterProjects(
   private def join(name: String): Task[Member] =
     val id = ClusterServer.projectGroupId(name)
     for
-      _      <- cluster.join(id, Some(ClusterServer.preferredNode(cluster.config, name)))
+      _      <- cluster.join(id)
       node    = cluster.node(id)
+      _      <- ZIO.succeed(node.machine.name = name)
       scope  <- Scope.make
       setup   = ZIO.succeed(cluster.registry.current.projects.find(_.name == name).map(p => Setup(p.queues, builtIn.handlers, Nil)))
-      leader <- scope.extend[Any](LeaderEngine.make(name, node, setup, tools, batchSize, batchWait, lease))
+      leader <- scope.extend[Any](LeaderEngine.make(name, node, setup, tools, batchSize, batchWait, settings.lease,
+                  mayStart(cluster, state)))
       _      <- ZIO.logInfo(s"project $name: joined its Raft group")
     yield Member(node, leader, scope)
 
 object ClusterProjects:
   final case class Member(node: RaftNode, leader: LeaderEngine, scope: Scope.Closeable)
+
+  // No engine starts on a node that is stopping, or that is older than the cluster.
+  private def mayStart(cluster: ClusterServer, state: NodeState): UIO[Boolean] =
+    state.stopping.map(stopping => !stopping && Protocol.tooOld(cluster.registry.current.clusterVersion).isEmpty)
 
   def make(
       orgName: String,
@@ -128,17 +142,19 @@ object ClusterProjects:
       batchSize: Int,
       batchWait: Duration,
       answerFor: (String, Member) => Answer,
-      lease: Duration = LeaderEngine.defaultLease
+      settings: ClusterSettings = ClusterSettings()
   ): ZIO[Scope, Nothing, ClusterProjects] =
     for
       born    <- Time.now
+      state   <- NodeState.make
       node     = cluster.node(ClusterServer.defaultGroupId)
+      _       <- ZIO.succeed(node.machine.name = builtInName)
       scope   <- Scope.make
       leader  <- scope.extend[Any](LeaderEngine.make(builtInName, node, ZIO.some(builtIn), tools, batchSize, batchWait,
-                   lease))
+                   settings.lease, mayStart(cluster, state)))
       members <- Ref.Synchronized.make(Map(builtInName -> Member(node, leader, scope)))
       projects = ClusterProjects(orgName, orgTitle, cluster, builtIn, tools, batchSize, batchWait, born, answerFor, members,
-                   lease)
+                   settings, state)
       _       <- ZIO.addFinalizer(members.get.flatMap(m => ZIO.foreachDiscard(m.values)(_.scope.close(Exit.unit))))
       _       <- projects.sync.repeat(Schedule.spaced(500.millis)).forkScoped
     yield projects

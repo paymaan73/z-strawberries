@@ -22,8 +22,9 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_API_KEYS_FILE` | (none) | file with one API key per line (`#` starts a comment), e.g. a mounted secret; combined with `ZSTRAWBERRIES_API_KEYS` |
 | `ZSTRAWBERRIES_CLUSTER` | (none: single node) | cluster members `id=host:raftPort:httpPort,...`; see [cluster.md](cluster.md) |
 | `ZSTRAWBERRIES_NODE_ID` | (none) | this node's id in `ZSTRAWBERRIES_CLUSTER` |
-| `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal: the server goes quiet and waits this long for running jobs to end; see [deployment.md](deployment.md#restarts-and-rolling-updates) |
+| `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal: the server goes quiet and waits this long for running jobs to end; in a cluster, how long each project this node leads may take to end its running jobs before it is handed over (also on a drain); see [deployment.md](deployment.md#restarts-and-rolling-updates) |
 | `ZSTRAWBERRIES_LEADER_LEASE_MS` | `5000` | cluster mode: how long a leader's right to run jobs lasts without the majority; see [cluster.md](cluster.md) |
+| `ZSTRAWBERRIES_REBALANCE` | `auto` | cluster mode: `auto` hands projects back to their preferred node (graceful handover) once it is up and ready again; `off` leaves leaders where they are |
 | `ZSTRAWBERRIES_DASHBOARD_JS` | `dashboard/target/scala-3.3.7/dashboard-fastopt/main.js` | compiled dashboard served at `/dashboard.js` |
 
 ## Authentication
@@ -103,13 +104,16 @@ data/
 - Status changes and timeline events are written in order, shortly after they happen. A
   crash can lose the last few milliseconds of events, never an acknowledged job.
 - A stop signal (SIGTERM) lets running jobs end first: the server goes quiet and waits up to
-  `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` before it stops.
+  `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` before it stops. A cluster node hands each
+  project it leads to another node once that project's running jobs have ended.
 - Delivery is **at least once**. A job that was running when the process died (or was still
   running after that timeout) runs again on the next start, from its last saved step. Write
   idempotent handlers.
 
 ## Health and monitoring
 
+- `GET /livez` and `GET /readyz` (public, no API key): liveness and readiness probes for
+  load balancers and Kubernetes; see [deployment.md](deployment.md#health-probes).
 - `GET /metrics` (Prometheus):
   - `zstrawberries_jobs_enqueued_total{queue}`
   - `zstrawberries_jobs_finished_total{queue,status}`
@@ -119,6 +123,8 @@ data/
     its high quantiles to see a slow disk before memory or `503`s do
   - `zstrawberries_store_batch_size` (histogram): changes per fsync
   - `zstrawberries_store_pending_writes`: changes not on disk yet
+  - `zstrawberries_raft_unreadable_entries_total{group}` (cluster): Raft log changes this
+    node skipped because it could not read them (written by a newer node); alert above 0
 - `GET /queues` returns waiting and running counts per queue and per lane; useful for
   alerting on backlog.
 - `GET /events` streams every timeline event (Server-Sent Events).

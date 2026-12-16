@@ -22,6 +22,10 @@ scripts/demo.sh           # exercise every feature against the running server (n
   directory for `LogStore` tests.
 - Model changes go in `shared/` so the server and the dashboard stay in sync. New fields
   need defaults so existing log files still replay.
+- A new kind of log entry (a new `LogEntry` or meta `Change` case, or a new value of an
+  enum inside one) needs a new cluster protocol version and may only be written once the
+  cluster version has reached it, so old nodes in a rolling upgrade never meet it; see
+  `server/src/main/scala/zstrawberries/cluster/Protocol.scala`.
 
 ## Where to start
 
