@@ -54,6 +54,12 @@ object Cli:
       |  handlers                                    job handler names
       |  cluster                                     this node's role in a cluster
       |  system                                      server, workers and resource usage
+      |  quiet [--wait] [--timeout SEC]              start no new job, let running ones end (before
+      |                                              a restart); --wait returns when none runs,
+      |                                              exit 1 if some still run after --timeout
+      |                                              (default 300)
+      |  quiet status                                is the server quiet, how many jobs run
+      |  resume                                      end quiet mode: jobs start again
       |
       |Organization and projects (every project has its own queues, jobs, topics and memory)
       |  org                                         this server's organization and its projects
@@ -452,6 +458,25 @@ object Cli:
       case "system" :: Nil =>
         raw(api.get("/system"))(s => api.as[SystemInfo](s).flatMap(info =>
           api.get("/queues").flatMap(q => api.as[List[QueueInfo]](q)).map(View.system(info, _))))
+      case "quiet" :: "status" :: Nil =>
+        raw(api.get("/quiet"))(t => api.as[QuietState](t).map(View.quiet))
+      case "quiet" :: Nil =>
+        def state = api.get("/quiet").flatMap(api.as[QuietState])
+        for
+          limit <- number(o, "timeout").map(_.getOrElse(300L))
+          _     <- ZIO.when(limit < 1)(ZIO.fail(CliError("--timeout must be at least 1", 2)))
+          first <- api.post("/quiet").flatMap(api.as[QuietState])
+          last  <- if !flags.contains("wait") then ZIO.succeed(first)
+                   else
+                     state.repeat(Schedule.spaced(500.millis) && Schedule.recurUntil[QuietState](_.running <= 0))
+                       .map(_._2)
+                       .timeoutFail(CliError(s"quiet, but jobs are still running after $limit s", 1))(
+                         Duration.fromSeconds(limit))
+                       .flatMap(s => if s.running > 0 then state else ZIO.succeed(s))
+          out    = if json then last.toJson else View.quiet(last)
+        yield out
+      case "resume" :: Nil =>
+        raw(api.post("/resume"))(t => api.as[QuietState](t).map(View.quiet))
       case "cluster" :: Nil =>
         api.get("/cluster").map(t => if json then t else View.cluster(t)).catchSome {
           case CliError(m, _) if m.startsWith("404") => ZIO.succeed("single-node mode (no cluster)")
@@ -591,7 +616,7 @@ object Cli:
     }.map(_.toMap)
 
   // --name value options, --json style flags, and the remaining words.
-  private val flagNames = Set("json", "yes", "running")
+  private val flagNames = Set("json", "yes", "running", "wait")
   private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
     o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
 
