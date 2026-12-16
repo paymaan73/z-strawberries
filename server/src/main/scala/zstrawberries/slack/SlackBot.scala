@@ -114,9 +114,12 @@ final class SlackBot(config: SlackConfig, ai: AiParts, api: SlackApi):
         s"- <${SlackText.jobLink(config.publicUrl, j.project, j.id)}|${j.id.take(8)}> " +
           s"${j.handler} in ${j.queue} on ${j.node}, ${Rules.duration(j.runningMillis / 1000)}, " +
           s"attempt ${j.attempt}/${j.maxAttempts}" +
+          (if j.stuck then s", *stuck* (nothing for ${Rules.duration(j.idleSeconds)})" else "") +
           j.activity.fold("")(a => s": ${Messages.escape(a.take(120))}"))
+      val stuck = b.jobs.count(_.stuck)
       val head = if b.jobs.isEmpty then s"Nothing runs in $project right now."
-                 else s"*${b.jobs.size} job(s) running in $project*"
+                 else s"*${b.jobs.size} job(s) running in $project*" +
+                   (if stuck > 0 then s", $stuck stuck" else "")
       val more = Option.when(b.jobs.size > 10)(s"... and ${b.jobs.size - 10} more").toList
       val partial = Option.when(b.partial)("_Some nodes did not answer; their jobs are missing._")
       SlackReply((head :: rows ++ more ++ partial.toList).mkString("\n"), inChannel = true)

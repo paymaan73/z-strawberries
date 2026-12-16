@@ -117,6 +117,16 @@ object AlertRulesSpec extends ZIOSpecDefault:
         Rules.downKeys(view) == Set("node:n2", "project:shop")
       )
     },
+    test("a job the engine marked stuck fires JobStuck, and a heartbeat counts as activity") {
+      val marked = BusyJob("j3", "shop", "emails", "send_email", "n1", now - min, min, 1, 3, 0,
+        activityAt = Some(now - min), idleSeconds = 600, stuck = true)
+      val beating = BusyJob("j4", "shop", "emails", "send_email", "n1", now - 10 * min, 10 * min,
+        1, 3, 0, activityAt = Some(now - 10 * min), idleSeconds = 5)
+      val rule = AlertRule("s", "Stuck", AlertKind.JobStuck, seconds = Some(99999),
+        idleSeconds = Some(120))
+      val fired = Rules.evaluate(rule, Snapshot("shop", now, running = List(marked, beating)))
+      assertTrue(fired.map(_.labels("job")) == List("j3"), fired.head.title.contains("j3"))
+    },
     test("an incident sends one message, counts more failures quietly and resolves once") {
       val s0 = state(failed)
       val (s1, _) = step(s0, Snapshot("shop", now, List(fail("a"))))

@@ -195,8 +195,9 @@ answer. Give every node its own persistent volume.
   in `/cluster`) when every node reports that version in `/readyz`. Until then the new
   features wait (from 0.7.0 to 0.8.0: no lease release marker, so a new leader waits the
   lease; no rebalancing; until every node runs 0.10.0, cluster version 3, pausing a queue
-  answers 409; until every node knows cluster version 4, a unique enqueue answers 409 and
-  the `Stuck` and `Killed` timeline events are written as `Log` lines). A node older than the cluster version refuses to start. A node that
+  answers 409; until every node knows cluster version 4 (0.11.0), a unique enqueue answers
+  409 and the `Stuck` and `Killed` timeline events are written as `Log` lines; until cluster
+  version 5 (0.11.0), changing alert rules, channels or incidents answers 409). A node older than the cluster version refuses to start. A node that
   meets a change it can not read skips only that change, logs a warning and counts it in
   `unreadableEntries`.
 - **Changing the member list** (adding or replacing nodes) needs a restart of all nodes with

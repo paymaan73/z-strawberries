@@ -181,7 +181,7 @@ each run copies it: a run whose key is still held (the last run has not ended) i
 and the template's timeline says so. Running an ended job again by hand is a `409` while
 another job holds its key. In a bulk enqueue with `unique` each row gets its own key; a row
 whose key is held counts as `existing`. Flow and race steps can not be unique. Until every
-cluster node runs 0.10.0 or later (cluster protocol 4), a unique enqueue is a `409`.
+cluster node runs 0.11.0 or later (cluster protocol 4), a unique enqueue is a `409`.
 
 ## Stuck jobs, runtime limits and force kill
 

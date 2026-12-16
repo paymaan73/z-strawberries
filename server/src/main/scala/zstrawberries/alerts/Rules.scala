@@ -158,15 +158,23 @@ object Rules:
     val limit = limitSeconds(r) * 1000L
     s.running.filter(j => wanted(r, j.queue, j.handler)).flatMap { j =>
       val long = j.runningMillis >= limit
-      val idle = r.idleSeconds.exists(i => j.activityAt.forall(at => s.now - at >= i * 1000L))
-      Option.when(long || idle) {
+      // Quiet time: since its newest timeline line, or since its newest heartbeat when the
+      // row has one (idleSeconds also counts ctx.heartbeat and script output lines).
+      val byLine = j.activityAt.fold(Long.MaxValue)(at => s.now - at)
+      val quiet  =
+        if j.idleSeconds > 0 || j.stuck then byLine.min(j.idleSeconds * 1000L) else byLine
+      val idle   = r.idleSeconds.exists(i => quiet >= i * 1000L)
+      // The engine's own stuck mark (the queue's or job's stuckAfterSeconds) fires the rule too.
+      Option.when(long || idle || j.stuck) {
         val labels = Map("project" -> s.project, "queue" -> j.queue, "handler" -> j.handler,
           "job" -> j.id)
         val title =
           if long then s"Job ${short(j.id)} (${j.handler} in ${j.queue}) runs for " +
             duration(j.runningMillis / 1000)
+          else if j.stuck && !idle then s"Job ${short(j.id)} (${j.handler} in ${j.queue}) is " +
+            s"stuck: nothing for ${duration(j.idleSeconds)}"
           else s"Job ${short(j.id)} (${j.handler} in ${j.queue}) says nothing for " +
-            duration((s.now - j.activityAt.getOrElse(j.startedAt)) / 1000)
+            duration((if quiet == Long.MaxValue then s.now - j.startedAt else quiet) / 1000)
         signal(r, labels, title, s"On ${j.node}, attempt ${j.attempt} of ${j.maxAttempts}; " +
           s"newest line: ${j.activity.getOrElse("(none)")}", jobs = List(j.id))
       }
