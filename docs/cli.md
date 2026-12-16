@@ -26,6 +26,8 @@ z-strawberries quiet --wait                 # before a restart: start no new job
                                             # when none runs (exit 1 after --timeout, 300 s)
 z-strawberries quiet status                 # quiet or working, and how many jobs run
 z-strawberries resume                       # end quiet mode: jobs start again
+z-strawberries ask "Why did payments fail in the last hour?"   # the built-in assistant
+                                            # (needs ANTHROPIC_API_KEY on the server; docs/ai.md)
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c
