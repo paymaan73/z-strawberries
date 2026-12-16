@@ -133,6 +133,15 @@ object Cli:
       |  backup [--queue Q] [--out FILE]             save everything (or one queue) to a file
       |  restore FILE [--queue Q] --yes              make the server (or one queue) exactly as
       |                                              in the backup; what is there now goes
+      |  backups [list]                              off-site backups to S3: settings, last
+      |                                              result and this node's backups
+      |  backups now                                 back up the data directory to S3 now
+      |  backups verify ID|latest [--node N]         download a backup here, check every
+      |                                              checksum and that its log can be read
+      |  backups restore ID|latest --to DIR [--node N] [--no-check]
+      |                                              rebuild a data directory from a backup
+      |                                              (on this computer, with the server's
+      |                                              S3 and encryption variables)
       |
       |Topics (the hub: one event, one job per subscriber)
       |  topics                                      all topics and their subscribers
@@ -197,6 +206,10 @@ object Cli:
         val (options, flags, cmd)  = parse(args)
         if cmd.headOption.contains("watch") then
           ZIO.succeed(ConsoleResponse("watch streams events; the dashboard console runs it itself", 2))
+        else if cmd.headOption.contains("backups") &&
+            cmd.take(2).lastOption.exists(Set("verify", "restore")) then
+          ZIO.succeed(ConsoleResponse(
+            "backups verify and restore run on your own computer, not in the console", 2))
         else if cmd.headOption.exists(Set("backup", "restore")) then
           ZIO.succeed(ConsoleResponse("backup and restore work with files: use the Backup page of the dashboard", 2))
         else if cmd.headOption.contains("import") then
@@ -486,6 +499,7 @@ object Cli:
           query = o.get("queue").fold("")(q => s"?queue=${enc(q)}")
           out  <- raw(api.post(s"/restore$query", text))(t => api.as[RestoreResult](t).map(_.message))
         yield out
+      case "backups" :: rest => BackupCli.command(api, rest, o, json, flags)
       case "handlers" :: Nil =>
         raw(api.get("/handlers"))(t => api.as[List[String]](t).map(_.mkString("\n")))
       case "system" :: Nil =>
@@ -679,7 +693,7 @@ object Cli:
     }.map(_.toMap)
 
   // --name value options, --json style flags, and the remaining words.
-  private val flagNames = Set("json", "yes", "running", "wait")
+  private val flagNames = Set("json", "yes", "running", "wait", "no-check")
   private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
     o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
 

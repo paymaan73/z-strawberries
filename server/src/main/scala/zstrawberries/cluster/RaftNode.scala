@@ -26,7 +26,7 @@ import zio.*
 import zio.json.*
 import zio.stream.ZStream
 import zstrawberries.model.TimelineEvent
-import zstrawberries.store.LogEntry
+import zstrawberries.store.{LineCipher, LogEntry}
 
 /** This node's member of one Raft group. */
 final class RaftNode(
@@ -68,7 +68,8 @@ final class RaftNode(
    * Adds one batch to the replicated log; succeeds once a majority has it on disk.
    * The batch writer calls this for one batch at a time, so the log has the leader's order.
    */
-  def submit(entries: Chunk[LogEntry]): Task[Unit] = RaftNode.submit(server, groupId, selfId, clientId, calls, entries.toList.toJson)
+  def submit(entries: Chunk[LogEntry]): Task[Unit] =
+    RaftNode.submit(server, groupId, selfId, clientId, calls, machine.encode(entries.toList))
 
 final case class NodeStatus(
     node: String,
@@ -85,7 +86,8 @@ final class ClusterServer(
     val config: ClusterConfig,
     keepFinished: Int,
     slots: ConcurrentHashMap[RaftGroupId, ClusterServer.Slot],
-    runtime: Runtime[Any]
+    runtime: Runtime[Any],
+    cipher: LineCipher
 ):
   import ClusterServer.*
 
@@ -94,7 +96,8 @@ final class ClusterServer(
   private val calls    = AtomicLong()
 
   /** The machine (and event hub) of a group, made the first time Ratis or we ask for it. */
-  private[cluster] def slot(id: RaftGroupId): Slot = ClusterServer.slotOf(slots, keepFinished, runtime)(id)
+  private[cluster] def slot(id: RaftGroupId): Slot =
+    ClusterServer.slotOf(slots, keepFinished, runtime, cipher)(id)
 
   def registry: RegistryMachine = slot(metaGroupId).machine.asInstanceOf[RegistryMachine]
 
@@ -215,17 +218,22 @@ object ClusterServer:
 
   /** The state machine (and event hub) of a group on this node, made on first use. Ratis asks
     * for it while the server is being built, so it can not depend on the server. */
-  private[cluster] def slotOf(slots: ConcurrentHashMap[RaftGroupId, Slot], keepFinished: Int, runtime: Runtime[Any])(
-      id: RaftGroupId): Slot =
+  private[cluster] def slotOf(slots: ConcurrentHashMap[RaftGroupId, Slot], keepFinished: Int,
+      runtime: Runtime[Any], cipher: LineCipher)(id: RaftGroupId): Slot =
+    // The cluster version, read from the meta group's machine when it is there.
+    def version(): Int = Option(slots.get(metaGroupId)).map(_.machine).collect {
+      case r: RegistryMachine => r.current.clusterVersion
+    }.getOrElse(0)
     slots.computeIfAbsent(id, gid =>
       if gid == metaGroupId then Slot(RegistryMachine(), None)
       else
-        val machine = JobStateMachine(keepFinished)
+        val machine = JobStateMachine(keepFinished, cipher, () => version())
         val hub     = Unsafe.unsafe(implicit u => runtime.unsafe.run(Hub.sliding[TimelineEvent](4096)).getOrThrow())
         machine.onEvents = list => Unsafe.unsafe(implicit u => runtime.unsafe.run(hub.publishAll(list)).getOrThrow())
         Slot(machine, Some(hub)))
 
-  def make(config: ClusterConfig, dataDir: String, keepFinished: Int): ZIO[Scope, Throwable, ClusterServer] =
+  def make(config: ClusterConfig, dataDir: String, keepFinished: Int,
+      cipher: LineCipher = LineCipher.off): ZIO[Scope, Throwable, ClusterServer] =
     val group = RaftGroup.valueOf(defaultGroupId, peersOf(config).asJava)
     val props = RaftProperties()
     RaftServerConfigKeys.setStorageDir(props, List(File(dataDir, "raft")).asJava)
@@ -243,7 +251,8 @@ object ClusterServer:
       runtime <- ZIO.runtime[Any]
       slots    = ConcurrentHashMap[RaftGroupId, Slot]()
       server  <- ZIO.acquireRelease(ZIO.attemptBlocking {
-                   val registry: StateMachine.Registry = id => slotOf(slots, keepFinished, runtime)(id).machine
+                   val registry: StateMachine.Registry =
+                     id => slotOf(slots, keepFinished, runtime, cipher)(id).machine
                    val s = RaftServer.newBuilder()
                      .setServerId(RaftPeerId.valueOf(config.self.id))
                      .setGroup(group)
@@ -253,7 +262,7 @@ object ClusterServer:
                      .build()
                    s
                  })(server => ZIO.attemptBlocking(server.close()).orDie)
-      cluster  = ClusterServer(server, config, keepFinished, slots, runtime)
+      cluster  = ClusterServer(server, config, keepFinished, slots, runtime, cipher)
       _       <- ZIO.attemptBlocking(server.start())
       _       <- cluster.join(metaGroupId)
     yield cluster

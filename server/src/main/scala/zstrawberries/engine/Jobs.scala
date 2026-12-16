@@ -6,6 +6,7 @@ import zstrawberries.model.Words.count
 import zstrawberries.model.*
 import zstrawberries.model.ApiError.*
 import zstrawberries.store.JobStore
+import zstrawberries.telemetry.Telemetry
 
 final class Jobs(
     store: JobStore,
@@ -15,7 +16,9 @@ final class Jobs(
     recorder: Recorder,
     handlers: Handlers,
     completions: Completions,
-    once: Semaphore // enqueues with an idempotency key, one at a time
+    once: Semaphore, // enqueues with an idempotency key, one at a time
+    telemetry: Telemetry = Telemetry.off,
+    project: String = "default"
 ):
   /** Checks the request and builds the job (not stored yet). */
   def build(req: EnqueueRequest): IO[ApiError, Job] =
@@ -56,7 +59,7 @@ final class Jobs(
   // Also says whether the job is new (false: its idempotency key had a job already); a bulk
   // enqueue counts those, and the creation time can not tell within one millisecond.
   private def enqueueAs(req: EnqueueRequest, shape: Job => Job): IO[ApiError, (Job, Boolean)] =
-    def fresh = build(req).map(shape).flatMap(submit).map(_ -> true)
+    def fresh = build(req).map(shape).flatMap(traced(req, _)).map(_ -> true)
     req.idempotencyKey.map(_.trim).filter(_.nonEmpty) match
       case None => fresh
       case Some(key) =>
@@ -166,6 +169,19 @@ final class Jobs(
           case None => build(req).flatMap(job => completions.watch(job.id) *> submit(job).flatMap(watched))
         })
       case None => build(req).flatMap(job => completions.watch(job.id) *> submit(job).flatMap(watched))
+
+  // The enqueue span: a child of the request's traceparent field, else of the current span
+  // (the HTTP request's). The job keeps its context, so its runs join the same trace.
+  private def traced(req: EnqueueRequest, job: Job): IO[ApiError, Job] =
+    if !telemetry.enabled then submit(job)
+    else
+      val parent = req.traceparent.flatMap(Telemetry.parse)
+      val attrs  = Telemetry.attrs("messaging.system" -> "z-strawberries",
+        "messaging.operation" -> "publish", "messaging.destination.name" -> job.queue,
+        "zs.project" -> project, "zs.job.id" -> job.id, "zs.handler" -> job.handler)
+      val kind   = io.opentelemetry.api.trace.SpanKind.PRODUCER
+      telemetry.span(s"enqueue ${job.queue}", kind, parent, attrs)(
+        Telemetry.currentTraceparent.flatMap(tp => submit(job.copy(trace = tp))))
 
   private def submit(job: Job): IO[ApiError, Job] =
     {

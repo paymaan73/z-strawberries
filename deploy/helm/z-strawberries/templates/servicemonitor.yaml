@@ -1,0 +1,37 @@
+{{- if .Values.serviceMonitor.enabled }}
+# Scrapes /metrics of every pod (in a cluster each node reports its own).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "zs.fullname" . }}
+  labels:
+    {{- include "zs.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "zs.selectorLabels" . | nindent 6 }}
+  # The headless service lists every pod, ready or not.
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+      scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+      {{- $name := .Values.serviceMonitor.bearerTokenSecret.name }}
+      {{- $key := .Values.serviceMonitor.bearerTokenSecret.key }}
+      {{- if and (not $name) (not .Values.apiKeys.existingSecret) .Values.apiKeys.keys }}
+      {{- $name = include "zs.secretName" . }}
+      {{- $key = "metrics-key" }}
+      {{- end }}
+      {{- if $name }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ $name }}
+          key: {{ $key }}
+      {{- end }}
+  namespaceSelector:
+    matchNames: [{{ .Release.Namespace }}]
+{{- end }}

@@ -16,6 +16,9 @@ All settings are environment variables. The most used:
 | `ZSTRAWBERRIES_MAX_BODY_MB` | `256` | the largest request body; a backup to restore must fit |
 | `ZSTRAWBERRIES_CLUSTER`, `ZSTRAWBERRIES_NODE_ID` | (none: single node) | cluster members and this node's id |
 | `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal, how long running jobs may take to end |
+| `ZSTRAWBERRIES_ENCRYPTION`, `ZSTRAWBERRIES_ENCRYPTION_KEYS_FILE` | `off` | encryption at rest; see [encryption.md](encryption.md) |
+| `ZSTRAWBERRIES_BACKUP_S3_BUCKET` and the S3 credentials | (none: off) | off-site backups; see [backups.md](backups.md) |
+| `ZSTRAWBERRIES_OTEL`, `OTEL_EXPORTER_OTLP_ENDPOINT` | `off` | OpenTelemetry traces and metrics; see [tracing.md](tracing.md) |
 
 The full list, including group commit and log level settings, is in
 [docs/operations.md](operations.md#configuration).
@@ -37,6 +40,10 @@ The full list, including group commit and log level settings, is in
   load balancer).
 - **Cluster.** The Raft port has no authentication or encryption. Keep it on a private
   network.
+- **Encryption at rest.** `ZSTRAWBERRIES_ENCRYPTION=on` encrypts job data in the log,
+  snapshots, Raft logs and off-site backups with AES-256-GCM, with rotatable keys from a
+  file, the environment or a KMS command. What it covers and what not:
+  [encryption.md](encryption.md).
 - **Webhooks.** The `webhook` handler POSTs to URLs given in job payloads. Only let trusted
   clients enqueue jobs.
 
@@ -91,6 +98,26 @@ The list of projects is replicated in its own group, so a project created on any
 on all of them. Call any node: it answers, or forwards to the project's leader. `GET /cluster`
 shows this node's role and the leader of every project. Docker Compose, failover, rolling
 restarts and limits: [docs/cluster.md](cluster.md).
+
+### Kubernetes
+
+The Helm chart in [deploy/helm/z-strawberries](../deploy/helm/z-strawberries/README.md) runs
+a single server or a cluster as a StatefulSet with a volume per pod, the probes below, a
+preStop drain, a grace period that matches the shutdown timeout, a PodDisruptionBudget, a
+non-root read-only container, and optional Ingress, ServiceMonitor, encryption keys, S3
+backups and OpenTelemetry:
+
+```bash
+helm install jobs deploy/helm/z-strawberries -n jobs --create-namespace \
+  --set mode=cluster --set apiKeys.existingSecret=zs-api-keys
+```
+
+### Backups
+
+Copy the data directory off-site with the built-in S3 backups (AWS S3, MinIO, Cloudflare R2):
+scheduled, on demand from the dashboard, the API or `z-strawberries backups now`, checked
+with SHA-256 checksums, and restored with `z-strawberries backups restore`. Setup and
+disaster recovery: [backups.md](backups.md).
 
 ### Restarts and rolling updates
 
@@ -168,9 +195,12 @@ readinessProbe:
 # terminationGracePeriodSeconds: 40 in the pod spec (see the table above)
 ```
 
-For a cluster as a StatefulSet, use `podManagementPolicy: OrderedReady` and the default
-rolling update: Kubernetes restarts one pod at a time and waits for its readiness, which is
-exactly the rolling update above. Any node can answer any request (it forwards to the
+For a cluster as a StatefulSet, use `podManagementPolicy: Parallel` and the default rolling
+update. Parallel only changes how pods are first created (all at once: a new cluster has no
+ready node until a majority runs, so `OrderedReady` would wait for the first pod forever);
+an update still restarts one pod at a time and waits for its readiness, which is exactly the
+rolling update above. Add a preStop hook that runs `z-strawberries node drain $POD --wait`
+and give the pod twice the shutdown timeout plus some seconds, as the Helm chart does. Any node can answer any request (it forwards to the
 project's leader), so a plain Service over all ready pods is enough. With HAProxy or nginx,
 check `/readyz` every 2 s and take a node out after 2 failures.
 

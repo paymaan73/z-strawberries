@@ -34,6 +34,17 @@ final class SegmentFiles(dir: Path):
     try lines.forEach(line => use(line))
     finally lines.close()
 
+  /** Like readLines, and also tells `use` whether a line is the file's last one. */
+  def readLinesWithLast(path: Path)(use: (String, Boolean) => Unit): Unit =
+    val in = Files.newBufferedReader(path, UTF_8)
+    try
+      var line = in.readLine()
+      while line != null do
+        val next = in.readLine()
+        use(line, next == null)
+        line = next
+    finally in.close()
+
   /** Writes a whole file safely: first to a temp file, then an atomic rename. */
   def writeAtomically(path: Path, lines: Iterator[String]): Task[Unit] =
     ZIO.attemptBlocking {

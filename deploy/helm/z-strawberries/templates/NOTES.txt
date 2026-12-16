@@ -1,0 +1,21 @@
+z-strawberries {{ .Chart.AppVersion }} in {{ .Values.mode }} mode ({{ include "zs.replicas" . }} pod(s)).
+
+Dashboard and API:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "zs.fullname" . }} 8080:{{ .Values.service.port }}
+  open http://localhost:8080
+
+Command line tool, inside a pod (it picks up the server's own API key):
+  kubectl -n {{ .Release.Namespace }} exec {{ include "zs.fullname" . }}-0 -- /app/bin/z-strawberries -J-Xmx64m jobs
+{{- if eq .Values.mode "cluster" }}
+  kubectl -n {{ .Release.Namespace }} exec {{ include "zs.fullname" . }}-0 -- /app/bin/z-strawberries -J-Xmx64m cluster
+{{- end }}
+{{- if not (include "zs.apiKeysSecret" .) }}
+
+WARNING: no API keys are set, so the API is open to anything that reaches the Service.
+Set apiKeys.existingSecret (or apiKeys.keys).
+{{- end }}
+{{- if .Values.backups.enabled }}
+
+Off-site backups go to s3://{{ .Values.backups.bucket }}/{{ .Values.backups.prefix }}; restore with
+  z-strawberries backups restore latest --to ./restored   (docs/backups.md)
+{{- end }}

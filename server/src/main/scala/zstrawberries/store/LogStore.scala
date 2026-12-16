@@ -67,7 +67,7 @@ object LogStore:
   def make(config: LogStoreConfig): ZIO[Scope, Throwable, LogStore] =
     val files = SegmentFiles(config.dir)
     for
-      replay  <- Replay.run(files, config.keepFinished)
+      replay  <- Replay.run(files, config.keepFinished, config.cipher)
       _       <- ZIO.logInfo(
                    s"log replayed: ${replay.goodLines} lines, ${replay.badLines} bad, " +
                      s"${replay.state.jobs.size} jobs in memory"

@@ -38,6 +38,15 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 - **Operable.** A live dashboard with a cluster view, a command line tool, an OpenAPI 3.1
   API, Prometheus metrics with project, queue and node labels, saturation gauges with
   scaling hints, and per-job CPU and memory use.
+- **Traces with OpenTelemetry.** One trace per job, from the request that enqueued it through
+  its wait, every attempt and every side effect, joined to the caller's W3C traceparent and
+  passed on to webhooks and handlers. OTLP to Tempo, Jaeger, Datadog and others; off by
+  default.
+- **Backups and encryption.** Scheduled and on-demand backups to S3, MinIO or R2 with SHA-256
+  checks and a one-command restore. AES-256-GCM encryption at rest for payloads and results,
+  with key rotation.
+- **Kubernetes.** A Helm chart for a single server or a cluster: probes, drain on stop,
+  disruption budget, non-root read-only pods.
 - **Ask in plain language.** A built-in MCP server lets Claude Code or Claude Desktop answer
   "why did payments fail in the last hour?" from your queues, jobs and servers; with an
   Anthropic API key the dashboard's Ask page and `z-strawberries ask` do the same, using a
@@ -110,7 +119,9 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
 - [Command line](docs/cli.md)
 - [Clients](docs/clients.md)
 - [Deployment](docs/deployment.md) and [Operations](docs/operations.md)
-- [Cluster mode](docs/cluster.md)
+- [Cluster mode](docs/cluster.md) and the [Helm chart](deploy/helm/z-strawberries/README.md)
+- [Tracing](docs/tracing.md), [Backups](docs/backups.md) and
+  [Encryption at rest](docs/encryption.md)
 - [Asking in plain language (MCP and assistant)](docs/ai.md)
 - [Architecture](docs/architecture.md)
 - [Migrating from Sidekiq, Bull or Resque](docs/migration.md)

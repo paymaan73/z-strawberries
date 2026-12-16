@@ -10,7 +10,8 @@ final case class LogStoreConfig(
     compactAfter: Int,      // write a snapshot after this many full segments
     keepFinished: Int,      // retention: finished jobs we remember
     batchSize: Int,         // group commit: at most this many changes per fsync
-    batchWait: Duration     // group commit: or whatever arrived within this time
+    batchWait: Duration,    // group commit: or whatever arrived within this time
+    cipher: LineCipher = LineCipher.off // encryption at rest of every line (docs/encryption.md)
 )
 
 object LogStoreConfig:
