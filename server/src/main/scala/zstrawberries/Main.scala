@@ -30,8 +30,9 @@ object Main extends ZIOAppDefault:
 
   // What every project serves: its jobs, queues, topics, backup, live events and console.
   private def projectRoutes(name: String, engine: Engine): ProjectRoutes.Answer =
-    ProjectRoutes.answer(ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.events(engine) ++
-      LiveRoutes.console(self, config.apiKeys.headOption, name))
+    WriteGate.guard(engine.store)(
+      ProjectRoutes.answer(ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.events(engine) ++
+        LiveRoutes.console(self, config.apiKeys.headOption, name)))
 
   private val org = ZIO.fromEither(Projects.checkOrg(config.org)).mapError(IllegalArgumentException(_))
 
