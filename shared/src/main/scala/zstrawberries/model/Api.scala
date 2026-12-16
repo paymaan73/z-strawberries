@@ -21,7 +21,8 @@ final case class EnqueueRequest(
     uniqueKey: Option[String] = None,    // no second job with this key while this one holds it
     unique: Option[UniqueOptions] = None, // how long the key is held, the key from payload fields
     maxRuntimeSeconds: Option[Long] = None, // all attempts together; else the queue's limit
-    stuckAfterSeconds: Option[Long] = None  // no activity this long: stuck; else the queue's
+    stuckAfterSeconds: Option[Long] = None, // no activity this long: stuck; else the queue's
+    traceparent: Option[String] = None     // W3C trace context to join (else the request's header)
 ) derives JsonCodec, Schema
 
 /** A new time for a scheduled job. Give exactly one of delaySeconds, runAt, runAtLocal

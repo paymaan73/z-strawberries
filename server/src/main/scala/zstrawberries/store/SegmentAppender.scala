@@ -14,7 +14,7 @@ final class SegmentAppender(
   def appendBatch(entries: Chunk[LogEntry]): Task[Unit] =
     for
       segment <- current.get
-      text     = entries.map(_.toJson).mkString("", "\n", "\n")
+      text     = entries.map(e => config.cipher.seal(e.toJson)).mkString("", "\n", "\n")
       _       <- ZIO.attemptBlocking(segment.appendAndSync(text))
       _       <- ZIO.when(segment.size > config.segmentBytes)(roll(segment))
     yield ()
@@ -38,7 +38,7 @@ final class SegmentAppender(
   def compact(upTo: Int): Task[Unit] =
     for
       state    <- memory.snapshot
-      lines     = LogEntry.fromState(state).map(_.toJson)
+      lines     = LogEntry.fromState(state).map(e => config.cipher.seal(e.toJson))
       _        <- files.writeAtomically(files.snapshot(upTo), lines)
       segments <- files.segmentNumbers
       snaps    <- files.snapshotNumbers

@@ -8,6 +8,8 @@ import zio.*
 import zstrawberries.model.*
 import zstrawberries.model.JobStatus.*
 import zstrawberries.store.JobStore
+import zstrawberries.telemetry.Telemetry
+import io.opentelemetry.api.trace.SpanKind
 
 final class JobTimedOut(seconds: Long) extends Exception(s"timed out after $seconds s")
 
@@ -29,7 +31,26 @@ final class Runner(
     handlers.get(job.handler) match
       case None          => close(job, Failed, Some(s"unknown handler '${job.handler}'"), 0)
       case Some(handler) =>
-        runHandler(job, handler, config, whenInterrupted, beforeRetry) @@ ZIOAspect.annotated("job_id", job.id)
+        traced(job)(runHandler(job, handler, config, whenInterrupted, beforeRetry)) @@
+          ZIOAspect.annotated("job_id", job.id)
+
+  private def telemetry = tools.telemetry
+
+  // The job span: from when the job became ready (its "wait" child) to its final status,
+  // the child of its enqueue span, so it joins the caller's trace. Each attempt and each
+  // side effect is a span under it. A run after a restart is a new job span.
+  private def traced(job: Job)(run: IO[String, Unit]): IO[String, Unit] =
+    if !telemetry.enabled then run
+    else
+      val ready  = job.runAt.fold(job.updatedAt)(_ max job.updatedAt)
+      val attrs  = Telemetry.attrs("messaging.system" -> "z-strawberries",
+        "messaging.operation" -> "process", "messaging.destination.name" -> job.queue,
+        "zs.project" -> tools.project, "zs.job.id" -> job.id, "zs.handler" -> job.handler,
+        "zs.node" -> tools.node)
+      val parent = job.trace.flatMap(Telemetry.parse)
+      telemetry.span(s"job ${job.handler}", SpanKind.CONSUMER, parent, attrs, Some(ready),
+        isError = (_: Cause[String]) => false)(
+        Time.now.flatMap(now => telemetry.record("wait", ready, now)) *> run)
 
   // `beforeRetry` runs before every attempt after the first: the queue's rate limit, so a
   // retry is a start like any other and counts against it.
@@ -100,8 +121,8 @@ final class Runner(
     for
       _        <- JobMetrics.jobFinished(tools.labels, job.queue, status, millis)
       // A revert undoes this run's side effects; the steps it saved go with them.
-      _        <- ZIO.when(status == Stopped || status == Cancelled)(
-                    ctx.revert.flatMap(undone => ZIO.when(undone > 0)(ctx.forgetThisRun)))
+      _        <- ZIO.when(status == Stopped || status == Cancelled)(telemetry.span("revert")(
+                    ctx.revert).flatMap(undone => ZIO.when(undone > 0)(ctx.forgetThisRun)))
       lastCode <- if byLimit then ZIO.some(Runner.limitCode) else code.get
       result   <- close(job, status, error, n, if status == Failed then lastCode else None)
     yield result
@@ -135,6 +156,10 @@ final class Runner(
     for
       _      <- JobMetrics.jobFinished(tools.labels, job.queue, Failed, millis)
       _      <- JobMetrics.killed(tools.labels, job.queue, why.code)
+      // Tracing: the job span says it was killed, and a "killed" span marks the moment.
+      _      <- telemetry.annotate("zs.killed", why.code) *>
+                  Time.now.flatMap(now => telemetry.record("killed", now, now,
+                    Telemetry.attrs("zs.kill.code" -> why.code)))
       _      <- fiber.interruptFork
       _      <- JobMetrics.zombieStarted(tools.labels) *>
                   (fiber.await *> JobMetrics.zombieEnded(tools.labels) *>
@@ -166,9 +191,9 @@ final class Runner(
                   s"${c.timeoutSeconds} s " +
                   s"and did not respond to the interruption within ${killAfter.toSeconds} s")
         watch <- (ZIO.sleep(c.timeoutSeconds.seconds + killAfter) *> kill.succeed(late)).forkDaemon
-        exit  <- h.run(ctx).timeoutFail(JobTimedOut(c.timeoutSeconds))(c.timeoutSeconds.seconds)
-                   .exit
-                   .ensuring(watch.interrupt)
+        exit  <- telemetry.span(s"attempt $n", attributes = Telemetry.attrs("zs.attempt" -> n))(
+                   h.run(ctx).timeoutFail(JobTimedOut(c.timeoutSeconds))(c.timeoutSeconds.seconds)
+                 ).exit.ensuring(watch.interrupt)
         _    <- exit match
                   case Exit.Success(_) => ZIO.unit
                   case Exit.Failure(cause) =>
@@ -238,6 +263,9 @@ final class Runner(
       done    = latest.copy(status = status, error = error, attempts = tries, updatedAt = now, errorCode = code,
                   usage = usage.orElse(latest.usage))
       _      <- store.update(done)
+      _      <- telemetry.annotate("zs.job.status", status.toString) *>
+                  telemetry.annotate("zs.attempts", tries.toLong)
+      _      <- ZIO.when(status == Failed)(telemetry.markError(error.getOrElse("failed")))
       // A failure names its code too ("memory_limit: ..."), like the retry rules see it.
       text    = error.fold(s"after ${count(tries, "attempt")}")(e => code.fold(e)(c => s"$c: $e"))
       _      <- recorder.event(job.id, eventOf(status), text)

@@ -1,0 +1,15 @@
+{{- if and (eq .Values.mode "cluster") .Values.podDisruptionBudget.enabled }}
+# A voluntary disruption (node drain, upgrade) takes at most one cluster node at a time, so
+# a majority stays up and every project keeps a leader.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "zs.fullname" . }}
+  labels:
+    {{- include "zs.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "zs.selectorLabels" . | nindent 6 }}
+{{- end }}

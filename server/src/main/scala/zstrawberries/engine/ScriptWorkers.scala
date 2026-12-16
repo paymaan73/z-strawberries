@@ -208,7 +208,9 @@ object ScriptWorkers:
         saved    <- ctx.checkpoints
         code     <- Ref.make(Option.empty[String])
         logged   <- Ref.make(0)
-        env       = ScriptRunner.environment(Some(ctx.job), ctx.job.payload, saved, attempt)
+        trace    <- ctx.traceparent // the attempt's span, so the script can join the trace
+        env       = ScriptRunner.environment(Some(ctx.job), ctx.job.payload, saved, attempt) ++
+                      trace.map("TRACEPARENT" -> _)
         log       = (text: String) => logged.getAndUpdate(_ + 1).flatMap { n =>
                       if n < maxLogLines then ctx.log(text)
                       else if n == maxLogLines then ctx.log("(more output is not shown)")

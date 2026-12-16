@@ -14,10 +14,12 @@ import zstrawberries.cli.Cli
 import zstrawberries.cluster.*
 import zstrawberries.engine.*
 import zstrawberries.examples.*
+import zstrawberries.backup.BackupSource
 import zstrawberries.model.{ClusterOverview, PausedQueue}
 import zstrawberries.security.{Security, SecurityConfig, SecurityStore, FileSecurityStore}
 import zstrawberries.slack.{SlackConfig, SlackRoutes}
 import zstrawberries.store.LogStore
+import zstrawberries.telemetry.HttpTracing
 
 object Main extends ZIOAppDefault:
   val config = AppConfig.fromEnv
@@ -102,7 +104,7 @@ object Main extends ZIOAppDefault:
 
   /** One server that owns all jobs, stored in append-only logs under the data dir: the
     * built-in project's in the data dir itself, every other project's in its own folder. */
-  val single =
+  def single(ops: Ops) =
     for
       engine   <- ZIO.service[Engine]
       tools    <- ZIO.service[Tools]
@@ -114,8 +116,11 @@ object Main extends ZIOAppDefault:
       sec      <- FileSecurityStore.make(config.dataDir)
                     .flatMap(security(_, "single", cluster = false))
       key       = sec.serverKey
-      projects <- Projects.make(config.org, config.orgTitle, config.store, setup.handlers, engine,
-                    projectRoutes(alerting, key))
+      projects <- Projects.make(config.org, config.orgTitle, config.store.copy(cipher = ops.cipher),
+                    setup.handlers, engine, projectRoutes(alerting, key))
+      source    = BackupSource.DataDir(java.nio.file.Path.of(config.dataDir))
+      offsite  <- ops.offsite(source, config.dataDir, config.org, Tools.singleNode, "files")
+      _        <- ZIO.foreachDiscard(offsite)(_.schedule(ZIO.succeed(true)).forkScoped)
       paused    = pausedIn(projects.engines)
       busy      = BusyRoutes.routes(BusyRoutes.Local(Tools.singleNode, projects.engines, paused))
       node      = LiveRoutes.system(monitor) ++ LiveRoutes.quiet(tools.work, paused) ++ busy
@@ -123,9 +128,10 @@ object Main extends ZIOAppDefault:
                     ContextStore.of(engine.store))
       ai        = AiSetup.routesOf(parts, ApiDocs.version)
       slack    <- SlackRoutes.make(SlackConfig.fromEnv(config.baseUrl), parts)
-      locked    = sec.protect(
+      locked    = HttpTracing.trace(ops.telemetry)(sec.protect(
                     ProjectRoutes.manage(projects) ++ LiveRoutes.metrics ++ node ++ ai ++
-                      sec.routes(names(projects)) ++ ProjectRoutes.dispatch(projects))
+                      OffsiteRoutes.routes(offsite) ++ sec.routes(names(projects)) ++
+                      ProjectRoutes.dispatch(projects)))
       _      <- ZIO.logInfo(s"z-strawberries on ${config.baseUrl}  (docs: ${config.baseUrl}/docs)")
       _      <- warnIfOpen(sec)
       ready     = stopping.get.map(s => Readiness("single", zstrawberries.cluster.Protocol.version, !s,
@@ -139,11 +145,11 @@ object Main extends ZIOAppDefault:
   /** One node of a cluster. Every project is its own Raft group: its own replicated log and
     * memory on every node, and its own leader, which alone runs its jobs. Leaders are spread
     * over the nodes, so every node is the master of some projects (multi-master). */
-  def clustered(nodeId: String, members: String) =
+  def clustered(nodeId: String, members: String, ops: Ops) =
     for
       _        <- org
       cluster  <- ZIO.fromEither(ClusterConfig.parse(nodeId, members)).mapError(IllegalArgumentException(_))
-      server   <- ClusterServer.make(cluster, config.dataDir, config.keepFinished)
+      server   <- ClusterServer.make(cluster, config.dataDir, config.keepFinished, ops.cipher)
       sec      <- ClusterSecurity.store(server)
                     .flatMap(security(_, cluster.self.id, cluster = true))
       key       = sec.serverKey
@@ -165,6 +171,12 @@ object Main extends ZIOAppDefault:
                       case None    => ZIO.succeed(s"cluster node ${cluster.self.id}")
                     },
                     config.dataDir)
+      // A cluster backs up every project's replicated state; only the node that leads the
+      // project list does it on schedule, so there is one backup per period.
+      states    = projects.all.map(_.toList.map((name, m) => name -> m.node.machine.current))
+      source    = BackupSource.States(states, ZIO.succeed(server.registry.current), ops.cipher)
+      offsite  <- ops.offsite(source, config.dataDir, config.org, cluster.self.id, "states")
+      _        <- ZIO.foreachDiscard(offsite)(_.schedule(server.metaLeaderReady).forkScoped)
       extras    = ClusterRoutes.Extras(monitor, tools.work)
       others    = cluster.peers.filterNot(_.id == cluster.self.id).map(p => p.id -> p.httpUrl)
       here      = BusyRoutes.Local(cluster.self.id, projects.engines, projects.pausedQueues)
@@ -180,10 +192,11 @@ object Main extends ZIOAppDefault:
                     ClusterContext.store(projects, client, key))
       ai        = AiSetup.routesOf(parts, ApiDocs.version)
       slack    <- SlackRoutes.make(SlackConfig.fromEnv(config.baseUrl), parts)
-      locked    = sec.protect(
+      locked    = HttpTracing.trace(ops.telemetry)(sec.protect(
                     ClusterRoutes.manage(projects) ++ node ++ overview ++
                       ClusterRoutes.drain(projects, control) ++ LiveRoutes.metrics ++ ai ++
-                      sec.routes(names(projects)) ++ ProjectRoutes.dispatch(projects))
+                      OffsiteRoutes.routes(offsite) ++ sec.routes(names(projects)) ++
+                      ProjectRoutes.dispatch(projects)))
       peers     = cluster.peers.map(_.id).mkString(", ")
       _        <- ZIO.logInfo(s"z-strawberries node ${cluster.self.id} of [$peers] on ${config.baseUrl}, organization ${config.org}")
       _        <- warnIfOpen(sec)
@@ -210,7 +223,7 @@ object Main extends ZIOAppDefault:
       case None          => ZIO.sleep(1.second) *> refuseIfTooOld(server)
     }
 
-  private val common =
+  private def common(ops: Ops) =
     ZLayer.make[Server & Client & AppDb & Tools & Alerting & prometheus.PrometheusPublisher](
       // On stop, open requests get 2 s (not 10) to finish: API calls are short, and the
       // live event streams never end by themselves, so dashboards see the stop at once.
@@ -218,7 +231,8 @@ object Main extends ZIOAppDefault:
         .disableRequestStreaming(config.maxBodyMb * 1024 * 1024)), // whole bodies, up to the limit
       Client.default,
       AppDb.layer,
-      Alerting.withTools(config.baseUrl, config.scripts), // Tools that start alerting on engines
+      // Tools that start alerting on engines, and trace jobs when tracing is on.
+      Alerting.withTools(config.baseUrl, config.scripts, ops.telemetry),
       prometheus.publisherLayer,
       prometheus.prometheusLayer,
       ZLayer.succeed(MetricsConfig(1.second))
@@ -233,14 +247,18 @@ object Main extends ZIOAppDefault:
           .flatMap(code => exit(ExitCode(code)))
     }
 
+  // Encryption, tracing and backup settings are read first: a wrong one stops the start.
   private def server =
-    (config.nodeId, config.cluster) match
-      case (Some(id), Some(members)) => ZIO.scoped(clustered(id, members)).provide(common)
-      case (None, None) =>
-        ZIO.scoped(single).provide(
-          common,
-          LogStore.layer(config.store),
-          Engine.layer(setup)
-        )
-      case _ => ZIO.fail(IllegalArgumentException(
-        "set both ZSTRAWBERRIES_NODE_ID and ZSTRAWBERRIES_CLUSTER, or neither"))
+    ZIO.scoped(Ops.load(config.nodeId.getOrElse(Tools.singleNode)).flatMap { ops =>
+      (config.nodeId, config.cluster) match
+        case (Some(id), Some(members)) =>
+          ZIO.scoped(clustered(id, members, ops)).provide(common(ops))
+        case (None, None) =>
+          ZIO.scoped(single(ops)).provide(
+            common(ops),
+            LogStore.layer(config.store.copy(cipher = ops.cipher)),
+            Engine.layer(setup)
+          )
+        case _ => ZIO.fail(IllegalArgumentException(
+          "set both ZSTRAWBERRIES_NODE_ID and ZSTRAWBERRIES_CLUSTER, or neither"))
+    })

@@ -1,0 +1,281 @@
+{{- include "zs.validate" . -}}
+{{- $cluster := eq .Values.mode "cluster" -}}
+{{- $apiSecret := include "zs.apiKeysSecret" . -}}
+{{- $encSecret := include "zs.encryptionSecret" . -}}
+{{- $s3Secret := include "zs.s3Secret" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "zs.fullname" . }}
+  labels:
+    {{- include "zs.labels" . | nindent 4 }}
+spec:
+  replicas: {{ include "zs.replicas" . }}
+  serviceName: {{ include "zs.headless" . }}
+  # Parallel: the nodes of a new cluster must start together, since none is ready before a
+  # majority runs. Rolling updates still go one pod at a time and wait for /readyz.
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "zs.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "zs.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        {{- if include "zs.ownSecret" . }}
+        # Restart the pods (one at a time) when the chart's secret changes.
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "zs.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ include "zs.grace" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: z-strawberries
+          image: {{ include "zs.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /app/bin/z-strawberries
+            - -J-Xmx{{ .Values.jvm.maxHeap }}
+            {{- range .Values.jvm.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.httpPort }}
+            {{- if $cluster }}
+            - name: raft
+              containerPort: {{ .Values.cluster.raftPort }}
+            {{- end }}
+          env:
+            - name: ZSTRAWBERRIES_PORT
+              value: {{ .Values.httpPort | quote }}
+            - name: ZSTRAWBERRIES_DATA_DIR
+              value: /data
+            - name: ZSTRAWBERRIES_ORG
+              value: {{ .Values.org | quote }}
+            {{- with .Values.orgTitle }}
+            - name: ZSTRAWBERRIES_ORG_TITLE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS
+              value: {{ .Values.shutdownTimeoutSeconds | quote }}
+            {{- if $cluster }}
+            - name: ZSTRAWBERRIES_NODE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ZSTRAWBERRIES_CLUSTER
+              value: {{ include "zs.members" . | quote }}
+            - name: ZSTRAWBERRIES_LEADER_LEASE_MS
+              value: {{ .Values.cluster.leaderLeaseMs | quote }}
+            - name: ZSTRAWBERRIES_REBALANCE
+              value: {{ .Values.cluster.rebalance | quote }}
+            {{- end }}
+            {{- if $apiSecret }}
+            - name: ZSTRAWBERRIES_API_KEYS_FILE
+              value: /etc/z-strawberries/api-keys/api-keys
+            {{- end }}
+            {{- if .Values.encryption.enabled }}
+            - name: ZSTRAWBERRIES_ENCRYPTION
+              value: "on"
+            - name: ZSTRAWBERRIES_ENCRYPTION_KEYS_FILE
+              value: /etc/z-strawberries/encryption/keys
+            {{- with .Values.encryption.activeKeyId }}
+            - name: ZSTRAWBERRIES_ENCRYPTION_KEY_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.backups.enabled }}
+            - name: ZSTRAWBERRIES_BACKUP_S3_BUCKET
+              value: {{ .Values.backups.bucket | quote }}
+            {{- with .Values.backups.endpoint }}
+            - name: ZSTRAWBERRIES_BACKUP_S3_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            - name: ZSTRAWBERRIES_BACKUP_S3_REGION
+              value: {{ .Values.backups.region | quote }}
+            - name: ZSTRAWBERRIES_BACKUP_S3_PREFIX
+              value: {{ .Values.backups.prefix | quote }}
+            {{- if ne (toString .Values.backups.pathStyle) "" }}
+            - name: ZSTRAWBERRIES_BACKUP_S3_PATH_STYLE
+              value: {{ .Values.backups.pathStyle | quote }}
+            {{- end }}
+            - name: ZSTRAWBERRIES_BACKUP_EVERY_MINUTES
+              value: {{ .Values.backups.everyMinutes | quote }}
+            - name: ZSTRAWBERRIES_BACKUP_KEEP
+              value: {{ .Values.backups.keep | quote }}
+            - name: ZSTRAWBERRIES_BACKUP_KEEP_DAYS
+              value: {{ .Values.backups.keepDays | quote }}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $s3Secret }}
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $s3Secret }}
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_SESSION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $s3Secret }}
+                  key: AWS_SESSION_TOKEN
+                  optional: true
+            {{- end }}
+            {{- if .Values.otel.enabled }}
+            - name: ZSTRAWBERRIES_OTEL
+              value: "on"
+            - name: OTEL_SERVICE_NAME
+              value: {{ include "zs.fullname" . | quote }}
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "k8s.pod.name=$(K8S_POD_NAME),k8s.namespace.name={{ .Release.Namespace }}"
+            {{- range $k, $v := .Values.otel.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          startupProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          {{- if $cluster }}
+          lifecycle:
+            preStop:
+              exec:
+                # Hand this node's projects to the others before the stop signal; the
+                # server would do it on SIGTERM too, this way it is done while it is ready.
+                command:
+                  - sh
+                  - -c
+                  - >-
+                    /app/bin/z-strawberries -J-Xmx64m node drain "$ZSTRAWBERRIES_NODE_ID"
+                    --wait --timeout {{ .Values.shutdownTimeoutSeconds }} || true
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            # The JVM and script workers write temp files; the root file system is read-only.
+            - name: tmp
+              mountPath: /tmp
+            {{- if $apiSecret }}
+            - name: api-keys
+              mountPath: /etc/z-strawberries/api-keys
+              readOnly: true
+            {{- end }}
+            {{- if .Values.encryption.enabled }}
+            - name: encryption-keys
+              mountPath: /etc/z-strawberries/encryption
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if not .Values.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+        {{- if $apiSecret }}
+        - name: api-keys
+          secret:
+            secretName: {{ $apiSecret }}
+            defaultMode: 0440
+            items:
+              - key: api-keys
+                path: api-keys
+        {{- end }}
+        {{- if .Values.encryption.enabled }}
+        - name: encryption-keys
+          secret:
+            secretName: {{ $encSecret }}
+            defaultMode: 0440
+            items:
+              - key: keys
+                path: keys
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.affinity }}
+      affinity:
+        {{- toYaml .Values.affinity | nindent 8 }}
+      {{- else if $cluster }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "zs.selectorLabels" . | nindent 20 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        {{- with .Values.persistence.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+      spec:
+        accessModes:
+          {{- toYaml .Values.persistence.accessModes | nindent 10 }}
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}
+  {{- end }}

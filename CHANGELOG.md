@@ -36,6 +36,33 @@ All notable changes to this project are documented here. The format follows
 - In a cluster, keys, SSO users, settings, ended sessions and the audit log are replicated
   in the meta Raft group (cluster protocol version 6): a key made on one node works on every
   node, and every node holds the same audit chain.
+- OpenTelemetry tracing and metrics export (docs/tracing.md). With `ZSTRAWBERRIES_OTEL=on`
+  every job gets one trace: `enqueue <queue>` (producer), `job <handler>` (consumer) with a
+  `wait` span for its queue time, `attempt N`, `step <name>` and a client span per side
+  effect, plus a server span per HTTP request. A W3C `traceparent` from the request header or
+  the new `traceparent` field of `POST /jobs` is joined; the job keeps its trace context in a
+  new `trace` field, so its spans join the same trace after restarts and failover. Webhooks
+  and `ctx.http` calls send `traceparent`, Scala handlers read `ctx.traceparent`, script
+  workers get `TRACEPARENT`. OTLP over gRPC or HTTP, configured by the standard `OTEL_*`
+  variables; the `/metrics` metrics are exported too. Off by default, near zero cost when off.
+- Helm chart in `deploy/helm/z-strawberries`: single server or a 3 or 5 node cluster as a
+  StatefulSet with stable network ids, a volume per pod and a headless service; probes on
+  `/livez` and `/readyz`, a preStop `node drain`, a grace period derived from the shutdown
+  timeout, a PodDisruptionBudget, non-root read-only pods, Secrets for API keys, encryption
+  keys and S3 credentials, and optional Ingress, ServiceMonitor and OpenTelemetry settings.
+- Off-site backups to S3, MinIO, Cloudflare R2 and other S3-compatible stores
+  (docs/backups.md). Scheduled (`ZSTRAWBERRIES_BACKUP_EVERY_MINUTES`) and on demand
+  (`POST /backups`, `z-strawberries backups now`, a Back up now button on the Backup page),
+  with retention by count and age. Every file is uploaded with its SHA-256 in a manifest
+  written last. `z-strawberries backups verify` checks a backup and `backups restore ID --to
+  DIR` rebuilds a data directory, refusing damaged backups. Metrics
+  `zstrawberries_backup_last_success_timestamp_seconds`, `_last_bytes` and `_failures_total`.
+- Encryption at rest (docs/encryption.md). `ZSTRAWBERRIES_ENCRYPTION=on` encrypts every new
+  line of the log and snapshots, and in a cluster every Raft change and snapshot, with
+  AES-256-GCM, so off-site backups are encrypted too. Keys come from the environment, a file
+  or a command (a KMS or Vault hook); each line names its key, so keys rotate without
+  rewriting data. Turning it on for an existing data directory keeps old lines readable. Off
+  by default.
 
 ### Changed
 - The console (`POST /console`) needs an admin; MCP and the assistant need an organization
@@ -44,6 +71,9 @@ All notable changes to this project are documented here. The format follows
   keys. Without keys and SSO the server stays open, as before.
 - Cluster protocol version 6. Until every node runs it, creating keys or users answers 409
   and audit records wait in memory. Old logs, snapshots and settings are read as before.
+- Cluster protocol version 7: encrypted Raft changes are written only once every node runs a
+  version that reads them.
+- Job JSON has a new optional `trace` field, and `POST /jobs` a new optional `traceparent`.
 
 ## [0.11.0] - 2026-12-16
 

@@ -22,8 +22,9 @@ object Protocol:
     * 4: 0.11.0: unique jobs (the UniqueScope enum on a job) and the Stuck and Killed timeline
     *    events in project logs.
     * 5: 0.11.0: AlertChanged (alert rules, channels and incidents) in project logs.
-    * 6: Security (API keys, SSO users, settings, the audit log) in the meta group. */
-  val version: Int = 6
+    * 6: Security (API keys, SSO users, settings, the audit log) in the meta group.
+    * 7: encrypted batches and snapshot lines ("enc1:...", docs/encryption.md). */
+  val version: Int = 7
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -43,6 +44,9 @@ object Protocol:
 
   /** The version that brought access control and the audit log into the meta group. */
   val security: Int = 6
+
+  /** The version from which batches and snapshots may be encrypted at rest. */
+  val encryption: Int = 7
 
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =
