@@ -20,6 +20,9 @@ object ClusterSpec extends ZIOSpecDefault:
   final case class TestNode(id: String, raft: RaftNode, leader: LeaderEngine, scope: Scope.Closeable,
       server: ClusterServer, projects: ClusterProjects)
 
+  // Short, so the tests do not wait long; the server's default is 5 s.
+  val lease: Duration = 1.second
+
   def freePort: Task[Int] =
     ZIO.attempt { val socket = java.net.ServerSocket(0); try socket.getLocalPort finally socket.close() }
 
@@ -31,7 +34,7 @@ object ClusterSpec extends ZIOSpecDefault:
       tools   = Tools(FakeHttp(calls), db, "http://fake")
       server <- scope.extend[Any](ClusterServer.make(config, dir.resolve(config.self.id).toString, 10000))
       ps     <- scope.extend[Any](ClusterProjects.make("acme", "Acme", server, setup, tools, 100, 5.millis,
-                  (_, _) => (_ => ZIO.succeed(zio.http.Response.ok))))
+                  (_, _) => (_ => ZIO.succeed(zio.http.Response.ok)), lease))
       member <- ps.member("default").someOrFail(RuntimeException("no default project"))
     yield TestNode(config.self.id, member.node, member.leader, scope, server, ps)
 
@@ -82,9 +85,11 @@ object ClusterSpec extends ZIOSpecDefault:
         // 2. A slow job is running when its leader goes away.
         slow    <- enqueue(engine, request("q", "slow"))
         _       <- replicated(nodes, slow.id, JobStatus.Running)
+        gone    <- Clock.nanoTime
         _       <- first.scope.close(Exit.unit)
         others   = nodes.filterNot(_ == first)
         again   <- leaderOf(others)
+        took    <- Clock.nanoTime.map(t => Duration.fromNanos(t - gone))
         (second, next) = again
         done    <- waitForStatus(next, slow.id, JobStatus.Succeeded)
         events  <- next.store.timeline(slow.id).map(_.map(_.kind))
@@ -95,11 +100,35 @@ object ClusterSpec extends ZIOSpecDefault:
       yield assertTrue(
         mine == copy,
         second.id != first.id,
+        took >= lease, // a new leader waits out the old leader's lease before it runs jobs
         done.status == JobStatus.Succeeded,
         events.contains(EventKind.Recovered)
       )
     }
     ,
+    test("a leader cut off from the majority stops its jobs before any new leader may start them") {
+      for
+        dir     <- ZIO.attempt(Files.createTempDirectory("zs-cluster-fence"))
+        started <- cluster(dir)
+        (_, nodes) = started
+        found   <- leaderOf(nodes)
+        (first, engine) = found
+        slow    <- enqueue(engine, request("q", "slow"))
+        _       <- replicated(nodes, slow.id, JobStatus.Running)
+        // The two followers go away: the leader can no longer reach a majority, but Raft
+        // alone would let it think it leads for a while.
+        _       <- ZIO.foreachDiscard(nodes.filterNot(_ == first))(_.scope.close(Exit.unit))
+        cut     <- Clock.nanoTime // from here no majority can confirm the leader
+        _       <- first.leader.engine.filterOrFail(_.isEmpty)(RuntimeException("still running jobs"))
+                     .retry(Schedule.spaced(20.millis) && Schedule.recurs(500))
+        fenced  <- Clock.nanoTime.map(t => Duration.fromNanos(t - cut))
+        _       <- first.scope.close(Exit.unit)
+      yield assertTrue(
+        // A new leader is elected after the last renewal was sent and then waits a whole
+        // lease, so stopping within the lease means the two never run jobs at the same time.
+        fenced < lease
+      )
+    },
     test("every project is its own Raft group, with its own leader and its own jobs") {
       for
         dir     <- ZIO.attempt(Files.createTempDirectory("zs-cluster-projects"))
