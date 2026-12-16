@@ -29,11 +29,15 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
   through the `webhook` handler. Clients for Node.js, Python, Ruby and Go.
 - **Quiet and graceful restarts.** Like Sidekiq's quiet: no new job starts, running jobs
   end. A stop signal does this by itself, so restarts and rolling updates cut no job off.
+- **Worker management.** A Busy page (and `z-strawberries busy`) with every running job of
+  every project and node, its newest step, CPU and memory, and Stop or Interrupt. Pause one
+  queue and resume it later; the pause survives restarts and failover.
 - **High availability.** An optional 3 or 5 node cluster on Apache Ratis, multi-master by
   project. A leader lease makes sure a job never runs on two nodes at once. Restarts, drains
   and rebalancing hand projects over gracefully, and `/readyz` tells the load balancer.
-- **Operable.** A live dashboard, a command line tool, an OpenAPI 3.1 API, Prometheus
-  metrics, and per-job CPU and memory use.
+- **Operable.** A live dashboard with a cluster view, a command line tool, an OpenAPI 3.1
+  API, Prometheus metrics with project, queue and node labels, saturation gauges with
+  scaling hints, and per-job CPU and memory use.
 - **Ask in plain language.** A built-in MCP server lets Claude Code or Claude Desktop answer
   "why did payments fail in the last hour?" from your queues, jobs and servers; with an
   Anthropic API key the dashboard's Ask page and `z-strawberries ask` do the same, using a

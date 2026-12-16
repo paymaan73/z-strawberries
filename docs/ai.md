@@ -20,7 +20,7 @@ Read-only, always there:
 | Tool | What it answers |
 |---|---|
 | `list_projects` | The organization's projects, their queues and job counts (and each project's leader in a cluster) |
-| `queue_overview` | Per queue: waiting, running, held by a rate limit, counts by status, successes and failures in the last 5 and 60 minutes |
+| `queue_overview` | Per queue: waiting, running, held by a rate limit, paused, oldest wait, a scaling hint, counts by status, successes and failures in the last 5 and 60 minutes |
 | `search_jobs` | Jobs by status, queue, handler, text (id, key, payload, error) and time, newest first |
 | `get_job` | One job (by id or its first 8 characters): error, payload, saved steps, timeline, side effects, children |
 | `recent_failures` | Failed jobs of the last N minutes grouped by queue, handler and error, with sample ids; jobs being retried |
@@ -28,6 +28,7 @@ Read-only, always there:
 | `server_health` | Version, uptime, CPU, memory, disk, quiet mode; in a cluster the nodes and every project's leader |
 | `metrics_summary` | Per queue and handler over N minutes: succeeded, failed, failure rate, time from enqueue to end, top CPU |
 | `list_batches` | Bulk enqueues and file imports with their progress |
+| `busy_jobs` | What runs right now in every project (and, in a cluster, on every node), longest running first: node, start, attempt, newest timeline line, CPU and memory; the paused queues; nodes that did not answer |
 
 Write tools, only with `ZSTRAWBERRIES_AI_WRITE=on`:
 
@@ -38,6 +39,8 @@ Write tools, only with `ZSTRAWBERRIES_AI_WRITE=on`:
 | `stop_job` | Stops a running job and undoes its side effects (`revert: false`: interrupt, keep them) |
 | `cancel_scheduled_job` | Deletes a job that waits for its time; a recurring one stops recurring |
 | `set_quiet` | Quiets this server (no new job starts) or resumes it |
+| `pause_queue` | Pauses one queue of a project: none of its jobs starts, running ones end, new ones wait; kept across restarts |
+| `resume_queue` | Resumes a paused queue |
 
 Every tool takes `project` (default: `default`, or the project the dashboard shows). Results
 are compact JSON: long texts and lists are cut, and a `truncated` note says so. The tools call

@@ -7,7 +7,9 @@ import zstrawberries.model.{QueueInfo, SystemInfo}
 
 object OverviewPage:
   def view: HtmlElement =
-    val queues = Refresh.load(Refresh.onAnyChange)(ServerApi.queues)
+    // A pause or resume on a queue card reloads the cards at once.
+    val reload = EventStream.merge(Refresh.onAnyChange, QueueCard.changed.events)
+    val queues = Refresh.load(reload)(ServerApi.queues)
     val system = Refresh.load(EventStream.periodic(5000).mapToUnit)(ServerApi.system)
     div(
       cls := "overview",

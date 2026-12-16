@@ -38,6 +38,11 @@ object ApiDocs:
     ("/console", "post")            -> Op("Monitoring", "runConsoleCommand", "Run a command line tool command"),
     ("/queues", "get")              -> Op("Queues", "listQueues", "List queues with their load"),
     ("/handlers", "get")            -> Op("Queues", "listHandlers", "List job handler names"),
+    ("/queues/{queueName}/pause", "post") ->
+      Op("Queues", "pauseQueue", "Pause a queue: start none of its jobs"),
+    ("/queues/{queueName}/resume", "post") ->
+      Op("Queues", "resumeQueue", "Resume a paused queue"),
+    ("/busy", "get")                -> Op("Monitoring", "busy", "Running jobs of every project"),
     ("/topics", "get")              -> Op("Topics", "listTopics", "List hub topics and subscribers"),
     ("/topics/{name}/publish", "post") -> Op("Topics", "publishEvent", "Publish an event to a topic"),
     ("/topics", "post")             -> Op("Topics", "createTopic", "Create a topic"),
@@ -86,7 +91,9 @@ object ApiDocs:
     "running" -> "true: only the jobs running now.",
     "project" -> "The project name.",
     "confirm" -> "The project's name again.",
-    "script"  -> "The script worker's name (it is also the handler name jobs use)."
+    "script"  -> "The script worker's name (it is also the handler name jobs use).",
+    "queueName" -> "The queue's name.",
+    "local"   -> "true: only this node's running jobs (no fan-out to the other cluster nodes)."
   )
 
   private val intro =

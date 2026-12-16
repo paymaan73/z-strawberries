@@ -24,6 +24,8 @@ final class RunningJobs(ref: Ref[Map[String, RunningJob]], work: WorkSwitch):
   def remove(id: String): UIO[Unit] =
     ref.modify(m => (m.contains(id), m - id)).flatMap(had => ZIO.succeed(if had then work.ended()))
   def isRunning(id: String): UIO[Boolean] = ref.get.map(_.contains(id))
+  /** Every running job, as it was when its run started. */
+  def all: UIO[List[RunningJob]]          = ref.get.map(_.values.toList)
   def count(queue: String): UIO[Int]      = ref.get.map(_.values.count(_.job.queue == queue))
   /** The running jobs of one queue, or of all queues. */
   def ids(queue: Option[String]): UIO[List[String]] =
