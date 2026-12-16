@@ -15,7 +15,8 @@ final case class MemoryState(
     topics: Option[Map[String, TopicInfo]] = None,
     scripts: Map[String, ScriptWorker] = Map.empty, // script workers by name
     aiContext: Option[AssistantContext] = None,    // the assistant's business context
-    pausedQueues: Map[String, Long] = Map.empty    // paused queue -> paused since (epoch millis)
+    pausedQueues: Map[String, Long] = Map.empty,   // paused queue -> paused since (epoch millis)
+    alerts: zstrawberries.alerts.AlertState = zstrawberries.alerts.AlertState() // docs/alerts.md
 ):
   def saveScript(script: ScriptWorker): MemoryState = copy(scripts = scripts.updated(script.name, script))
   def deleteScript(name: String): MemoryState        = copy(scripts = scripts - name)

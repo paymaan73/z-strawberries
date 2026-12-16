@@ -86,9 +86,9 @@ object MigrationSpec extends ZIOSpecDefault:
       queue = List("lane"), attempts = List("tries"), runAt = List("@score")))
 
   def acmeData(j: Jedis): Unit =
-    j.zadd("acme:media:pending", (now + 120000).toDouble, "j1")
-    j.zadd("acme:media:pending", (now + 240000).toDouble, "j2")
-    j.zadd("acme:media:pending", (now + 360000).toDouble, "gone") // its job key is missing
+    j.zadd("acme:media:pending", (now + 7200000).toDouble, "j1") // far ahead: now is fixed at load
+    j.zadd("acme:media:pending", (now + 7320000).toDouble, "j2")
+    j.zadd("acme:media:pending", (now + 7440000).toDouble, "gone") // its job key is missing
     j.set("acme:job:j1", """{"task":{"name":"resize_image","params":{"file":"a.png","w":640}},"tries":1}""")
     j.set("acme:job:j2", """{"task":{"name":"resize_image","params":{"file":"b.png","w":320}},"tries":0}""")
     j.hset("acme:running", "worker-1", """{"uid":"r9","lane":"media","task":{"name":"resize_image","params":{"file":"c.png"}}}""")
@@ -267,7 +267,7 @@ object MigrationSpec extends ZIOSpecDefault:
           s.notes.exists(_.contains("of this layout")),
           r.imported == 3,
           a.queue == "media", a.handler == "resize_image", a.payload == Map("file" -> "a.png", "w" -> "640"),
-          a.runAt.contains(now + 120000), a.idempotencyKey.contains("acme:media:j1"),
+          a.runAt.contains(now + 7200000), a.idempotencyKey.contains("acme:media:j1"),
           jobs.exists(j => j.payload.get("file").contains("c.png") && j.idempotencyKey.contains("acme:media:r9"))
         )
       },

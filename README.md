@@ -38,6 +38,14 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 - **Operable.** A live dashboard with a cluster view, a command line tool, an OpenAPI 3.1
   API, Prometheus metrics with project, queue and node labels, saturation gauges with
   scaling hints, and per-job CPU and memory use.
+- **Alerts and notifications.** Rules per project (a job failed, a failure rate, a backlog,
+  a stuck job, a paused queue, a cluster node or project in trouble) with severity,
+  cooldown, grouping and quiet hours. One incident sends one message and one when it is
+  resolved, to Slack, a signed webhook, email or Microsoft Teams. In a cluster the project's
+  leader alone runs them, with no duplicate message across a failover.
+- **Slack app.** `/zs status`, `/zs busy`, `/zs retry <job>`, questions answered by the
+  assistant, and Acknowledge, Retry and Pause buttons on alert messages. Changes need write
+  mode and a click on Confirm.
 - **Ask in plain language.** A built-in MCP server lets Claude Code or Claude Desktop answer
   "why did payments fail in the last hour?" from your queues, jobs and servers; with an
   Anthropic API key the dashboard's Ask page and `z-strawberries ask` do the same, using a
@@ -94,6 +102,8 @@ z-strawberries jobs --status Failed
 z-strawberries retry --queue emails --code smtp_down --yes
 z-strawberries top --by cpu
 z-strawberries quiet --wait     # before a restart: no new job starts, returns when none runs
+z-strawberries alerts           # open incidents, alert rules and channels
+z-strawberries alerts test ops-slack
 ```
 
 ## Performance
@@ -112,6 +122,7 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
 - [Deployment](docs/deployment.md) and [Operations](docs/operations.md)
 - [Cluster mode](docs/cluster.md)
 - [Asking in plain language (MCP and assistant)](docs/ai.md)
+- [Alerts and notifications](docs/alerts.md) and [Slack](docs/slack.md)
 - [Architecture](docs/architecture.md)
 - [Migrating from Sidekiq, Bull or Resque](docs/migration.md)
 

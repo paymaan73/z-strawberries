@@ -3,7 +3,7 @@
 Base URL: `http://localhost:8080` by default. Request and response bodies are JSON; send
 `Content-Type: application/json` with every request body. The full OpenAPI document is
 served at `/openapi.json` (OpenAPI 3.1) with an interactive reference at `/docs`. The
-document groups operations by tag (Jobs, Queues, Topics, Workflows, Monitoring), gives each
+document groups operations by tag (Jobs, Queues, Topics, Workflows, Monitoring, Alerts), gives each
 an `operationId` for client generators, and describes every error response and the
 `apiKey` (HTTP Bearer) security scheme. Generate a client with any OpenAPI generator, for
 example `openapi-generator-cli generate -i http://localhost:8080/openapi.json -g kotlin`.
@@ -113,6 +113,27 @@ with the error code `memory_limit`.
 | POST | `/migrate` | `{"redisUrl":"...","layout":{...},"queues":{"old":"new"},"handlers":{"OldJob":"new_handler"},"states":["Waiting","Scheduled","Retry"],"dryRun":false}`: copies the jobs (idempotency key `<layout>:<queue>:<id>`). Answers `imported`, `existing`, `skipped`, `skippedWhy` | 400, 404 unknown queue |
 
 The layout format is in [migration.md](migration.md).
+
+## Alerts
+
+Alert rules, channels and incidents of a project; see [alerts.md](alerts.md). Secrets
+(`url`, `token`, `secret` of a channel) come back masked; sending the masked value back
+keeps the saved one. Changes answer 409 while a cluster is being upgraded (not every node
+knows alerts yet).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/alerts` | `rules`, `channels` (masked), the newest 100 `incidents`, `emailReady` (SMTP set up), `slackInteractive` (Slack app set up) and `cluster` | |
+| GET | `/alerts/incidents?open=true&limit=100` | Incidents, newest first; `open=true` only open ones | 400 `limit` below 1 |
+| GET | `/alerts/incidents/{incidentId}` | One incident with its messages and deliveries | 404 |
+| POST | `/alerts/incidents/{incidentId}/ack` | Acknowledge: `{"by":"sara"}`; no more messages for it | 404, 409 resolved |
+| POST | `/alerts/rules` | Add a rule (`AlertRule`, see alerts.md); answers it with its `id` | 400 bad rule, unknown queue or channel; 409 upgrading |
+| PUT | `/alerts/rules/{ruleId}` | Change a rule | 400, 404, 409 |
+| DELETE | `/alerts/rules/{ruleId}` | Remove a rule; its open incidents are resolved | 404, 409 |
+| PUT | `/alerts/channels/{channelName}` | Add or change a channel (`AlertChannel`): `{"name":"ops","kind":"Slack","url":"https://hooks.slack.com/..."}` | 400 bad channel, 409 |
+| DELETE | `/alerts/channels/{channelName}` | Remove a channel | 404, 409 a rule uses it |
+| POST | `/alerts/channels/{channelName}/test` | Send a test message now; answers `{"ok":true,"message":"sent to ops"}` or what the receiver answered | 404 |
+| POST | `/slack/commands`, `/slack/events`, `/slack/interactions` | The Slack app ([slack.md](slack.md)). No API key: Slack signs each request with the signing secret | 401 bad signature, 404 Slack not set up |
 
 ## Endpoints
 

@@ -1,0 +1,20 @@
+/* The Alerts page: incidents, rules, channels and their editors. Colors come from the
+   variables of dashboard.css, so eink.css gives it the E Ink look too. */
+.alerts-page .page-head { display: flex; justify-content: space-between; align-items: center;
+  gap: 12px; }
+.alerts-table { width: 100%; table-layout: auto; }
+.alerts-table td { vertical-align: top; white-space: normal; }
+.alerts-table code { font-size: 12px; word-break: break-all; }
+.alert-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 16px; }
+.alert-form .check { display: flex; align-items: center; gap: 6px; margin: 4px 0 14px; }
+.card-head .check { font-size: 13px; color: var(--muted); }
+.severity-info     { --status-color: #2C7A8C; --status-bg: #DFF1F4; }
+.severity-warning  { --status-color: #A86A00; --status-bg: #FFF0D2; }
+.severity-critical { --status-color: #D42F47; --status-bg: #FCE3E7; }
+@media (max-width: 900px) { .alert-grid { grid-template-columns: 1fr; } }
+.alerts-table .row-actions { flex-wrap: nowrap; }
+.alerts-table td:last-child { width: 1%; white-space: nowrap; }
+.alerts-page .check { display: inline-flex; flex-direction: row; align-items: center;
+  justify-content: flex-start; gap: 6px; width: auto; margin: 0; font-weight: 500; }
+.alerts-page .check input[type=checkbox] { width: 18px; min-width: 0; height: 18px; padding: 0;
+  margin: 0; flex: none; }

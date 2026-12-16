@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Alerts and notifications. Alert rules per project: a job failed (some queues, handlers or
+  error codes, or only after its last attempt), a failure rate over a window, a backlog
+  (oldest wait, or the saturation hint), a stuck or silent job, a queue paused too long, and
+  in a cluster a node not ready or a project without a leader. Each rule has a severity, a
+  cooldown, grouping (one incident sends one message, later occurrences only count, and a
+  "resolved" message follows), reminders and quiet hours. Channels: Slack (incoming webhook
+  or bot token), a generic webhook (JSON signed with HMAC-SHA256, retries with backoff and a
+  stable delivery id), email over SMTP and Microsoft Teams. Secrets are masked in every
+  answer and log. An Alerts page in the dashboard (rules, channels with Send test,
+  incidents with Acknowledge), `GET/POST/PUT/DELETE /alerts...`, and `z-strawberries alerts`
+  commands. Kept in the project's log; in a cluster only the project's leader runs the
+  rules, and a new leader sends exactly the messages the old one did not. See
+  docs/alerts.md.
+- A Slack app: `/zs status`, `/zs busy`, `/zs alerts`, `/zs retry <job>`, `/zs pause` and
+  `/zs resume`, mentions and direct messages answered in a thread, questions answered by the
+  assistant with its tools and business context (setup help without an API key), and
+  Open, Acknowledge, Retry failed and Pause queue buttons on alert messages. Every request
+  is checked with Slack's signing secret; changes need `ZSTRAWBERRIES_AI_WRITE=on` and a
+  click on Confirm. See docs/slack.md for the app manifest, scopes and settings.
+- The assistant and MCP server have an `alert_incidents` tool.
+
+### Changed
+- Cluster protocol version 5: alert rules, channels and incidents are new log entries. They
+  are written only once every node runs this version; until then changing alerts answers
+  409.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added
