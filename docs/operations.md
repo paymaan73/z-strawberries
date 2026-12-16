@@ -18,8 +18,18 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_BATCH_SIZE` | `2000` | group commit: maximum changes written per fsync |
 | `ZSTRAWBERRIES_BATCH_WAIT_MS` | `5` | group commit: maximum wait to fill a batch |
 | `ZSTRAWBERRIES_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
-| `ZSTRAWBERRIES_API_KEYS` | (none: API open) | comma-separated API keys; when set, the API, `/events` and `/metrics` need `Authorization: Bearer <key>` |
+| `ZSTRAWBERRIES_API_KEYS` | (none: API open) | comma-separated server keys (admin keys, also used between cluster nodes); when set, the API, `/events` and `/metrics` need `Authorization: Bearer <key>` or a named key; see [security.md](security.md) |
 | `ZSTRAWBERRIES_API_KEYS_FILE` | (none) | file with one API key per line (`#` starts a comment), e.g. a mounted secret; combined with `ZSTRAWBERRIES_API_KEYS` |
+| `ZSTRAWBERRIES_PUBLIC_URL` | `http://localhost:<port>` | how browsers reach the server; `https://...` makes session cookies `Secure`; the default SSO redirect URL is `<public url>/auth/callback` |
+| `ZSTRAWBERRIES_SSO_ISSUER` | (none: SSO off) | OpenID Connect issuer for the dashboard login (Google, Okta, Azure AD, Keycloak...); see [security.md](security.md#sso-login-for-the-dashboard) |
+| `ZSTRAWBERRIES_SSO_CLIENT_ID`, `ZSTRAWBERRIES_SSO_CLIENT_SECRET` (`_FILE`) | (none) | the application registered at the provider; the secret is never logged |
+| `ZSTRAWBERRIES_SSO_REDIRECT_URL` | `<public url>/auth/callback` | the redirect URL registered at the provider |
+| `ZSTRAWBERRIES_SSO_ROLES` | (none) | who gets which role: `@example.com=viewer; group:ops=operator; ana@example.com=admin; group:shop=operator:shop` |
+| `ZSTRAWBERRIES_SSO_NAME`, `ZSTRAWBERRIES_SSO_SCOPES` | `SSO`, `openid email profile` | the sign-in button's provider name; the scopes asked for |
+| `ZSTRAWBERRIES_SSO_GROUPS_CLAIM`, `ZSTRAWBERRIES_SSO_EMAIL_CLAIM` | `groups`, `email` | ID token claims with the groups and the email (Azure AD: `preferred_username`) |
+| `ZSTRAWBERRIES_SESSION_SECRET` (`_FILE`) | generated into `<data>/security/session.key` | key of the dashboard's session cookies, at least 32 characters; the same on every cluster node |
+| `ZSTRAWBERRIES_SESSION_HOURS` | `8` | how long a dashboard session lasts (1 to 720) |
+| `ZSTRAWBERRIES_TRUST_PROXY` | `off` | `on` takes the client address for the audit log from `X-Forwarded-For` |
 | `ZSTRAWBERRIES_CLUSTER` | (none: single node) | cluster members `id=host:raftPort:httpPort,...`; see [cluster.md](cluster.md) |
 | `ZSTRAWBERRIES_NODE_ID` | (none) | this node's id in `ZSTRAWBERRIES_CLUSTER` |
 | `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal: the server goes quiet and waits this long for running jobs to end; in a cluster, how long each project this node leads may take to end its running jobs before it is handed over (also on a drain); see [deployment.md](deployment.md#restarts-and-rolling-updates) |
@@ -50,20 +60,26 @@ All settings are environment variables.
 
 ## Authentication
 
-With `ZSTRAWBERRIES_API_KEYS` or `ZSTRAWBERRIES_API_KEYS_FILE` set, every request to the
-API, `/events` and `/metrics` must send `Authorization: Bearer <key>` (the dashboard sends
-the key in a `SameSite=Strict` cookie instead). Wrong or missing keys get `401`. Keys are
-compared in constant time. With no keys the API is open and a warning is logged at startup.
+With `ZSTRAWBERRIES_API_KEYS` or `ZSTRAWBERRIES_API_KEYS_FILE` set (or SSO on), every
+request to the API, `/events` and `/metrics` must send `Authorization: Bearer <key>` (the
+dashboard sends the key in a `SameSite=Strict` cookie instead, or uses its SSO session).
+Wrong or missing keys get `401`, a role that is too low `403`. Keys are compared in constant
+time. With no keys and no SSO the API is open and a warning is logged at startup.
 
-- **Rotation.** Several keys can be active at a time: add the new key, restart, move the
-  clients, remove the old key, restart.
+The server's own keys are admin keys. Named keys with a role (viewer, operator, admin) for
+the organization or one project, SSO login, and the audit log of every change are described
+in [security.md](security.md).
+
+- **Rotation.** Named keys rotate without a restart (`z-strawberries key rotate ID --grace
+  3600`). For the server's own keys: add the new key, restart, move the clients, remove the
+  old key, restart.
 - **TLS.** The server speaks plain HTTP. Put it behind a reverse proxy or load balancer
   that terminates TLS so keys are never sent in clear text.
 - **Prometheus.** Scrape `/metrics` with the key, e.g.
   `authorization: { type: Bearer, credentials_file: /etc/prometheus/zs-key }`.
-- **Public routes.** `/`, `/dashboard.js`, `/dashboard.css`, the icons, `/docs` and
-  `/openapi.json` hold no job data and stay public. The `/fake/...` routes belong to the
-  demo handlers.
+- **Public routes.** `/`, `/dashboard.js`, the style sheets, the icons, `/docs`,
+  `/openapi.json`, `/livez`, `/readyz`, `/auth/config` and the SSO login routes hold no job
+  data and stay public. The `/fake/...` routes belong to the demo handlers.
 
 ## Command line
 
@@ -118,6 +134,10 @@ data/
   last line.
 - **Restore.** Put the files back and start the server. It replays the newest snapshot and
   the segments after it.
+- **Security state.** On a single server `security/` holds named API keys (as hashes), SSO users, the audit
+  settings, the audit log (`state.json` and `changes.log`) and the generated session key.
+  Back it up with the rest; the server checks the audit hash chain when it starts. In a
+  cluster this state is in the meta group's Raft log and snapshots instead.
 
 ## Delivery guarantees
 

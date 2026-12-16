@@ -1,0 +1,21 @@
+/* The sign-in page, the Admin page (keys, users, settings) and the Audit page. */
+.signin-sso { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.sso-button { display: inline-block; text-decoration: none; }
+.signin-or { margin-top: 14px; }
+.whoami { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.admin-page .card.wide, .audit-page .card.wide { margin-bottom: 18px; }
+.admin-table td, .audit-table td { vertical-align: top; }
+.admin-table tr.revoked td { color: var(--muted); }
+.admin-form { margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
+.admin-form .field { margin-bottom: 0; }
+.field.check { display: flex; flex-direction: row; align-items: center; gap: 8px;
+  align-self: center; flex: none; width: auto; }
+.field.check input[type=checkbox] { width: 18px; min-width: 0; height: 18px; margin: 0;
+  padding: 0; flex: none; }
+.token-box { background: #E9F7EE; border-color: #BFE5CB; color: #1E5B33; margin-bottom: 18px; }
+.token-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.token { font: 13px ui-monospace, Menlo, monospace; background: white; padding: 6px 10px;
+  border-radius: 6px; border: 1px solid #BFE5CB; word-break: break-all; }
+.chain-ok { background: #E9F7EE; border-color: #BFE5CB; color: #1E5B33; margin-bottom: 14px; }
+.hash { font: 12px ui-monospace, Menlo, monospace; }
+.audit-table code { font-size: 12px; }

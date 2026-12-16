@@ -10,6 +10,9 @@ All settings are environment variables. The most used:
 | `ZSTRAWBERRIES_DATA_DIR` | `./data` (`/data` in Docker) | log segments and snapshots |
 | `ZSTRAWBERRIES_API_KEYS` | (none: API open) | comma-separated API keys |
 | `ZSTRAWBERRIES_API_KEYS_FILE` | (none) | file with one API key per line, e.g. a mounted secret |
+| `ZSTRAWBERRIES_PUBLIC_URL` | `http://localhost:<port>` | how browsers reach the server; `https://...` makes cookies `Secure` |
+| `ZSTRAWBERRIES_SSO_ISSUER`, `..._CLIENT_ID`, `..._CLIENT_SECRET`, `..._ROLES` | (none: SSO off) | dashboard login with OpenID Connect; see [security.md](security.md) |
+| `ZSTRAWBERRIES_SESSION_SECRET` | generated | session cookie key; the same on every cluster node |
 | `ZSTRAWBERRIES_ORG`, `ZSTRAWBERRIES_ORG_TITLE` | `default` | the organization, fixed at build or start |
 | `ZSTRAWBERRIES_SCRIPTS` | `off` | `on` allows script workers |
 | `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | finished jobs kept (unfinished jobs are always kept) |
@@ -22,14 +25,26 @@ The full list, including group commit and log level settings, is in
 
 ## Security
 
-- **API keys.** Without keys the API is open and the server logs a warning at startup. In any
-  shared environment, set `ZSTRAWBERRIES_API_KEYS` (comma separated) or
+- **API keys.** Without keys (and without SSO) the API is open and the server logs a warning
+  at startup. In any shared environment, set `ZSTRAWBERRIES_API_KEYS` (comma separated) or
   `ZSTRAWBERRIES_API_KEYS_FILE`. Every request to the API, `/events` and `/metrics` then needs
   `Authorization: Bearer <key>`; missing or wrong keys get `401`. The dashboard asks for the
   key once and keeps it in a `SameSite=Strict` cookie. The dashboard files, `/docs` and
-  `/openapi.json` hold no job data and stay public. Keys give full access.
-- **Rotation.** Several keys can be active at a time: add the new key, move the clients
-  over, then remove the old one.
+  `/openapi.json` hold no job data and stay public. The server's own keys are admin keys.
+- **Roles and named keys.** Give people and programs their own keys with a role (viewer,
+  operator, admin) for the organization or one project: `z-strawberries key create ci
+  --grants operator:shop`. Keys are shown once, stored hashed, rotated with a grace period
+  and revoked at once. See [security.md](security.md).
+- **SSO.** Set `ZSTRAWBERRIES_SSO_ISSUER`, `ZSTRAWBERRIES_SSO_CLIENT_ID`, the client secret
+  and `ZSTRAWBERRIES_SSO_ROLES` to sign people in to the dashboard with Google, Okta, Azure
+  AD, Keycloak or any OpenID Connect provider. Serve it over https with
+  `ZSTRAWBERRIES_PUBLIC_URL=https://...`. In a cluster every node needs the same server key
+  and `ZSTRAWBERRIES_SESSION_SECRET`.
+- **Audit log.** Every change (and every refused one) is recorded with who, role, what,
+  target, project, result, address, time and request id, in a hash chain: `z-strawberries
+  audit`, `audit verify`, `audit export`.
+- **Rotation.** Named keys rotate without a restart. Several server keys can be active at a
+  time: add the new key, move the clients over, then remove the old one.
 - **Scripts are off by default.** Script workers run code sent over the API, with the
   server's user, files and environment. Turn them on only with API keys, and treat a key as
   a deploy right.

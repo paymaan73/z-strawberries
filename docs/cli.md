@@ -57,6 +57,18 @@ z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c
 z-strawberries scheduled
+z-strawberries whoami                       # who this key is, its roles
+z-strawberries key create ci --grants operator:shop,viewer --expires-days 90
+                                            # a named key; the token is shown once
+z-strawberries keys                         # named keys (never their tokens)
+z-strawberries key rotate 1a2b3c4d5e6f --grace 3600   # new token; the old one works 1 h more
+z-strawberries key revoke 1a2b3c4d5e6f --yes
+z-strawberries user grant ana@example.com --grants operator:shop   # SSO users (also: users,
+                                            # user disable, enable, revoke-sessions, remove)
+z-strawberries audit --actor ana@example.com --action jobs. --since 2026-12-01
+z-strawberries audit export --out audit.jsonl
+z-strawberries audit verify [--file audit.jsonl]      # check the hash chain
+z-strawberries access settings --audit-reads off --retention-days 90
 z-strawberries help                         # every command and option
 ```
 
@@ -85,5 +97,8 @@ watching all jobs (Ctrl+C to stop)
   files hold the JSON the API takes (see [alerts.md](alerts.md)); secrets come back masked,
   and a masked value saved again keeps the stored secret. `alerts test` exits with 1 when
   the receiver refused the message.
+- A named key (`zsk_...`) works like the server's key, within its role; a command it may
+  not run exits with 1 and says which role it needs. Keys, users, audit and access
+  settings need an admin; see [security.md](security.md).
 - `z-strawberries help` prints the full reference, including projects, script workers,
   import, migrate, backup and topics.

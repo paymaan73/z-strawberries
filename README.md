@@ -52,6 +52,13 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 - **Slack app.** `/zs status`, `/zs busy`, `/zs retry <job>`, questions answered by the
   assistant, and Acknowledge, Retry and Pause buttons on alert messages. Changes need write
   mode and a click on Confirm.
+- **Access control.** Roles (viewer, operator, admin) per organization or project, named API
+  keys that are shown once, stored hashed, rotated and revoked from the dashboard, command
+  line or API, and SSO login for the dashboard with Google, Okta, Azure AD, Keycloak or any
+  OpenID Connect provider. See [docs/security.md](docs/security.md).
+- **Audit log.** Every change, and every refused one, with who, role, what, target,
+  project, result, address and request id, in a tamper-evident hash chain that is replicated
+  in a cluster, filtered in the dashboard and exported as JSON lines.
 - **Ask in plain language.** A built-in MCP server lets Claude Code or Claude Desktop answer
   "why did payments fail in the last hour?" from your queues, jobs and servers; with an
   Anthropic API key the dashboard's Ask page and `z-strawberries ask` do the same, using a

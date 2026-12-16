@@ -53,6 +53,22 @@ object ApiDocs:
     ("/topics/{name}/subscribers", "post") -> Op("Topics", "addSubscriber", "Add a subscriber"),
     ("/topics/{name}/subscribers/{subscriber}", "put") -> Op("Topics", "updateSubscriber", "Change a subscriber"),
     ("/topics/{name}/subscribers/{subscriber}", "delete") -> Op("Topics", "removeSubscriber", "Remove a subscriber"),
+    ("/auth/me", "get")             -> Op("Access", "whoami", "Who the caller is and its roles"),
+    ("/auth/config", "get")         -> Op("Access", "authConfig", "Is SSO on, are keys needed"),
+    ("/auth/keys", "get")           -> Op("Access", "listKeys", "List named API keys"),
+    ("/auth/keys", "post")          -> Op("Access", "createKey", "Create an API key"),
+    ("/auth/keys/{id}", "get")      -> Op("Access", "getKey", "Get an API key"),
+    ("/auth/keys/{id}", "delete")   -> Op("Access", "revokeKey", "Revoke an API key"),
+    ("/auth/keys/{id}/rotate", "post") -> Op("Access", "rotateKey", "Give an API key a new token"),
+    ("/auth/users", "get")          -> Op("Access", "listUsers", "List SSO users with grants"),
+    ("/auth/users/{email}", "put")  -> Op("Access", "putUser", "Set an SSO user's grants"),
+    ("/auth/users/{email}", "delete") -> Op("Access", "removeUser", "Forget an SSO user's grants"),
+    ("/auth/users/{email}/revoke-sessions", "post") ->
+      Op("Access", "revokeSessions", "End every session of an SSO user"),
+    ("/auth/settings", "get")       -> Op("Access", "getSettings", "Audit settings"),
+    ("/auth/settings", "put")       -> Op("Access", "putSettings", "Change the audit settings"),
+    ("/audit", "get")               -> Op("Access", "queryAudit", "Query the audit log"),
+    ("/audit/verify", "get")        -> Op("Access", "verifyAudit", "Check the audit hash chain"),
     ("/org", "get")                 -> Op("Projects", "getOrg", "This server's organization and its projects"),
     ("/projects", "get")            -> Op("Projects", "listProjects", "List projects"),
     ("/projects", "post")           -> Op("Projects", "createProject", "Create a project with its queues"),
@@ -168,7 +184,10 @@ object ApiDocs:
       "paused queue, a cluster node or project in trouble), the channels that carry the " +
       "messages (Slack, webhook, email, Microsoft Teams) and the incidents they open. One " +
       "incident sends one message and one when it is resolved. Kept in the project's log; " +
-      "in a cluster the project's leader alone runs the rules.")
+      "in a cluster the project's leader alone runs the rules."),
+    tag("Access", "Roles (viewer, operator, admin) per organization or project, named API " +
+      "keys (shown once, stored hashed), SSO users and the hash-chained audit log of every " +
+      "change. Only with access control on; see docs/security.md.")
   )
 
   private def tag(name: String, text: String) =
@@ -221,7 +240,8 @@ object ApiDocs:
   /** The OpenAPI document as JSON, with everything above added. */
   lazy val json: Json = // lazy: built after every value below is ready
     val generated = OpenAPIGen.fromEndpoints("z-strawberries API", version,
-      Endpoints.all ++ zstrawberries.alerts.AlertEndpoints.all).toJson
+      Endpoints.all ++ zstrawberries.alerts.AlertEndpoints.all ++
+        zstrawberries.security.SecurityEndpoints.all).toJson
     generated.fromJson[Json.Obj].fold(e => sys.error(s"openapi: $e"), enrich)
 
   def jsonText: String = json.toJsonPretty

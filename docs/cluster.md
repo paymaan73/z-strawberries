@@ -197,7 +197,9 @@ answer. Give every node its own persistent volume.
   lease; no rebalancing; until every node runs 0.10.0, cluster version 3, pausing a queue
   answers 409; until every node knows cluster version 4 (0.11.0), a unique enqueue answers
   409 and the `Stuck` and `Killed` timeline events are written as `Log` lines; until cluster
-  version 5 (0.11.0), changing alert rules, channels or incidents answers 409). A node older than the cluster version refuses to start. A node that
+  version 5 (0.11.0), changing alert rules, channels or incidents answers 409; until every
+  node reaches cluster version 6 (0.12.0), creating API keys or SSO users answers 409 and
+  audit records wait in memory, see [security.md](security.md#in-a-cluster)). A node older than the cluster version refuses to start. A node that
   meets a change it can not read skips only that change, logs a warning and counts it in
   `unreadableEntries`.
 - **Changing the member list** (adding or replacing nodes) needs a restart of all nodes with
@@ -221,6 +223,9 @@ answer. Give every node its own persistent volume.
 - **Security.** The Raft port has no authentication or encryption. Only the cluster nodes
   may reach it (private network, firewall or security group). API keys protect the HTTP
   port as in single-node mode; forwarded requests keep their `Authorization` header.
+  Named API keys, SSO users and the audit log are replicated in the meta group, so they
+  are the same on every node; with SSO, every node needs the same
+  `ZSTRAWBERRIES_SESSION_SECRET`. See [security.md](security.md).
 - **Handover waits for jobs, not for single steps.** A graceful handover moves a project
   once its running jobs have ended; a job still running after the shutdown timeout (on a
   stop or a drain) is interrupted and runs again on the new leader. A project with a job

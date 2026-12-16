@@ -8,9 +8,14 @@ an `operationId` for client generators, and describes every error response and t
 `apiKey` (HTTP Bearer) security scheme. Generate a client with any OpenAPI generator, for
 example `openapi-generator-cli generate -i http://localhost:8080/openapi.json -g kotlin`.
 
-When the server has API keys (`ZSTRAWBERRIES_API_KEYS`), send one with every request:
-`Authorization: Bearer <key>`. Without a valid key the API, `/events` and `/metrics`
-answer `401`.
+When the server has API keys (`ZSTRAWBERRIES_API_KEYS`) or SSO, send a key with every
+request: `Authorization: Bearer <key>`. Without a valid key the API, `/events` and
+`/metrics` answer `401`; a key whose role is too low for the call answers `403` with the
+role it needs (`jobs.retry needs role operator in project shop; ci has viewer there`).
+Every answer carries `X-Request-Id` (the one sent, or a new one), which the audit log
+records. Roles, named keys (`/auth/keys`), SSO users (`/auth/users`), the audit log
+(`/audit`) and their endpoints are described in [security.md](security.md); they are in
+`/openapi.json` under the Access tag.
 
 ## Organization and projects
 
@@ -301,6 +306,8 @@ stays deleted. A subscriber's job gets the event's payload plus its `extra` valu
 | PUT | `/assistant/context` | Save the business context (`ContextUpdate`); empty text goes back to the file | 400 too long |
 
 The MCP and assistant routes are not in `/openapi.json`; [ai.md](ai.md) describes them.
+With access control on, the assistant and MCP need an organization role: viewer to read,
+operator for write tools and the assistant's Confirm, admin for the business context.
 
 ### Cluster mode
 
