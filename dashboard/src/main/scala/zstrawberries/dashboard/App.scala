@@ -16,6 +16,8 @@ object App:
       // A project that is gone would leave every page empty and offline: fall back.
       ServerApi.org --> (Project.checkExists(_)),
       Header.view,
+      Quiet.watch,
+      Quiet.banner,
       // While the live connection is lost, say so on every page; it goes when it is back.
       child.maybe <-- LiveEvents.connected.signal.map(state => Option.when(state.contains(false))(
         div(cls := "offline-banner", role := "status",

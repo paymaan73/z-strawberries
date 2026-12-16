@@ -33,11 +33,11 @@ object Engine:
       handlers     = Handlers(setup.handlers)
       scripts     <- ScriptWorkers.make(store, handlers, tools.scripts)
       recorder    <- Recorder.make(store)
-      running     <- RunningJobs.make
+      running     <- RunningJobs.make(tools.work)
       completions <- Completions.make
       jobsLater   <- Promise.make[Nothing, Jobs]
       runner       = Runner(store, recorder, running, completions, handlers, tools, jobsLater)
-      queues      <- QueueManager.make(setup.queues, store, recorder, runner, running, completions)
+      queues      <- QueueManager.make(setup.queues, store, recorder, runner, running, completions, tools.work)
       scheduler   <- JobScheduler.make(store, recorder, queues)
       once        <- Semaphore.make(1)
       jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once)
@@ -47,7 +47,7 @@ object Engine:
                        ZIO.fromEither(RetryPolicy.check(q.retry, q.name, n => setup.queues.exists(_.name == n),
                          handlers.get(_).isDefined)).orDieWith(e => IllegalArgumentException(s"queue ${q.name}: $e")))
       flows        = Flows(jobs, queues, store, recorder, running, completions)
-      races        = Races(jobs, queues, runner, running, store, recorder)
+      races        = Races(jobs, queues, runner, running, store, recorder, tools.work)
       topics      <- Topics.make(setup.topics, store, jobs, queues, () => handlers.names.toSet)
       restoring   <- Semaphore.make(1)
       backups      = Backups(store, queues, scheduler, running, flows, recorder, topics, setup.queues,

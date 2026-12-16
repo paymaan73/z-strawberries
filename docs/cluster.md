@@ -131,7 +131,9 @@ answer. Give every node its own persistent volume.
 - **Snapshots.** Every 2000 log entries each node writes a snapshot and drops the log before
   it. A node that was down for long receives the leader's snapshot and then the newer log.
 - **Rolling restarts.** Restart one node at a time and wait until `/cluster` shows it as
-  `FOLLOWER` with the leader's `appliedIndex` before the next one.
+  `FOLLOWER` with the leader's `appliedIndex` before the next one. A stopping leader goes
+  quiet and lets its running jobs end before it stops, so nothing runs twice; see
+  [Restarts and rolling updates](deployment.md#restarts-and-rolling-updates).
 - **Changing the member list** (adding or replacing nodes) needs a restart of all nodes with
   the new list today; online membership changes are not supported yet.
 

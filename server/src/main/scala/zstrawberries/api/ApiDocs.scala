@@ -30,6 +30,9 @@ object ApiDocs:
     ("/jobs/{id}/reschedule", "post")-> Op("Jobs", "rescheduleJob", "Give a scheduled job a new time"),
     ("/jobs/{id}/run-now", "post")  -> Op("Jobs", "runNow", "Run a scheduled job now"),
     ("/system", "get")              -> Op("Monitoring", "getSystem", "Server version, uptime and resource usage"),
+    ("/quiet", "get")               -> Op("Operations", "getQuiet", "Is the server quiet, and how many jobs run"),
+    ("/quiet", "post")              -> Op("Operations", "quiet", "Quiet the server: start no new job"),
+    ("/resume", "post")             -> Op("Operations", "resume", "End quiet mode"),
     ("/backup", "get")              -> Op("Backup", "backup", "Download a backup of the server or one queue"),
     ("/restore", "post")            -> Op("Backup", "restore", "Restore a backup"),
     ("/console", "post")            -> Op("Monitoring", "runConsoleCommand", "Run a command line tool command"),
@@ -129,6 +132,7 @@ object ApiDocs:
     tag("Batches", "The jobs of one bulk enqueue (a file import, for example) form a batch: its progress is followed as a whole, its unsuccessful jobs can be run again together, and a callback job is enqueued once when every job has ended."),
     tag("Migration", "Copy waiting, scheduled, retrying and running jobs in from another job system that keeps them in Redis. A layout says where it keeps them; Sidekiq, Bull/BullMQ and Resque come with the server, and any other is written the same way. Redis is only read."),
     tag("Scripts", "Script workers: job handlers written in JavaScript, Python or Ruby from the dashboard, the command line or the API. A script reads the payload as JSON on stdin and writes progress, checkpoints and an error code as lines on stdout. Off unless the server runs with ZSTRAWBERRIES_SCRIPTS=on."),
+    tag("Operations", "Quiet mode, for restarts and rolling updates: the server starts no new job and lets the running ones end. A stop signal (SIGTERM) does the same by itself, waits up to ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS for running jobs, then stops."),
     tag("Backup", "Save the whole state (or one queue) as a file and bring it back exactly.")
   )
 
