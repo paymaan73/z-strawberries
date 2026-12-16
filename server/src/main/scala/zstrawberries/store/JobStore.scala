@@ -53,6 +53,16 @@ trait JobStore:
   /** Saves it and waits until it is stored; empty text removes it. */
   def saveAiContext(context: AssistantContext): Task[Unit]
 
+  /** Paused queues of this project, with the time each was paused. */
+  def pausedQueues: UIO[Map[String, Long]]
+
+  /** Pauses or resumes a queue and waits until it is stored. */
+  def savePaused(queue: String, paused: Boolean, at: Long): Task[Unit]
+
+  /** For every queue with Enqueued jobs: how many and since when the oldest waits (the time
+    * it was last enqueued). One pass over the jobs; used by the saturation metrics. */
+  def waitingSince: UIO[Map[String, (Int, Long)]]
+
   /** True when the write line is full and new jobs would wait in memory for the disk. Only
     * the log store has such a line; the others are never full. */
   def writesFull: Boolean = false

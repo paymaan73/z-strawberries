@@ -574,12 +574,12 @@ tr.edit-row td { padding-top: 0; background: none; }
 .pj-forms.one { grid-template-columns: 1fr; }
 .pj-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 
-/* Header on narrow screens: brand, project, docs and "New job" on the first line (on a
+/* Header on narrower screens (the page links no longer fit on one line): brand, project, docs and "New job" on the first line (on a
    phone the project gets a line of its own), and the page links as a strip below that
    scrolls sideways. */
 .top nav { min-width: 0; overflow-x: auto; }
 .top nav a { white-space: nowrap; }
-@media (max-width: 1100px) {
+@media (max-width: 1480px) {
   .top { flex-wrap: wrap; gap: 8px 12px; padding: 8px 16px; }
   .top .docs { margin-left: auto; }
   .top nav { order: 10; flex: 1 1 100%; overflow-x: auto; padding-bottom: 2px; }
@@ -883,3 +883,32 @@ td.nowrap, td .kind-tag { white-space: nowrap; overflow-wrap: normal; }
   .usage-table td:nth-child(3) .clip { max-width: none; }
   .usage-table td.usage-cell { order: 4; flex-basis: 100%; width: auto; }
 }
+
+/* Busy: what runs now. Actions stay on one line; the newest timeline line is cut short. */
+.busy-tiles { grid-template-columns: repeat(4, 1fr); }
+.busy-tiles .tile { border-left-color: var(--line); }
+.busy-table .busy-activity { max-width: 280px; }
+.busy-table .busy-actions { white-space: nowrap; }
+.busy-table .busy-actions .button + .button { margin-left: 6px; }
+.quiet-pill { margin-left: 6px; }
+.paused-notice ul { margin: 8px 0 0; padding-left: 18px; }
+.paused-notice li { margin: 4px 0; }
+.paused-notice li .button { margin-left: 6px; }
+
+/* A paused queue: its card is framed and says so; the Pause button sits in the card's head. */
+.queue-card.clickable { cursor: pointer; }
+.queue-card .card-head h2 a { color: inherit; text-decoration: none; }
+.queue-card .card-head h2 { margin-right: auto; }
+.queue-card.paused { border-style: dashed; border-width: 2px; }
+.paused-pill { background: #FFF6E0; color: #6B4A00; }
+.paused-text { color: #6B4A00; }
+.queue-hint { margin: 8px 0; padding: 6px 10px; }
+.workers-card .panel-head .see-all, .panel-head .see-all { margin-left: auto; }
+
+/* Cluster: one card per node. */
+.node-cards { margin-bottom: 20px; }
+.node-card .facts { grid-template-columns: 80px minmax(0, 1fr); }
+.node-card.node-down { border-style: dashed; }
+.node-pill.down, .node-pill.waiting { background: #FCE3E7; color: #8E1F30; }
+.node-pill.draining { background: #FFF6E0; color: #6B4A00; }
+@media (max-width: 900px) { .busy-tiles { grid-template-columns: repeat(2, 1fr); } }

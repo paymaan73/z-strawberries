@@ -20,10 +20,17 @@ final class ZioHttpCalls(client: Client) extends HttpCalls:
     yield text
 
 /** Everything handlers get besides the job itself. `baseUrl` points at this server. `work`
-  * is the server's quiet switch, shared by all its engines. */
+  * is the server's quiet switch, shared by all its engines. `project` and `node` name the
+  * engine in metrics and on the Busy page. `clusterVersion` is the version every cluster
+  * node has reached (see cluster/Protocol); a single server has reached every version. */
 final case class Tools(http: HttpCalls, appDb: AppDb, baseUrl: String, scripts: ScriptConfig = ScriptConfig.off,
-    work: WorkSwitch = WorkSwitch())
+    work: WorkSwitch = WorkSwitch(), project: String = "default", node: String = Tools.singleNode,
+    clusterVersion: () => Int = () => Int.MaxValue):
+  def labels: JobMetrics.Labels = JobMetrics.Labels(project, node)
 
 object Tools:
+  /** The node name of a single server, in metrics and on the Busy page. */
+  val singleNode = "single"
+
   def layer(baseUrl: String, scripts: ScriptConfig = ScriptConfig.off): ZLayer[Client & AppDb, Nothing, Tools] =
     ZLayer.fromFunction((client: Client, db: AppDb) => Tools(ZioHttpCalls(client), db, baseUrl, scripts, WorkSwitch()))

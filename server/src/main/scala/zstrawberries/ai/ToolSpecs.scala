@@ -171,6 +171,21 @@ object ToolSpecs:
           "Most batches to return (default 10, at most 50).",
           "minimum" -> Json.Num(1),
           "maximum" -> Json.Num(50))))
+    ),
+    ToolSpec(
+      "busy_jobs",
+      "Busy: running jobs",
+      "What runs right now in every project (in a cluster, on every node), longest running " +
+        "first: queue, handler, node, start, attempt, progress, the newest timeline line, CPU " +
+        "and memory so far. Also the paused queues. Use it for 'what is running', 'what is " +
+        "stuck' or 'why is nothing happening'.",
+      schema(List(
+        "project" -> prop("string", "Only this project. Leave out for every project."),
+        "limit" -> prop(
+          "integer",
+          "Most jobs to return (default 30, at most 100).",
+          "minimum" -> Json.Num(1),
+          "maximum" -> Json.Num(100))))
     )
   )
 
@@ -230,6 +245,22 @@ object ToolSpecs:
       "false: " +
         "jobs start again. Only when the user asks for it.",
       schema(List("quiet" -> prop("boolean", "true to quiet, false to resume.")), List("quiet")),
+      write = true
+    ),
+    ToolSpec(
+      "pause_queue",
+      "Pause a queue",
+      "Pause one queue of a project: none of its jobs starts, running ones go on to their end, " +
+        "new jobs are still accepted and wait. It stays paused across restarts until resumed. " +
+        "Only when the user asks for it.",
+      schema(List(project, "queue" -> prop("string", "The queue to pause.")), List("queue")),
+      write = true
+    ),
+    ToolSpec(
+      "resume_queue",
+      "Resume a queue",
+      "Resume a paused queue: its jobs start again. Only when the user asks for it.",
+      schema(List(project, "queue" -> prop("string", "The queue to resume.")), List("queue")),
       write = true
     )
   )

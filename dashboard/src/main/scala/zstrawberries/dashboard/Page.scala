@@ -34,6 +34,10 @@ enum Page:
   case Usage
   /** Questions in plain language to the built-in assistant, and its business context. */
   case Ask
+  /** What runs right now, in every project and on every node. */
+  case Busy
+  /** The cluster's nodes: ready, draining, what each leads and runs. */
+  case Cluster
   /** An address the dashboard does not know (a typo, an old bookmark). */
   case NotFound(address: String)
 
@@ -67,6 +71,8 @@ object Page:
       case List("batches", id) => Batch(decodeURIComponent(id))
       case List("usage")     => Usage
       case List("ask")       => Ask
+      case List("busy")      => Busy
+      case List("cluster")   => Cluster
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
       case Nil | List("")    => Overview
       case _                 => NotFound(path)
@@ -94,6 +100,8 @@ object Page:
       case Batch(id)        => s"#/batches/${encodeURIComponent(id)}"
       case Usage            => "#/usage"
       case Ask              => "#/ask"
+      case Busy             => "#/busy"
+      case Cluster          => "#/cluster"
       case NotFound(path)   => s"#/$path"
       case Import(h, q)     =>
         val query = List("handler" -> h, "queue" -> q).filter(_._2.nonEmpty)

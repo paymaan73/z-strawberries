@@ -13,7 +13,8 @@ final class JobQueue(
     next: Ref[Int],
     val gate: Option[RateGate],
     val budget: Option[ByteBudget],
-    heldRef: Ref[Int] // jobs a worker took from a lane and holds until the rate limit lets them start
+    heldRef: Ref[Int], // jobs a worker took and holds until the rate limit lets them start
+    pausedRef: Ref[Option[Long]] // paused since (epoch millis): no job of this queue starts
 ):
   /** Same key -> same lane (so in order). No key -> the next lane, round robin. */
   def laneFor(job: Job): UIO[Queue[Job]] =
@@ -37,6 +38,14 @@ final class JobQueue(
 
   def waitingBytes: UIO[Long] = budget.fold(ZIO.succeed(0L))(_.used)
 
+  def pausedSince: UIO[Option[Long]] = pausedRef.get
+  def setPaused(since: Option[Long]): UIO[Unit] = pausedRef.set(since)
+
+  /** Returns at once unless the queue is paused; then waits until it is resumed. Like the
+    * server's quiet switch, it is passed before a job and before each new attempt. */
+  def unpaused: UIO[Unit] =
+    pausedRef.get.flatMap(p => if p.isDefined then ZIO.sleep(100.millis) *> unpaused else ZIO.unit)
+
 object JobQueue:
   def make(config: QueueConfig): UIO[JobQueue] =
     for
@@ -45,7 +54,8 @@ object JobQueue:
       gate   <- ZIO.foreach(config.rateLimit)(RateGate.make)
       budget <- ZIO.foreach(config.memoryMb)(mb => ByteBudget.make(mb.toLong * 1024 * 1024))
       held   <- Ref.make(0)
-    yield JobQueue(config, lanes, next, gate, budget, held)
+      paused <- Ref.make(Option.empty[Long])
+    yield JobQueue(config, lanes, next, gate, budget, held, paused)
 
   // Unbounded, or bounded with one of the three ZIO strategies for a full queue.
   // The capacity is shared by the lanes: each lane gets its part.

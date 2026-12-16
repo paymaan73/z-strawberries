@@ -9,6 +9,8 @@ import zstrawberries.model.QueueConfig
 final case class Setup(queues: List[QueueConfig], handlers: List[JobHandler], topics: List[Topic])
 
 final case class Engine(
+    project: String, // the project's name, and the node that runs this engine
+    node: String,
     jobs: Jobs,
     queues: QueueManager,
     topics: Topics,
@@ -26,6 +28,9 @@ final case class Engine(
   def jobsRetryable: List[zstrawberries.model.JobStatus] = Jobs.retryable
 
 object Engine:
+  /** How often the saturation of every queue is sampled (gauges and hints). */
+  val sampleEvery: Duration = 5.seconds
+
   def make(setup: Setup): ZIO[Scope & JobStore & Tools, Nothing, Engine] =
     for
       store       <- ZIO.service[JobStore]
@@ -37,7 +42,8 @@ object Engine:
       completions <- Completions.make
       jobsLater   <- Promise.make[Nothing, Jobs]
       runner       = Runner(store, recorder, running, completions, handlers, tools, jobsLater)
-      queues      <- QueueManager.make(setup.queues, store, recorder, runner, running, completions, tools.work)
+      queues      <- QueueManager.make(setup.queues, store, recorder, runner, running, completions,
+                       tools.work, tools.labels, tools.clusterVersion)
       scheduler   <- JobScheduler.make(store, recorder, queues)
       once        <- Semaphore.make(1)
       jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once)
@@ -54,6 +60,12 @@ object Engine:
                        () => handlers.names.toSet, restoring, scripts)
       _           <- queues.startWorkers
       _           <- Recovery.run(store, queues, scheduler, flows, recorder)
-    yield Engine(jobs, queues, topics, races, flows, recorder, running, store, handlers, backups, scripts, batches)
+      // Gauges go to 0 when the engine stops (added before the sampler, so it stops first).
+      _           <- ZIO.addFinalizer(
+                       queues.zeroGauges *> JobMetrics.leading(tools.labels, on = false))
+      _           <- JobMetrics.leading(tools.labels, on = true)
+      _           <- queues.sample.repeat(Schedule.spaced(sampleEvery)).forkScoped
+    yield Engine(tools.project, tools.node, jobs, queues, topics, races, flows, recorder, running,
+      store, handlers, backups, scripts, batches)
 
   def layer(setup: Setup): ZLayer[JobStore & Tools, Nothing, Engine] = ZLayer.scoped(make(setup))

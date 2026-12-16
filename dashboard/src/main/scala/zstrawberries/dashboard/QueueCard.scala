@@ -1,26 +1,67 @@
 // One queue as a card: its limits in plain words, running and waiting jobs, the memory its
-// waiting jobs use, the depth of every lane (partition), and how many of its jobs are in each
-// status. Click: its jobs.
+// waiting jobs use, the depth of every lane (partition), how many of its jobs are in each
+// status, whether it is paused (with the button to pause or resume it) and a scaling hint
+// when its workers can not keep up. Click: its jobs.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
+import org.scalajs.dom
 import zstrawberries.model.*
 
 object QueueCard:
-  /** The card (a link) stays while its content follows the queue, so it keeps the focus. */
+  /** Fires after a pause or resume, so the page loads the queues again (no job event says so). */
+  val changed: EventBus[Unit] = EventBus[Unit]()
+
+  def pausedPill: HtmlElement = span(cls := "pill paused-pill", "Paused")
+
+  /** The card and its head (title link, Pause button) stay while the rest follows the queue,
+    * so a focused link or button keeps the focus. */
   def view(name: String, info: Signal[QueueInfo]): HtmlElement =
-    Router.link(
-      Page.Jobs(queue = name),
-      cls := "card queue-card",
-      title := s"Show the jobs of $name",
+    val paused = info.map(_.paused).distinct
+    val working = Var(false)
+    div(
+      cls := "card queue-card clickable",
+      cls("paused") <-- paused,
+      onClick --> (_ => Router.go(Page.Jobs(queue = name))),
+      div(
+        cls := "card-head",
+        h2(Router.link(Page.Jobs(queue = name), title := s"Show the jobs of $name", name)),
+        span(cls := "pill", text <-- info.map(i => sizeText(i.config))),
+        child <-- paused.map(on => if on then QueueCard.pausedPill else emptyNode),
+        button(
+          cls := "button small queue-pause", disabled <-- working.signal,
+          title <-- paused.map(on => if on then "Let its jobs start again"
+            else "Start none of its jobs; running ones go on to their end, new ones wait"),
+          text <-- paused.map(on => if on then "Resume" else "Pause"),
+          onClick.stopPropagation.compose(_.sample(paused)) --> (on => toggle(name, !on, working))
+        )
+      ),
       children <-- info.map(content)
     )
+
+  private def toggle(name: String, pause: Boolean, working: Var[Boolean]): Unit =
+    val ok = !pause || dom.window.confirm(s"Pause queue $name? None of its jobs starts until " +
+      "you resume it; running jobs go on to their end and new jobs wait.")
+    if ok then
+      working.set(true)
+      ServerApi.pauseQueue(name, pause).foreach { reply =>
+        working.set(false)
+        reply match
+          case Left(e)  => Toast.error(e)
+          case Right(_) =>
+            Toast.ok(if pause then s"Queue $name paused." else s"Queue $name resumed.")
+            changed.emit(())
+      }(unsafeWindowOwner)
 
   private def content(info: QueueInfo): List[HtmlElement] =
     val config = info.config
     List[Option[HtmlElement]](
-      Some(div(cls := "card-head", h2(config.name), span(cls := "pill", sizeText(config)))),
       Some(p(cls := "muted small", settingsText(config))),
+      Option.when(info.paused)(p(cls := "small paused-text",
+        "Paused" + info.pausedSince.fold("")(t => s" since ${Format.stamp(t)}") +
+          ": none of its jobs starts; new jobs wait.")),
+      info.saturation.flatMap(_.hint).map(h =>
+        p(cls := "notice warn small queue-hint", strong("Hint: "), h)),
       Some(div(
         cls := "numbers",
         div(strong(info.running.toString), span("running")),

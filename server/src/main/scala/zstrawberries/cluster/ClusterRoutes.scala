@@ -7,15 +7,18 @@ package zstrawberries.cluster
 import zio.*
 import zio.http.*
 import zio.json.*
-import zstrawberries.api.{ApiRoutes, LiveRoutes, ProjectRoutes}
+import zstrawberries.api.{ApiDocs, ApiRoutes, LiveRoutes, ProjectRoutes, SystemMonitor}
 import zstrawberries.api.ProjectRoutes.Answer
-import zstrawberries.engine.ProjectDirectory
+import zstrawberries.engine.{ProjectDirectory, WorkSwitch}
+import zstrawberries.model.{ClusterOverview, NodeOverview, ProjectPlacement}
 
 object ClusterRoutes:
   private val forwardedHeader = "X-ZStrawberries-Forwarded"
 
   /** The paths only a project's leader can answer. */
-  private val leaderOnly = Set("jobs", "queues", "handlers", "topics", "races", "flows", "scripts", "migrate", "batches", "usage")
+  private val leaderOnly =
+    Set("jobs", "queues", "handlers", "topics", "races", "flows", "scripts", "migrate", "batches",
+      "usage")
 
   /** How one project answers on this node. */
   def project(name: String, member: ClusterProjects.Member, console: Routes[Client, Response]): Answer =
@@ -64,29 +67,77 @@ object ClusterRoutes:
       Method.ANY / "projects" / string("project") -> handler((_: String, req: Request) => go(req))
     )
 
+  /** What /cluster tells about this node besides Raft: its load and running jobs. */
+  final case class Extras(monitor: SystemMonitor, work: WorkSwitch)
+
   /** GET /cluster: this node, the leader of the project list, and every project's leader. */
-  def status(projects: ClusterProjects, control: NodeControl): Routes[Any, Response] =
-    Routes(Method.GET / "cluster" -> handler {
-      for
-        default <- projects.member("default").someOrElseZIO(ZIO.dieMessage("no default project"))
-        self    <- default.node.status
-        meta    <- projects.cluster.metaStatus
-        org     <- projects.org
-        ready   <- control.readiness
-        roles   <- ZIO.foreach(org.projects) { p =>
-                     projects.member(p.name).flatMap {
-                       case Some(m) =>
-                         m.node.status.zipWith(m.leader.state)((s, engine) =>
-                           ProjectRole(p.name, s.role, s.leader, s.term, s.appliedIndex, engine,
-                             m.node.machine.unreadableEntries))
-                       case None    => ZIO.succeed(ProjectRole(p.name, "JOINING", None, 0, 0))
-                     }
+  def status(projects: ClusterProjects, control: NodeControl, extras: Extras)
+      : Routes[Any, Response] =
+    Routes(Method.GET / "cluster" ->
+      handler(statusOf(projects, control, extras).map(s => Response.json(s.toJson))))
+
+  def statusOf(projects: ClusterProjects, control: NodeControl, extras: Extras)
+      : UIO[ClusterStatus] =
+    for
+      default <- projects.member("default").someOrElseZIO(ZIO.dieMessage("no default project"))
+      self    <- default.node.status
+      meta    <- projects.cluster.metaStatus
+      org     <- projects.org
+      ready   <- control.readiness
+      roles   <- ZIO.foreach(org.projects) { p =>
+                   projects.member(p.name).flatMap {
+                     case Some(m) =>
+                       m.node.status.zipWith(m.leader.state)((s, engine) =>
+                         ProjectRole(p.name, s.role, s.leader, s.term, s.appliedIndex, engine,
+                           m.node.machine.unreadableEntries))
+                     case None    => ZIO.succeed(ProjectRole(p.name, "JOINING", None, 0, 0))
                    }
-        registry = projects.cluster.registry
-      yield Response.json(ClusterStatus(self.node, self.role, self.leader, self.term, self.appliedIndex,
-        self.peers, meta.leader, roles, Protocol.version, registry.current.clusterVersion, ready.ready,
-        ready.reason, ready.draining, roles.map(_.unreadableEntries).sum + registry.unreadableEntries).toJson)
+                 }
+      load    <- extras.monitor.load
+      running <- extras.work.running
+      leading <- control.leading
+      registry = projects.cluster.registry
+    yield ClusterStatus(self.node, self.role, self.leader, self.term, self.appliedIndex,
+      self.peers, meta.leader, roles, Protocol.version, registry.current.clusterVersion,
+      ready.ready, ready.reason, ready.draining,
+      roles.map(_.unreadableEntries).sum + registry.unreadableEntries, ApiDocs.version, running, load.cpu, load.heapUsed, load.heapMax, load.startedAt, leading)
+
+  /** GET /cluster/overview: every node's /cluster, asked by this node (with the server's key,
+    * a short timeout each). A node that does not answer is listed as not reachable. */
+  def overview(projects: ClusterProjects, control: NodeControl, extras: Extras, client: Client,
+      serverKey: Option[String], wait: Duration = 2.seconds): Routes[Any, Response] =
+    val config = projects.cluster.config
+    def ask(peer: Peer): UIO[NodeOverview] =
+      val auth = serverKey.fold(Headers.empty)(k => Headers("Authorization" -> s"Bearer $k"))
+      (for
+        url  <- ZIO.fromEither(URL.decode(s"${peer.httpUrl}/cluster"))
+        res  <- client.batched(Request.get(url).addHeaders(auth))
+        text <- res.body.asString
+        _    <- ZIO.fail(RuntimeException(s"answered ${res.status.code}"))
+                  .unless(res.status.isSuccess)
+        out  <- ZIO.fromEither(text.fromJson[ClusterStatus]).mapError(RuntimeException(_))
+      yield nodeOf(out))
+        .timeoutFail(RuntimeException(s"no answer within ${wait.toMillis} ms"))(wait)
+        .catchAll(e => ZIO.succeed(NodeOverview(peer.id, reachable = false,
+          Some(Option(e.getMessage).getOrElse(e.toString)))))
+    Routes(Method.GET / "cluster" / "overview" -> handler {
+      for
+        self   <- statusOf(projects, control, extras)
+        others <- ZIO.foreachPar(config.peers.filterNot(_.id == config.self.id))(ask)
+        nodes   = (nodeOf(self) :: others).sortBy(_.node)
+        placed  = self.projects.map { p =>
+                    val prefers = ClusterServer.preferredNode(config, p.project)
+                    ProjectPlacement(p.project, p.leader, prefers)
+                  }
+        partial = others.exists(!_.reachable)
+        view    = ClusterOverview(self.node, self.clusterVersion, nodes, placed, partial)
+      yield Response.json(view.toJson)
     })
+
+  private def nodeOf(s: ClusterStatus): NodeOverview =
+    NodeOverview(s.node, reachable = true, None, s.ready, s.readiness, s.draining, s.version,
+      s.appVersion, s.leading, s.running, s.cpu, s.heapUsed, s.heapMax, s.startedAt,
+      s.unreadableEntries)
 
   /** GET /cluster/nodes/{id}, POST .../drain and .../undrain: answered by that node (the
     * others forward the call to it). */
@@ -135,7 +186,14 @@ object ClusterRoutes:
       ready: Boolean = true,    // as GET /readyz
       readiness: String = "ready",
       draining: Boolean = false,
-      unreadableEntries: Long = 0 // Raft changes this node could not read: alert when above 0
+      unreadableEntries: Long = 0, // Raft changes this node could not read: alert when above 0
+      appVersion: String = "",  // the release this node runs (empty from 0.9.0 and older)
+      running: Int = 0,         // jobs running on this node now
+      cpu: Double = 0,          // this process, share of all cores (0 to 1)
+      heapUsed: Long = 0,
+      heapMax: Long = 0,
+      startedAt: Long = 0,
+      leading: List[String] = Nil // projects this node leads; "(project list)": the meta group
   ) derives JsonCodec
 
   /** What a drain or undrain answers: this node's state and what it still leads. */

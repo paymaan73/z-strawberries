@@ -51,6 +51,23 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
   def saveAiContext(c: AssistantContext): Task[Unit] =
     state.update(s => LogEntry.applyTo(s, LogEntry.AiContextSaved(c)))
 
+  def pausedQueues: UIO[Map[String, Long]] = state.get.map(_.pausedQueues)
+  def savePaused(queue: String, paused: Boolean, at: Long): Task[Unit] =
+    state.update(s => LogEntry.applyTo(s, LogEntry.QueuePaused(queue, paused, at)))
+
+  def waitingSince: UIO[Map[String, (Int, Long)]] =
+    state.get.map { s =>
+      val out = scala.collection.mutable.HashMap.empty[String, (Int, Long)]
+      s.jobs.valuesIterator.foreach { j =>
+        if j.status == JobStatus.Enqueued then
+          out.updateWith(j.queue) {
+            case Some((n, oldest)) => Some((n + 1, oldest.min(j.updatedAt)))
+            case None              => Some((1, j.updatedAt))
+          }
+      }
+      out.toMap
+    }
+
   /** The whole state at once (used by the log store to write a snapshot). */
   def snapshot: UIO[MemoryState] = state.get
 
