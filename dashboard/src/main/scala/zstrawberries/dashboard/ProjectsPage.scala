@@ -102,7 +102,7 @@ object ProjectsPage:
   private def stat(n: Signal[Int], label: Signal[String]): HtmlElement =
     div(cls := "pj-stat", strong(text <-- n.map(_.toString)), span(text <-- label))
 
-  // A project's queues, changed together: saving restarts its workers.
+  // A project's queues, changed together: saved at once into the running project.
   private def queueEditor(p: ProjectInfo, reload: () => Unit): HtmlElement =
     val rows  = Var(p.queues.map(QueueRow.of))
     val saves = EventBus[Unit]()
@@ -111,8 +111,9 @@ object ProjectsPage:
       QueueRow.editor(rows),
       div(
         cls := "pj-editor-foot",
-        span(cls := "muted small", "Saving restarts this project's workers: waiting jobs are enqueued again and " +
-          "running ones go on after their saved steps. A queue with unfinished jobs can not be removed."),
+        span(cls := "muted small", "Saving applies at once, without a restart: running jobs " +
+          "go on with the settings they started with, the next jobs get the new ones. A queue " +
+          "with unfinished jobs can not be removed: pause it and let it empty first."),
         button(cls := "button primary", "Save queues", onClick.mapToUnit --> saves)
       ),
       saves.events.flatMapSwitch { _ =>
@@ -159,7 +160,7 @@ object ProjectsPage:
 /** One queue in the editor, as the user types it. `base` keeps what the editor does not show. */
 final case class QueueRow(key: Int, name: String, lanes: String, attempts: String, timeout: String,
     capacity: String, strategy: String, base: Option[QueueConfig], rateJobs: String = "", ratePer: String = "",
-    maxKb: String = "", memoryMb: String = "")
+    maxKb: String = "", memoryMb: String = "", maxRuntime: String = "", stuckAfter: String = "")
 
 object QueueRow:
   private var next = 0
@@ -171,20 +172,25 @@ object QueueRow:
     QueueRow(key(), q.name, q.partitions.toString, q.maxAttempts.toString, q.timeoutSeconds.toString,
       q.capacity.fold("")(_.toString), q.strategy.toString, Some(q),
       q.rateLimit.fold("")(_.jobs.toString), q.rateLimit.fold("")(_.perSeconds.toString),
-      q.maxPayloadKb.fold("")(_.toString), q.memoryMb.fold("")(_.toString))
+      q.maxPayloadKb.fold("")(_.toString), q.memoryMb.fold("")(_.toString),
+      q.maxRuntimeSeconds.fold("")(_.toString), q.stuckAfterSeconds.fold("")(_.toString))
 
   /** "2 lanes, 100 a minute, payloads up to 64 KB, 256 MB": for the list of a project's queues. */
   def summary(q: QueueConfig): String =
     (Format.plural(q.partitions, "lane") :: List(
       q.rateLimit.map(_.describe),
       q.maxPayloadKb.map(kb => s"payloads up to $kb KB"),
-      q.memoryMb.map(mb => s"$mb MB")
+      q.memoryMb.map(mb => s"$mb MB"),
+      q.maxRuntimeSeconds.map(s => s"runs at most ${Format.span(s * 1000)}"),
+      q.stuckAfterSeconds.map(s => s"stuck after ${Format.span(s * 1000)}")
     ).flatten).mkString(", ")
 
   def configs(rows: List[QueueRow]): Either[String, List[QueueConfig]] =
     rows.filter(_.name.trim.nonEmpty).foldLeft[Either[String, List[QueueConfig]]](Right(Nil)) { (done, r) =>
       def num(text: String, what: String) =
         text.trim.toIntOption.filter(_ > 0).toRight(s"Queue ${r.name}: $what must be a number above 0.")
+      def optional(text: String, what: String) =
+        if text.trim.isEmpty then Right(None) else num(text, what).map(Some(_))
       for
         list     <- done
         lanes    <- num(r.lanes, "lanes")
@@ -202,12 +208,15 @@ object QueueRow:
             yield Some(RateLimit(jobs, per.toLong))
         maxKb    <- if r.maxKb.trim.isEmpty then Right(None) else num(r.maxKb, "max payload").map(Some(_))
         memory   <- if r.memoryMb.trim.isEmpty then Right(None) else num(r.memoryMb, "memory").map(Some(_))
+        runtime  <- optional(r.maxRuntime, "runtime limit")
+        stuck    <- optional(r.stuckAfter, "stuck after")
       yield
         val base = r.base.getOrElse(QueueConfig(r.name, None, FullStrategy.BackPressure, 1, 3, 1000, 300))
         list :+ base.copy(name = r.name.trim, partitions = lanes, maxAttempts = attempts,
           timeoutSeconds = timeout.toLong, capacity = capacity,
           strategy = FullStrategy.values.find(_.toString == r.strategy).getOrElse(FullStrategy.BackPressure),
-          rateLimit = rate, maxPayloadKb = maxKb, memoryMb = memory)
+          rateLimit = rate, maxPayloadKb = maxKb, memoryMb = memory,
+          maxRuntimeSeconds = runtime.map(_.toLong), stuckAfterSeconds = stuck.map(_.toLong))
     }
 
   // What happens when a queue with a limit is full, in words (as on the queue cards).
@@ -265,7 +274,13 @@ object QueueRow:
                       onInput.mapToValue --> (v => rows.update(_.map(x => if x.key == r.key then x.copy(ratePer = v) else x)))),
                     span(cls := "muted small", "s")),
                   limit(_.maxKb, (x, v) => x.copy(maxKb = v), "Max payload", "any size", "KB"),
-                  limit(_.memoryMb, (x, v) => x.copy(memoryMb = v), "Memory for waiting jobs", "no limit", "MB")))
+                  limit(_.memoryMb, (x, v) => x.copy(memoryMb = v), "Memory for waiting jobs",
+                    "no limit", "MB")),
+                div(cls := "pj-limit-row",
+                  limit(_.maxRuntime, (x, v) => x.copy(maxRuntime = v), "Runtime limit", "none",
+                    "s, all attempts"),
+                  limit(_.stuckAfter, (x, v) => x.copy(stuckAfter = v), "Stuck after", "never",
+                    "s without activity")))
             )
           )
         }

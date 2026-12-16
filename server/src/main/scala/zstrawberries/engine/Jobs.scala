@@ -5,6 +5,7 @@ import zio.*
 import zstrawberries.model.Words.count
 import zstrawberries.model.*
 import zstrawberries.model.ApiError.*
+import zstrawberries.cluster.Protocol
 import zstrawberries.store.JobStore
 
 final class Jobs(
@@ -15,7 +16,9 @@ final class Jobs(
     recorder: Recorder,
     handlers: Handlers,
     completions: Completions,
-    once: Semaphore // enqueues with an idempotency key, one at a time
+    once: Semaphore, // enqueues with an idempotency key, one at a time
+    clusterVersion: () => Int,
+    uniques: UniqueKeys
 ):
   /** Checks the request and builds the job (not stored yet). */
   def build(req: EnqueueRequest): IO[ApiError, Job] =
@@ -29,8 +32,29 @@ final class Jobs(
       _   <- ZIO.fromEither(RetryPolicy.check(req.retry, req.queue, queues.config(_).isDefined,
                handlers.get(_).isDefined)).mapError(BadRequest(_))
       _   <- ZIO.fromEither(fits(req.queue, req.payload)).mapError(BadRequest(_))
+      _   <- ZIO.fromEither(limits(req)).mapError(BadRequest(_))
       job <- JobFactory.fromRequest(withKey(req)).mapError(BadRequest(_))
+      _   <- ZIO.when(job.unique.isDefined && clusterVersion() < Protocol.uniqueAndStuck)(
+               ZIO.fail(Conflict("the cluster is being upgraded: unique jobs work once every " +
+                 "node runs a version that knows them (cluster version " +
+                 s"${Protocol.uniqueAndStuck}, now ${clusterVersion()})")))
     yield job
+
+  /** A job of a flow or a race: like `build`, but without a unique key (those are only
+    * checked by a plain enqueue). */
+  def buildPart(req: EnqueueRequest): IO[ApiError, Job] =
+    if req.uniqueKey.exists(_.trim.nonEmpty) || req.unique.isDefined then
+      ZIO.fail(BadRequest("a job of a flow or a race can not have a unique key; enqueue it alone"))
+    else build(req)
+
+  private def limits(req: EnqueueRequest): Either[String, Unit] =
+    for
+      _ <- req.priority.fold(Right(0))(Priority.check)
+      _ <- Either.cond(req.maxRuntimeSeconds.forall(_ >= 1), (),
+             "maxRuntimeSeconds must be at least 1")
+      _ <- Either.cond(req.stuckAfterSeconds.forall(_ >= 1), (),
+             "stuckAfterSeconds must be at least 1")
+    yield ()
 
   /** A payload bigger than the queue's payload limit, or than its whole memory, is refused. */
   private def fits(queue: String, payload: Map[String, String]): Either[String, Unit] =
@@ -56,7 +80,8 @@ final class Jobs(
   // Also says whether the job is new (false: its idempotency key had a job already); a bulk
   // enqueue counts those, and the creation time can not tell within one millisecond.
   private def enqueueAs(req: EnqueueRequest, shape: Job => Job): IO[ApiError, (Job, Boolean)] =
-    def fresh = build(req).map(shape).flatMap(submit).map(_ -> true)
+    val policy = req.unique.fold(OnConflict.Reject)(_.onConflict)
+    def fresh  = build(req).map(shape).flatMap(job => admit(job, policy))
     req.idempotencyKey.map(_.trim).filter(_.nonEmpty) match
       case None => fresh
       case Some(key) =>
@@ -64,6 +89,24 @@ final class Jobs(
           case Some(existing) => ZIO.succeed(existing -> false)
           case None           => fresh
         })
+
+  // A unique job is stored only when no other job holds its key. The check and the store
+  // happen under the key's lock, against this engine's state: the project's leader in a
+  // cluster, with every committed job of the project in it.
+  private def admit(job: Job, policy: OnConflict): IO[ApiError, (Job, Boolean)] =
+    job.unique match
+      case None => submit(job).map(_ -> true)
+      case Some(u) =>
+        uniques.locked(u.key)(holder(u.key, job.id).flatMap {
+          case None => submit(job).map(_ -> true)
+          case Some(other) =>
+            policy match
+              case OnConflict.ReturnExisting => ZIO.succeed(other -> false)
+              case OnConflict.Reject         => ZIO.fail(Jobs.taken(u.key, other))
+        })
+
+  /** The job (other than `except`) that holds this unique key now, if any. */
+  def holder(key: String, except: String): UIO[Option[Job]] = uniques.holder(key, Set(except))
 
   /** Enqueues one job per payload, for example the rows of a CSV file. Everything is
     * checked before the first job is enqueued, so a bad request enqueues nothing. The jobs
@@ -104,7 +147,11 @@ final class Jobs(
                    key = req.keyField.flatMap(payload.get).filter(_.nonEmpty),
                    runAt = Option.when(at > now)(at),
                    retry = req.retry,
-                   idempotencyKey = req.idempotencyPrefix.map(_.trim).filter(_.nonEmpty).map(p => s"$p-${i + 1}"))
+                   idempotencyKey =
+                     req.idempotencyPrefix.map(_.trim).filter(_.nonEmpty).map(p => s"$p-${i + 1}"),
+                   priority = req.priority,
+                   // A row whose key another job holds is counted as existing, not an error.
+                   unique = req.unique.map(_.copy(onConflict = OnConflict.ReturnExisting)))
                }
       _     <- build(reqs.head) // the queue, handler and retry rules are the same for all
       made  <- ZIO.foreachPar(reqs)(r => enqueueAs(r, _.copy(batch = Some(tag)))).withParallelism(64)
@@ -119,7 +166,14 @@ final class Jobs(
     find(id).flatMap { job =>
       Jobs.whyNotRetried(job) match
         case Some(why) => ZIO.fail(Conflict(s"job $id $why"))
-        case None      => queues.requeue(job, s"run again by hand after it ended ${job.status}")
+        case None      =>
+          val again = queues.requeue(job, s"run again by hand after it ended ${job.status}")
+          // Run again, it would hold its unique key again: not while another job holds it.
+          job.unique.fold(again)(u =>
+            uniques.locked(u.key)(holder(u.key, job.id).flatMap {
+              case Some(other) => ZIO.fail(Jobs.taken(u.key, other))
+              case None        => again
+            }))
     }
 
   /** Runs many ended jobs again: those that match every filter given. */
@@ -136,17 +190,25 @@ final class Jobs(
                      req.errorCode.forall(c => j.errorCode.contains(c)) &&
                      req.batch.forall(b => j.batch.exists(_.id == b)) &&
                      (ids.isEmpty || ids(j.id)))
-      (go, no) = matched.partition(j => Jobs.whyNotRetried(j).isEmpty)
+      free    <- ZIO.filter(matched)(j =>
+                   ZIO.foreach(j.unique)(u => holder(u.key, j.id)).map(_.flatten.isEmpty))
+      (go, no) = free.partition(j => Jobs.whyNotRetried(j).isEmpty)
+      taken    = matched.size - free.size
       _       <- ZIO.when(go.size > Jobs.maxBulk)(ZIO.fail(BadRequest(s"at most ${Jobs.maxBulk} jobs at a time; filter more")))
       done    <- if req.dryRun then ZIO.succeed(go)
                  else ZIO.foreachPar(go.reverse)(j => queues.requeue(j, s"run again by hand (with ${count(go.size.toLong, "other job")})"))
                         .withParallelism(64)
       dropped  = if req.dryRun then 0 else done.count(_.status == JobStatus.Dropped)
       verbText = if req.dryRun then "would run again" else "run again"
-    yield RetryResult(go.size, dropped, no.size, go.take(100).map(_.id), req.dryRun,
+    yield RetryResult(go.size, dropped, no.size + taken, go.take(100).map(_.id), req.dryRun,
       s"${count(go.size.toLong, "job")} $verbText" +
         (if dropped > 0 then s"; ${count(dropped.toLong, "job")} found a full queue and were dropped" else "") +
-        (if no.nonEmpty then s"; ${count(no.size.toLong, "recurring job")} skipped (they run again by their schedule)" else ""))
+        (if no.nonEmpty then
+           s"; ${count(no.size.toLong, "recurring job")} skipped (they run again by their schedule)"
+         else "") +
+        (if taken > 0 then
+           s"; ${count(taken.toLong, "job")} skipped (another job holds its unique key)"
+         else ""))
 
   /** Enqueues a job and returns a promise of its end (used to wait for a fix job). */
   def enqueueAndWatch(req: EnqueueRequest): IO[ApiError, (Job, Promise[String, Unit])] =
@@ -192,7 +254,8 @@ final class Jobs(
 
   /** A page of the newest jobs that match the filter: `limit` of them after skipping `offset`. */
   def list(filter: JobFilter, limit: Int, offset: Int): UIO[List[Job]] =
-    if filter.batch.isEmpty && filter.text.isEmpty && offset == 0 then store.list(filter.queue, filter.status, limit)
+    val plain = filter.batch.isEmpty && filter.text.isEmpty && filter.priority.isEmpty
+    if plain && offset == 0 then store.list(filter.queue, filter.status, limit)
     else
       store.list(filter.queue, filter.status, Int.MaxValue)
         .map(_.iterator.filter(filter.matches).drop(offset).take(limit).toList)
@@ -215,6 +278,17 @@ final class Jobs(
 
   /** Interrupt = just interrupt the job; its side effects stay. */
   def interrupt(id: String): IO[ApiError, Job] = halt(id, StopMode.Interrupt)
+
+  /** Kill = end a running job at once as Failed (code killed), without waiting for its fiber,
+    * which is left behind: for a job that does not respond to stop or interrupt. It is not
+    * run again by itself. */
+  def kill(id: String): IO[ApiError, Job] =
+    for
+      _      <- find(id)
+      killed <- running.kill(id, "ended by hand without waiting for it to respond")
+      _      <- ZIO.when(!killed)(ZIO.fail(Conflict(s"job $id is not running")))
+      job    <- find(id)
+    yield job
 
   private def halt(id: String, mode: StopMode): IO[ApiError, Job] =
     for
@@ -261,6 +335,11 @@ final class Jobs(
 object Jobs:
   val maxBulk = 100000
 
+  /** The 409 for a unique key another job holds; it names that job. */
+  def taken(key: String, other: Job): ApiError =
+    Conflict(s"job ${other.id} holds the unique key '$key' (${other.status}; it holds it " +
+      s"${other.unique.fold("")(_.describe)})", Some(other.id))
+
   /** The statuses a job can be run again from. */
   val retryable: List[JobStatus] =
     List(JobStatus.Failed, JobStatus.Stopped, JobStatus.Interrupted, JobStatus.Cancelled, JobStatus.Dropped)
@@ -271,16 +350,18 @@ object Jobs:
     else None
 
 /** Which jobs a list shows. `text` is searched (ignoring case) in the id, handler, key,
-  * payload values and error. */
+  * payload values, error and unique key; `priority` matches it exactly. */
 final case class JobFilter(
     queue: Option[String] = None,
     status: Option[JobStatus] = None,
     batch: Option[String] = None,
-    text: Option[String] = None
+    text: Option[String] = None,
+    priority: Option[Int] = None
 ):
   private val needle = text.map(_.trim.toLowerCase).filter(_.nonEmpty)
 
   def matches(job: Job): Boolean =
-    batch.forall(b => job.batch.exists(_.id == b)) &&
-      needle.forall(t => (job.id :: job.handler :: job.key.toList ++ job.payload.values ++ job.error.toList)
+    batch.forall(b => job.batch.exists(_.id == b)) && priority.forall(_ == job.priority) &&
+      needle.forall(t => (job.id :: job.handler :: job.key.toList ++ job.payload.values ++
+        job.error.toList ++ job.unique.map(_.key).toList)
         .exists(_.toLowerCase.contains(t)))

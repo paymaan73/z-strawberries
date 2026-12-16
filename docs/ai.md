@@ -22,13 +22,13 @@ Read-only, always there:
 | `list_projects` | The organization's projects, their queues and job counts (and each project's leader in a cluster) |
 | `queue_overview` | Per queue: waiting, running, held by a rate limit, paused, oldest wait, a scaling hint, counts by status, successes and failures in the last 5 and 60 minutes |
 | `search_jobs` | Jobs by status, queue, handler, text (id, key, payload, error) and time, newest first |
-| `get_job` | One job (by id or its first 8 characters): error, payload, saved steps, timeline, side effects, children |
+| `get_job` | One job (by id or its first 8 characters): error, payload, priority, unique key, runtime and stuck limits, saved steps, timeline, side effects, children |
 | `recent_failures` | Failed jobs of the last N minutes grouped by queue, handler and error, with sample ids; jobs being retried |
 | `scheduled_jobs` | Delayed and recurring (cron, every N seconds) jobs, soonest first |
 | `server_health` | Version, uptime, CPU, memory, disk, quiet mode; in a cluster the nodes and every project's leader |
 | `metrics_summary` | Per queue and handler over N minutes: succeeded, failed, failure rate, time from enqueue to end, top CPU |
 | `list_batches` | Bulk enqueues and file imports with their progress |
-| `busy_jobs` | What runs right now in every project (and, in a cluster, on every node), longest running first: node, start, attempt, newest timeline line, CPU and memory; the paused queues; nodes that did not answer |
+| `busy_jobs` | What runs right now in every project (and, in a cluster, on every node), longest running first: node, start, attempt, newest timeline line, CPU and memory, priority, seconds since its last activity and whether it is stuck; how many are stuck; the paused queues; nodes that did not answer |
 
 Write tools, only with `ZSTRAWBERRIES_AI_WRITE=on`:
 

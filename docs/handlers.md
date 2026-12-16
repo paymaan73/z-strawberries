@@ -19,6 +19,7 @@ A job names its handler (`"handler": "charge_card"`) and the worker looks it up 
 | `ctx.sql(name)(query)(undo)` | run a database query as a tracked side effect |
 | `ctx.log(message)` | add a log line to the job's timeline |
 | `ctx.progress(percent)` | set the job's progress (shown in the dashboard) |
+| `ctx.heartbeat` | say "still working" without a timeline line, so a long quiet step is not marked stuck |
 | `ctx.fail(code, message)` | fail the attempt with an error code; retry rules match on it |
 | `ctx.step(name)(work)` | run `work` once per job and save its result; a retry or a run after a restart returns the saved result |
 | `ctx.checkpoint(key, value)` / `ctx.checkpointed(key)` | save and read any value with the job (rows imported so far) |
@@ -54,6 +55,16 @@ val chargeCard = JobHandler("charge_card", ctx =>
 3. **Use the context** for every call that changes the outside world. Effects that bypass
    `ctx.http` / `ctx.sql` are invisible to monitoring and cannot be reverted.
 4. **Keep payloads small.** Payload values are strings; pass ids, not documents.
+5. **Let interruption through.** Stop, interrupt, timeouts and runtime limits interrupt
+   the handler's fiber. A call that ignores interruption (a blocking client without a
+   timeout, `.uninterruptible`) holds its worker until `killAfterSeconds` (default 30), then
+   the job is force killed: closed `Failed` with the code `killed` (or `timeout`,
+   `runtime_limit`) and not run again, while its call may still finish in the background.
+   Give blocking calls their own timeout.
+6. **Show activity in long steps.** A queue or job with `stuckAfterSeconds` marks a running
+   job stuck when it shows no activity for that long. Timeline lines (`ctx.log`, steps,
+   HTTP and SQL) count; in a long quiet loop call `ctx.heartbeat` now and then. A script
+   worker's every output line counts.
 
 ## Registering handlers, queues and topics
 

@@ -21,7 +21,11 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 - **Durable by default.** A job is on disk before the API answers, with many jobs per fsync.
   When the disk falls behind, new jobs get `503` with `Retry-After`.
 - **Queues with limits.** Lanes by key, rate limits, payload and memory budgets, and a
-  back-pressure, dropping or sliding strategy when a queue is full.
+  back-pressure, dropping or sliding strategy when a queue is full. Settings, new queues
+  and removed queues apply at once, without a restart and without interrupting a job.
+- **Priorities and unique jobs.** Priority 0 to 9 in a queue, with aging so low jobs are
+  never starved. A unique key (given, or built from payload fields) allows one job per key
+  while it waits, until it ended, or for a time window; in a cluster too.
 - **Scheduling.** Delays, times in any time zone, intervals and cron.
 - **Retry rules by error code.** Backoff, fail at once, or run a fix job first.
 - **Batches, flows, races and topics.**
@@ -30,8 +34,10 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 - **Quiet and graceful restarts.** Like Sidekiq's quiet: no new job starts, running jobs
   end. A stop signal does this by itself, so restarts and rolling updates cut no job off.
 - **Worker management.** A Busy page (and `z-strawberries busy`) with every running job of
-  every project and node, its newest step, CPU and memory, and Stop or Interrupt. Pause one
-  queue and resume it later; the pause survives restarts and failover.
+  every project and node, its newest step, CPU and memory, and Stop, Interrupt or Kill.
+  Jobs without activity past a limit are marked stuck; runtime limits over all attempts;
+  a job that ignores a stop is force killed. Pause one queue and resume it later; the
+  pause survives restarts and failover.
 - **High availability.** An optional 3 or 5 node cluster on Apache Ratis, multi-master by
   project. A leader lease makes sure a job never runs on two nodes at once. Restarts, drains
   and rebalancing hand projects over gracefully, and `/readyz` tells the load balancer.

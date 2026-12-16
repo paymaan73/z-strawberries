@@ -15,7 +15,9 @@ final case class MemoryState(
     topics: Option[Map[String, TopicInfo]] = None,
     scripts: Map[String, ScriptWorker] = Map.empty, // script workers by name
     aiContext: Option[AssistantContext] = None,    // the assistant's business context
-    pausedQueues: Map[String, Long] = Map.empty    // paused queue -> paused since (epoch millis)
+    pausedQueues: Map[String, Long] = Map.empty,   // paused queue -> paused since (epoch millis)
+    // Unique key -> ids of the remembered jobs with it. Built from the jobs, never logged.
+    uniques: Map[String, Set[String]] = Map.empty
 ):
   def saveScript(script: ScriptWorker): MemoryState = copy(scripts = scripts.updated(script.name, script))
   def deleteScript(name: String): MemoryState        = copy(scripts = scripts - name)
@@ -29,13 +31,29 @@ final case class MemoryState(
     copy(topics = Some(topics.getOrElse(Map.empty) - name))
 
   def saveJob(job: Job): MemoryState =
-    val wasFinished = jobs.get(job.id).exists(_.status.isFinished)
-    val next        = copy(jobs = jobs.updated(job.id, job))
+    val old         = jobs.get(job.id)
+    val wasFinished = old.exists(_.status.isFinished)
+    val keys        = indexUnique(old.flatMap(_.unique).map(_.key), job.unique.map(_.key), job.id)
+    val next        = copy(jobs = jobs.updated(job.id, job), uniques = keys)
     if job.status.isFinished && !wasFinished then next.rememberFinished(job.id)
     else next
 
   def deleteJob(id: String): MemoryState =
-    copy(jobs = jobs - id, timelines = timelines - id, effects = effects - id)
+    val keys = indexUnique(jobs.get(id).flatMap(_.unique).map(_.key), None, id)
+    copy(jobs = jobs - id, timelines = timelines - id, effects = effects - id, uniques = keys)
+
+  /** The remembered jobs with this unique key. */
+  def byUniqueKey(key: String): List[Job] =
+    uniques.getOrElse(key, Set.empty).toList.flatMap(jobs.get)
+
+  private def indexUnique(was: Option[String], now: Option[String], id: String) =
+    if was == now then uniques
+    else
+      val without = was.fold(uniques) { k =>
+        val left = uniques.getOrElse(k, Set.empty) - id
+        if left.isEmpty then uniques - k else uniques.updated(k, left)
+      }
+      now.fold(without)(k => without.updated(k, without.getOrElse(k, Set.empty) + id))
 
   // Events of unknown jobs are ignored (the job may be deleted or forgotten already).
   // The same event twice is ignored too, so replaying a log is safe.

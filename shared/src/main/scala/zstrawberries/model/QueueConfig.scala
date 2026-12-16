@@ -26,7 +26,11 @@ final case class QueueConfig(
     retry: List[RetryRule] = Nil,   // by error code; without a match: maxAttempts and backoffMillis
     rateLimit: Option[RateLimit] = None, // at most so many jobs start in so many seconds
     maxPayloadKb: Option[Int] = None,    // a job with a bigger payload is refused
-    memoryMb: Option[Int] = None         // the payloads of the waiting jobs use at most this much
+    memoryMb: Option[Int] = None,        // the payloads of the waiting jobs use at most this much
+    maxRuntimeSeconds: Option[Long] = None, // a job may run this long over all its attempts
+    stuckAfterSeconds: Option[Long] = None, // a running job without activity this long is stuck
+    killAfterSeconds: Long = 30,         // a stop waits this long, then the job is force killed
+    agingSeconds: Long = 60              // a job gains one priority level per this much waiting
 ) derives JsonCodec, Schema
 
 /** At most `jobs` jobs of the queue start in any `perSeconds` seconds, over all its lanes

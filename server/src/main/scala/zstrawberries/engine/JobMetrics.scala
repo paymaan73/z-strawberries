@@ -31,6 +31,22 @@ object JobMetrics:
   val saturatedFor   = Metric.gauge("zstrawberries_queue_saturated_seconds")
   val projectLeader  = Metric.gauge("zstrawberries_project_leader")
 
+  // Stuck and killed jobs (see StuckWatch and Runner).
+  val stuck            = Metric.gauge("zstrawberries_jobs_stuck")
+  private val stuckAll = Metric.counter("zstrawberries_jobs_stuck_total")
+  private val killedAll = Metric.counter("zstrawberries_jobs_killed_total")
+  private val zombies  = Metric.gauge("zstrawberries_zombie_fibers")
+
+  def stuckFound(l: Labels, queue: String): UIO[Unit] = q(stuckAll, l, queue).increment
+  def killed(l: Labels, queue: String, code: String): UIO[Unit] =
+    q(killedAll, l, queue).tagged("code", code).increment
+
+  /** Fibers of killed jobs that have not ended yet. */
+  def zombieStarted(l: Labels): UIO[Unit] =
+    zombies.tagged("project", l.project).tagged("node", l.node).increment
+  def zombieEnded(l: Labels): UIO[Unit] =
+    zombies.tagged("project", l.project).tagged("node", l.node).decrement
+
   /** 1 while this node runs the project's engine, 0 after it stopped. */
   def leading(l: Labels, on: Boolean): UIO[Unit] =
     projectLeader.tagged("project", l.project).tagged("node", l.node).set(if on then 1.0 else 0.0)

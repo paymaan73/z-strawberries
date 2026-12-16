@@ -136,6 +136,11 @@ data/
     `zstrawberries_queue_oldest_wait_seconds`, `zstrawberries_queue_paused` (1 while
     paused), `zstrawberries_queue_saturated_seconds` (how long every lane has been busy while
     jobs wait; 0 otherwise)
+  - `zstrawberries_jobs_stuck`: running jobs marked stuck now (per queue);
+    `zstrawberries_jobs_stuck_total`: jobs marked stuck
+  - `zstrawberries_jobs_killed_total{...,code}`: jobs force killed (`killed` by hand or after
+    a stop, `timeout`, `runtime_limit`); `zstrawberries_zombie_fibers`: fibers of killed jobs
+    that have not ended yet (they hold threads or connections; alert when it keeps growing)
   - `zstrawberries_project_leader{project,node}`: 1 on the node that runs the project
   - `zstrawberries_store_fsync_ms` (histogram): time to write and fsync one batch; alert on
     its high quantiles to see a slow disk before memory or `503`s do
@@ -187,6 +192,16 @@ groups:
         for: 1h
         annotations:
           summary: "{{ $labels.project }}/{{ $labels.queue }} has been paused for an hour"
+      - alert: JobsStuck
+        expr: max by (project, queue) (zstrawberries_jobs_stuck) > 0
+        for: 10m
+        annotations:
+          summary: "{{ $labels.project }}/{{ $labels.queue }}: a job shows no activity; see Busy"
+      - alert: ZombieFibers
+        expr: max by (project, node) (zstrawberries_zombie_fibers) > 10
+        for: 30m
+        annotations:
+          summary: "{{ $labels.node }}: killed jobs whose work never ended"
       - alert: ProjectWithoutLeader
         expr: sum by (project) (zstrawberries_project_leader) == 0
         for: 2m
@@ -206,6 +221,28 @@ waits too. The pause is written to the project's log, so it stays after a restar
 cluster, on a new leader, until `queue resume NAME`. `GET /quiet` and `z-strawberries quiet
 status` list paused queues, as does the Busy page. Quiet mode (`/quiet`) is the whole
 server's switch; a paused queue stays paused when quiet mode ends.
+
+### Stuck jobs and force kill
+
+Give a queue (or a job) `stuckAfterSeconds` to see jobs that hang: a running job with no
+timeline line and no heartbeat for that long is marked stuck (a `Stuck` event, a flag and a
+pill on the Busy page, a note on the queue card, the metrics above). Nothing is stopped:
+the operator decides. Stop or Interrupt first; a job that does not respond to them within
+`killAfterSeconds` (queue setting, default 30) is force killed, and the Kill button on the
+Busy and job pages (`z-strawberries kill ID`, `POST /jobs/{id}/kill`) kills at once. A
+killed job ends `Failed` and is not run again by itself, because its old work may still be
+going on: check what it did (its side effects) before running it again. A total runtime
+limit (`maxRuntimeSeconds`, over all attempts) ends jobs that run too long; see
+[api.md](api.md#stuck-jobs-runtime-limits-and-force-kill).
+
+### Changing queues
+
+Queue settings, new queues and removed queues apply to the running project at once, without
+a restart and without interrupting running jobs: `z-strawberries queue update NAME
+--partitions 8`, the Projects page, or `PUT /projects/{name}`. A queue with unfinished jobs
+is not removed (409): pause it, let it empty, then remove it. The server's built-in project
+(`default`) takes its queues from the code and changes with a restart. See
+[api.md](api.md#live-queue-changes).
 
 ## Performance and tuning
 

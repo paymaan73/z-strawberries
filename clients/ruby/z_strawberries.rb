@@ -11,17 +11,18 @@ require "uri"
 module ZStrawberries
   # Any non-2xx answer. `status` is the HTTP status, `message` the server's reason.
   class Error < StandardError
-    attr_reader :status
+    attr_reader :status, :job_id # job_id: a 409 for a unique key names the job that holds it
 
-    def initialize(status, message)
+    def initialize(status, message, job_id = nil)
       @status = status
+      @job_id = job_id
       super("HTTP #{status}: #{message}")
     end
   end
 
   class Unauthorized < Error; end # 401: missing or wrong API key
   class NotFound < Error; end   # 404: no such job, queue or topic
-  class Conflict < Error; end   # 409: e.g. deleting a running job
+  class Conflict < Error; end   # 409: e.g. deleting a running job, a unique key in use
   class Rejected < Error; end   # 429: a full Dropping queue dropped the job
 
   class Client
@@ -44,7 +45,10 @@ module ZStrawberries
     # for run_at_local and cron; default UTC), idempotency_key: (the same key returns the
     # same job), retry: (rules by error code, like
     # [{ error: "user_not_found", action: "FixThenRetry", maxAttempts: 3,
-    #    followUp: { queue: "default", handler: "create_customer" } }])
+    #    followUp: { queue: "default", handler: "create_customer" } }]), priority: (0 to 9,
+    # higher starts first), unique_key: or unique: ({ fields: [...], scope: "Active",
+    # onConflict: "ReturnExisting" }; a taken key raises Conflict with job_id),
+    # max_runtime_seconds:, stuck_after_seconds:
     def enqueue(queue:, handler:, payload: {}, **options)
       post("/jobs", request(queue, handler, payload, options))
     end
@@ -75,6 +79,11 @@ module ZStrawberries
     # Stop = interrupt and revert the side effects. Interrupt = keep them.
     def stop(id)
       post("/jobs/#{id}/stop")
+    end
+
+    # Kill = end a job that does not respond at once (Failed, code killed, not run again).
+    def kill(id)
+      post("/jobs/#{id}/kill")
     end
 
     def interrupt(id)
@@ -121,6 +130,9 @@ module ZStrawberries
       body[:key] = options[:key].to_s if options[:key]
       body[:idempotencyKey] = options[:idempotency_key].to_s if options[:idempotency_key]
       body[:retry] = options[:retry] if options[:retry]
+      { priority: :priority, uniqueKey: :unique_key, unique: :unique,
+        maxRuntimeSeconds: :max_runtime_seconds, stuckAfterSeconds: :stuck_after_seconds }
+        .each { |field, name| body[field] = options[name] unless options[name].nil? }
       body.merge(timing(options))
     end
 
@@ -162,8 +174,9 @@ module ZStrawberries
       return data if res.is_a?(Net::HTTPSuccess)
 
       message = data.is_a?(Hash) ? data["message"] : res.body
+      job_id = data.is_a?(Hash) ? data["jobId"] : nil
       error = { 401 => Unauthorized, 404 => NotFound, 409 => Conflict, 429 => Rejected }.fetch(res.code.to_i, Error)
-      raise error.new(res.code.to_i, message)
+      raise error.new(res.code.to_i, message, job_id)
     end
   end
 end

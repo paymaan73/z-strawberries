@@ -62,6 +62,9 @@ object QueueCard:
           ": none of its jobs starts; new jobs wait.")),
       info.saturation.flatMap(_.hint).map(h =>
         p(cls := "notice warn small queue-hint", strong("Hint: "), h)),
+      Option.when(info.stuck > 0)(p(cls := "notice warn small",
+        strong(if info.stuck == 1 then "1 job is stuck" else s"${info.stuck} jobs are stuck"),
+        ": no activity for longer than its limit. See ", Router.link(Page.Busy, "Busy"), ".")),
       Some(div(
         cls := "numbers",
         div(strong(info.running.toString), span("running")),
@@ -95,7 +98,9 @@ object QueueCard:
       Some(s"timeout ${Format.seconds(config.timeoutSeconds.toLong)}"),
       config.keyField.map(field => s"ordered by $field"),
       config.rateLimit.map(r => s"at most ${r.describe}"),
-      config.maxPayloadKb.map(kb => s"payloads up to $kb KB")
+      config.maxPayloadKb.map(kb => s"payloads up to $kb KB"),
+      config.maxRuntimeSeconds.map(s => s"runs at most ${Format.seconds(s)} in all"),
+      config.stuckAfterSeconds.map(s => s"stuck after ${Format.seconds(s)} idle")
     ).flatten.mkString(", ")
 
   // The payloads of the waiting jobs, against the queue's memory limit.
@@ -107,7 +112,8 @@ object QueueCard:
       WorkersCard.meter(bytes, limit)
     )
 
-  // One bar per lane, only while jobs wait: it shows whether one key keeps a lane busy.
+  // One bar per lane, only while jobs wait: a key always counts in one lane, so it shows
+  // whether one key keeps a worker busy.
   private def lanes(depths: List[Int]): HtmlElement =
     val top = (10 :: depths).max
     div(

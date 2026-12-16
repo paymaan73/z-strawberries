@@ -26,7 +26,12 @@ final case class Job(
     retry: List[RetryRule] = Nil,     // this job's own retry rules (before its queue's)
     idempotencyKey: Option[String] = None, // a second enqueue with this key returns this job
     batch: Option[JobBatch] = None,       // the batch it was enqueued in (with many others)
-    usage: Option[JobUsage] = None        // the CPU and memory it used, set when it ends
+    usage: Option[JobUsage] = None,       // the CPU and memory it used, set when it ends
+    priority: Int = Priority.normal,      // 0..9: higher starts first in its queue
+    unique: Option[JobUnique] = None,     // the unique key it holds, and for how long
+    maxRuntimeSeconds: Option[Long] = None, // all attempts together; else its queue's
+    stuckAfterSeconds: Option[Long] = None, // no activity this long marks it stuck
+    runStartedAt: Option[Long] = None     // when the first attempt of this run started
 ) derives JsonCodec, Schema:
   def isRecurring: Boolean = everySeconds.isDefined || cron.isDefined
 

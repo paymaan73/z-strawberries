@@ -9,9 +9,10 @@ import urllib.request
 class Error(Exception):
     """Any non-2xx answer. `status` is the HTTP status, the message is the server's reason."""
 
-    def __init__(self, status, message):
+    def __init__(self, status, message, job_id=None):
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
+        self.job_id = job_id  # a 409 for a unique key: the job that holds it
 
 
 class Unauthorized(Error):
@@ -23,7 +24,8 @@ class NotFound(Error):
 
 
 class Conflict(Error):
-    """409: for example deleting a running job."""
+    """409: for example deleting a running job, or a unique key another job holds
+    (`job_id` names it)."""
 
 
 class Rejected(Error):
@@ -48,18 +50,28 @@ class Client:
 
     def enqueue(self, queue, handler, payload=None, key=None, delay_seconds=None,
                 run_at=None, every_seconds=None, cron=None, run_at_local=None, time_zone=None,
-                idempotency_key=None, retry=None):
+                idempotency_key=None, retry=None, priority=None, unique_key=None,
+                unique=None, max_runtime_seconds=None, stuck_after_seconds=None):
         """Enqueue or schedule a job. `run_at` is a datetime or epoch seconds;
         `run_at_local` a wall-clock time like "2026-12-31 09:30" in `time_zone`
         (like "Asia/Tehran", also used for `cron`; default UTC). The same
         `idempotency_key` again returns the same job. `retry` is a list of rules by
-        error code, like [{"error": "card_declined", "action": "Fail"}]."""
+        error code, like [{"error": "card_declined", "action": "Fail"}]. `priority` is 0
+        to 9 (higher starts first, default 5). `unique_key` (or `unique={"fields": [...]}`,
+        with "scope" Queued/Active/Window, "windowSeconds" and "onConflict"
+        Reject/ReturnExisting) allows no second job with that key while this one holds it;
+        a taken key raises Conflict with the holder in `job_id`."""
         body = _request(queue, handler, payload, key, delay_seconds,
                         run_at, every_seconds, cron, run_at_local, time_zone)
         if idempotency_key is not None:
             body["idempotencyKey"] = str(idempotency_key)
         if retry:
             body["retry"] = list(retry)
+        for name, value in (("priority", priority), ("uniqueKey", unique_key), ("unique", unique),
+                            ("maxRuntimeSeconds", max_runtime_seconds),
+                            ("stuckAfterSeconds", stuck_after_seconds)):
+            if value is not None:
+                body[name] = value
         return self._post("/jobs", body)
 
     def reschedule(self, job_id, delay_seconds=None, run_at=None, run_at_local=None,
@@ -82,6 +94,11 @@ class Client:
     def stop(self, job_id):
         """Interrupt a running job and revert its side effects."""
         return self._post(f"/jobs/{job_id}/stop")
+
+    def kill(self, job_id):
+        """Force kill a running job that does not respond: Failed (code killed) at once,
+        not run again. A side effect it had started may still finish."""
+        return self._post(f"/jobs/{job_id}/kill")
 
     def interrupt(self, job_id):
         """Interrupt a running job and keep its side effects."""
@@ -130,10 +147,11 @@ class Client:
         except urllib.error.HTTPError as e:
             text = e.read().decode()
             try:
-                message = json.loads(text).get("message", text)
-            except ValueError:
-                message = text
-            raise _ERRORS.get(e.code, Error)(e.code, message) from None
+                answer = json.loads(text)
+                message, job_id = answer.get("message", text), answer.get("jobId")
+            except (ValueError, AttributeError):
+                message, job_id = text, None
+            raise _ERRORS.get(e.code, Error)(e.code, message, job_id) from None
 
 
 def _request(queue, handler, payload=None, key=None, delay_seconds=None, run_at=None,

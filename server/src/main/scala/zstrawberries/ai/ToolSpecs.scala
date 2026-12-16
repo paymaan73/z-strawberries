@@ -107,8 +107,8 @@ object ToolSpecs:
     ToolSpec(
       "get_job",
       "Get one job",
-      "One job in full: status, attempts, error, payload, saved steps, its timeline (what " +
-      "happened, " +
+      "One job in full: status, attempts, error, payload, priority, unique key, runtime and " +
+      "stuck limits, saved steps, its timeline (what happened, " +
         "when), its side effects (HTTP calls and SQL with their undo state) and its children. " +
         "Use it to " +
         "explain why a job failed, is slow or was retried.",
@@ -177,8 +177,9 @@ object ToolSpecs:
       "Busy: running jobs",
       "What runs right now in every project (in a cluster, on every node), longest running " +
         "first: queue, handler, node, start, attempt, progress, the newest timeline line, CPU " +
-        "and memory so far. Also the paused queues. Use it for 'what is running', 'what is " +
-        "stuck' or 'why is nothing happening'.",
+        "and memory so far, seconds since its last activity and whether it is stuck (no " +
+        "activity for longer than its limit). Also the paused queues. Use it for 'what is " +
+        "running', 'what is stuck' or 'why is nothing happening'.",
       schema(List(
         "project" -> prop("string", "Only this project. Leave out for every project."),
         "limit" -> prop(

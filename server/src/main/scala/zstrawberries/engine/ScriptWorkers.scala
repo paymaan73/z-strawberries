@@ -215,7 +215,8 @@ object ScriptWorkers:
                       else ZIO.unit
                     }
         outcome  <- ScriptRunner.run(config, worker.language, worker.code, worker.timeoutSeconds, env,
-                      ctx.job.payload.toJson, {
+                      // Any output is activity, also past the lines the timeline shows.
+                      ctx.job.payload.toJson, line => ctx.heartbeat *> (line match {
                         case ScriptRunner.Line.Out(t) =>
                           ScriptRunner.signal(t) match
                             case Some(ScriptRunner.Signal.Progress(p))      => ctx.progress(p)
@@ -223,7 +224,7 @@ object ScriptWorkers:
                             case Some(ScriptRunner.Signal.ErrorCode(c))     => code.set(Some(c))
                             case None                                       => log(t)
                         case ScriptRunner.Line.Err(t) => log(s"stderr: $t")
-                      }, worker.memoryMb)
+                      }), worker.memoryMb)
         errorCode <- code.get
         _         <- ZIO.unless(outcome.exitCode.contains(0))(
                        ctx.fail(errorCodeOf(outcome, errorCode),

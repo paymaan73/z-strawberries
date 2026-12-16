@@ -78,8 +78,8 @@ final class Projects[R](
       yield (info, lives + (req.name -> started))
     }
 
-  /** A new title and/or new queues. New queues restart the project's engine: waiting jobs
-    * are enqueued again and running ones go on after their saved steps, as after a restart. */
+  /** A new title and/or new queues. Queues are added, changed and removed in the running
+    * engine (see QueueManager.reconfigure): no restart, no running job is interrupted. */
   def change(name: String, change: ProjectChange): IO[ApiError, ProjectInfo] =
     live.modifyZIO { lives =>
       for
@@ -87,11 +87,10 @@ final class Projects[R](
         old   <- ownProject(all, name)
         now    = lives(name)
         next  <- checkChange(old, change, now.engine.store.unfinished)
-        after <- if next.queues != old.queues then now.scope.close(Exit.unit) *> start(name, next.queues)
-                 else ZIO.succeed(now)
         _     <- write(all.copy(projects = all.projects.map(p => if p.name == name then next else p)))
-        info  <- infoFrom(next, after.engine)
-      yield (info, lives + (name -> after))
+        _     <- ZIO.when(next.queues != old.queues)(now.engine.queues.reconfigure(next.queues))
+        info  <- infoFrom(next, now.engine)
+      yield (info, lives)
     }
 
   /** Stops the project's engine and deletes its jobs, topics and log. */
@@ -207,6 +206,14 @@ object Projects:
         Left(s"queue $n: a rate limit needs at least 1 job in at least 1 second")
       else if q.maxPayloadKb.exists(kb => kb < 1 || kb > 1024 * 1024) then Left(s"queue $n: maxPayloadKb must be 1 to 1048576")
       else if q.memoryMb.exists(mb => mb < 1 || mb > 1024 * 1024) then Left(s"queue $n: memoryMb must be 1 to 1048576")
+      else if q.maxRuntimeSeconds.exists(_ < 1) then
+        Left(s"queue $n: maxRuntimeSeconds must be at least 1")
+      else if q.stuckAfterSeconds.exists(_ < 1) then
+        Left(s"queue $n: stuckAfterSeconds must be at least 1")
+      else if q.killAfterSeconds < 1 || q.killAfterSeconds > 3600 then
+        Left(s"queue $n: killAfterSeconds must be 1 to 3600")
+      else if q.agingSeconds < 1 || q.agingSeconds > 86400 then
+        Left(s"queue $n: agingSeconds must be 1 to 86400")
       else RetryPolicy.check(q.retry, n, names.contains, _ => true)
     names.diff(names.distinct).headOption match
       case Some(twice) => Left(s"queue '$twice' is listed twice")
