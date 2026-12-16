@@ -131,6 +131,9 @@ The layout format is in [migration.md](migration.md).
 | GET | `/backup` | The whole state, or one queue (`?queue=`), as one JSON document. | |
 | POST | `/restore` | Makes the server, or one queue (`?queue=`), exactly as in a backup. | `Backup` |
 | POST | `/console` | Run one command of the command line tool on the server, like the dashboard's Console page. | `ConsoleRequest` |
+| GET | `/quiet` | Whether this server is quiet, and how many jobs it still runs: `{"quiet":true,"running":2}`. In a cluster, the node that answers. | |
+| POST | `/quiet` | Quiet this server before a restart: no new job and no new attempt starts, in any project; running jobs go on until they end; new jobs are accepted and wait. Answers the state. | |
+| POST | `/resume` | End quiet mode: jobs start again. Answers the state. | |
 | GET | `/system` | This server's version, uptime and resource usage (CPU, memory, threads, GC, disk), with a reading every 5 s for the last 10 minutes. In a cluster, the node that answers. | |
 | GET | `/topics` | Hub topics and their subscribers | |
 | POST | `/topics` | Create a topic (`TopicRequest`: name, description, subscribers) | 400, 404, 409 |

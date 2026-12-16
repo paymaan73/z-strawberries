@@ -15,6 +15,7 @@ All settings are environment variables. The most used:
 | `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | finished jobs kept (unfinished jobs are always kept) |
 | `ZSTRAWBERRIES_MAX_BODY_MB` | `256` | the largest request body; a backup to restore must fit |
 | `ZSTRAWBERRIES_CLUSTER`, `ZSTRAWBERRIES_NODE_ID` | (none: single node) | cluster members and this node's id |
+| `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal, how long running jobs may take to end |
 
 The full list, including group commit and log level settings, is in
 [docs/operations.md](operations.md#configuration).
@@ -90,6 +91,42 @@ The list of projects is replicated in its own group, so a project created on any
 on all of them. Call any node: it answers, or forwards to the project's leader. `GET /cluster`
 shows this node's role and the leader of every project. Docker Compose, failover, rolling
 restarts and limits: [docs/cluster.md](cluster.md).
+
+### Restarts and rolling updates
+
+A stop signal (SIGTERM, or Ctrl-C) does not cut running jobs off. The server goes **quiet**:
+no new job, and no new attempt of a failed job, starts in any project, while the running
+jobs go on to their end. New jobs are still accepted (they wait) and the API keeps
+answering. When no job runs, or after `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` (25 by
+default), the server stops. A job still running then is interrupted (its side effects are
+kept) and runs again on the next start, from its last saved step.
+
+Give the process more time than that timeout before it is killed:
+
+| Runs under | Setting |
+|---|---|
+| Docker | `docker stop -t 40 zs` (the default is 10 s) |
+| Kubernetes | `terminationGracePeriodSeconds: 40` in the pod spec (the default is 30 s) |
+| systemd | `TimeoutStopSec=40` and `KillSignal=SIGTERM` |
+
+To go quiet without stopping, for example to wait for long jobs before an upgrade:
+
+```bash
+z-strawberries quiet --wait     # returns when no job runs (exit 1 after --timeout, 300 s)
+# ... restart or upgrade the server ...
+z-strawberries resume           # only if the same process keeps running
+```
+
+Quiet is the dashboard's **Quiet** button on the Overview and `POST /quiet` in the API; a
+banner on every page shows it, with **Resume**. A new process always starts working.
+
+**Rolling update of a cluster.** Restart one node at a time. Followers have nothing to
+wait for; a node that leads projects goes quiet, lets their running jobs end, and stops. The
+other nodes then elect new leaders, which wait out the old leader's lease (5 s) and carry on
+with the waiting jobs. No job runs on two nodes at once, and a job that ended before the stop
+does not run again. Before the next node, wait until `GET /cluster` on the restarted one
+shows it as `FOLLOWER` with the leader's `appliedIndex`. Restarting the followers first and
+the leaders last moves each project's leadership only once.
 
 ## Performance
 

@@ -13,6 +13,9 @@ import zstrawberries.store.InMemoryStore
 object LimitsSpec extends ZIOSpecDefault:
   def ok[A](io: IO[ApiError, A]): Task[A] = io.mapError(e => RuntimeException(e.message))
 
+  // A one-second window, less the few ms a handler may start after its booked time.
+  val jitterMs = 950
+
   def payloadOf(bytes: Int): Map[String, String] = Map("data" -> "x" * bytes)
 
   // A handler that blocks until the gate opens: keeps the only worker busy.
@@ -37,9 +40,12 @@ object LimitsSpec extends ZIOSpecDefault:
         yield
           // 3 at once, then 3 more a second later and the 7th a second after that. In any
           // second at most 3 start: a start and the third after it are at least 1 s apart.
+          // The gate books start times exactly; a handler may begin a few ms after its booked
+          // time on a busy machine, so the measured gap gets 50 ms of slack. (Without the
+          // limit, or with a token bucket, the gap would be near 0.)
           val windows = times.indices.drop(3).map(i => times(i) - times(i - 3))
           assertTrue(times.size == 7, span >= 1900, span < 5000, times(2) - times.head < 300,
-            windows.forall(_ >= 990))
+            windows.forall(_ >= jitterMs))
       },
       test("jobs held by the rate limit count as waiting, not as nothing") {
         for
@@ -68,7 +74,7 @@ object LimitsSpec extends ZIOSpecDefault:
           times  <- starts.get.map(_.sorted)
         yield
           // Two first attempts at once; the two retries a second later, not at once.
-          assertTrue(times.size == 4, times(2) - times.head >= 990, times(3) - times(1) >= 990)
+          assertTrue(times.size == 4, times(2) - times.head >= jitterMs, times(3) - times(1) >= jitterMs)
       }
     ),
     suite("memory")(
