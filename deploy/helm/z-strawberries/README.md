@@ -151,8 +151,8 @@ escalation, the `RuntimeDefault` seccomp profile, and no service account token. 
 makes the volume writable for that user.
 
 The repository's Dockerfile does not set a user, so the image itself would run as root; the
-chart's `securityContext` overrides that. With the 0.10.0 image, an existing volume written
-by root gets its group changed by `fsGroup` on the first start (`fsGroupChangePolicy:
+chart's `securityContext` overrides that. An existing volume first written by a container
+running as root gets its group changed by `fsGroup` on the first start (`fsGroupChangePolicy:
 OnRootMismatch`).
 
 The Raft port (9090) has no authentication or encryption: add a NetworkPolicy that only lets
