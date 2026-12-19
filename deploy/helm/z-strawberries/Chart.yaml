@@ -4,8 +4,8 @@ description: >-
   A background job server for Scala 3 and ZIO, where a running job can be stopped and its side
   effects undone. Single-server mode, or a 3 or 5 node Raft cluster as a StatefulSet.
 type: application
-version: 0.1.0
-appVersion: "0.10.0"
+version: 0.2.0
+appVersion: "0.12.0"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/paymaan73/z-strawberries
 icon: https://raw.githubusercontent.com/paymaan73/z-strawberries/main/branding/icon-256.png

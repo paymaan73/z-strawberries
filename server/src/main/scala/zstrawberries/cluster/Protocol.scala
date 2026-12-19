@@ -22,8 +22,8 @@ object Protocol:
     * 4: 0.11.0: unique jobs (the UniqueScope enum on a job) and the Stuck and Killed timeline
     *    events in project logs.
     * 5: 0.11.0: AlertChanged (alert rules, channels and incidents) in project logs.
-    * 6: Security (API keys, SSO users, settings, the audit log) in the meta group.
-    * 7: encrypted batches and snapshot lines ("enc1:...", docs/encryption.md). */
+    * 6: 0.12.0: Security (API keys, SSO users, settings, the audit log) in the meta group.
+    * 7: 0.12.0: encrypted batches and snapshot lines ("enc1:...", docs/encryption.md). */
   val version: Int = 7
 
   /** The version that brought the lease release marker (graceful handover). */
