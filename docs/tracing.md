@@ -54,6 +54,8 @@ POST /jobs                              SERVER    (the HTTP request)
         http POST https://mail/send     CLIENT
       revert                                      (a stopped or cancelled job's undo)
         undo http POST https://mail/send
+      killed                                      (a force kill: zs.kill.code)
+    stuck                                         (marked stuck: from its last activity)
 ```
 
 | Span | Attributes |
@@ -64,6 +66,8 @@ POST /jobs                              SERVER    (the HTTP request)
 | `attempt N` | `zs.attempt`; an error when that attempt failed |
 | `step <name>` | `zs.step.skipped` |
 | `<kind> <name>` (side effects) | `zs.side_effect.kind`, `zs.side_effect.seq` |
+| `killed` | `zs.kill.code` (`killed`, `timeout`, `runtime_limit`); the `job` span also gets `zs.killed` and ends as an error |
+| `stuck` | `zs.job.id`, `zs.idle.seconds`; from the job's last activity to the moment it was marked stuck, under its enqueue span (the stuck check runs outside the job) |
 
 The `job` span starts when the job could start (its run time, or when it was enqueued) so its
 length is what the job took from the user's point of view, waiting included. A job that

@@ -142,7 +142,7 @@ settings:
 | `ZSTRAWBERRIES_SLACK_BOT_TOKEN` | none | `xoxb-...`, to answer mentions and direct messages |
 | `ZSTRAWBERRIES_SLACK_PROJECT` | `default` | The project commands and questions are about when none is named |
 | `ZSTRAWBERRIES_SLACK_CHANNELS` | none | Channel to project, like `C0123ABCD=shop,C0456EFGH=billing` |
-| `ZSTRAWBERRIES_SLACK_WRITE_USERS` | everyone | Slack user ids (comma separated) who may confirm changes |
+| `ZSTRAWBERRIES_SLACK_WRITE_USERS` | everyone; nobody with access control on | Slack user ids (comma separated) who may confirm changes and acknowledge incidents. With API keys or SSO on ([security.md](security.md)) an empty list lets nobody change anything from Slack |
 | `ZSTRAWBERRIES_AI_WRITE` | `off` | `on` allows changes from Slack (and from the assistant), each with Confirm |
 | `ZSTRAWBERRIES_PUBLIC_URL` | the server's address | The dashboard's address in links |
 | `ZSTRAWBERRIES_SLACK_API_URL` | `https://slack.com/api` | Only for tests against a fake Slack |
@@ -156,3 +156,6 @@ settings:
   leader like every other API call.
 - The bot token, the signing secret and webhook URLs are never logged; failed calls to Slack
   are logged with them masked.
+- With access control on, every change made from Slack (and every refused one) is in the
+  audit log with the Slack user as actor (`slack:U012AB3CD`) and an action like
+  `slack.retry_job`; see [security.md](security.md).

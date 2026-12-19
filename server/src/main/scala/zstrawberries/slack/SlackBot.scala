@@ -22,7 +22,8 @@ final case class SlackReply(text: String, blocks: List[Json.Obj] = Nil, inChanne
       "text" -> Json.Str(SlackText.cut(text))) ++
       Option.when(blocks.nonEmpty)("blocks" -> Json.Arr(blocks*))).toSeq*)
 
-final class SlackBot(config: SlackConfig, ai: AiParts, api: SlackApi):
+final class SlackBot(config: SlackConfig, ai: AiParts, api: SlackApi,
+    audit: SlackAudit = SlackAudit.none):
   import SlackBot.*
 
   val usage: String =
@@ -135,7 +136,9 @@ final class SlackBot(config: SlackConfig, ai: AiParts, api: SlackApi):
     }.catchAll(e => ZIO.succeed(SlackReply(s"Could not read the incidents: $e")))
 
   private def ack(project: String, id: String, user: String): URIO[Client, String] =
-    (for
+    if !config.mayWrite(user) then
+      audit.record(user, "alerts.ack", id, project, "denied", notAllowed).as(notAllowed)
+    else (for
       full <- if id.length >= 36 then ZIO.succeed(id)
               else ai.system.get[List[Incident]](project, "/alerts/incidents?open=true")
                 .map(_.filter(_.id.startsWith(id))).flatMap {
@@ -146,8 +149,10 @@ final class SlackBot(config: SlackConfig, ai: AiParts, api: SlackApi):
       reply <- ai.system.project(project, Method.POST, s"/alerts/incidents/$full/ack",
                  Some(AckRequest(Some(s"<@$user> in Slack")).toJson))
       i     <- ai.system.decode[Incident](reply)
+      _     <- audit.record(user, "alerts.ack", full, project, "ok", i.title)
     yield s"Acknowledged by <@$user>: ${Messages.escape(i.title)}")
-      .catchAll(e => ZIO.succeed(s"Could not acknowledge: $e"))
+      .catchAll(e => audit.record(user, "alerts.ack", id, project, "error", e)
+        .as(s"Could not acknowledge: $e"))
 
   // ---- changes: offered with Confirm and Cancel ----
 
@@ -175,9 +180,26 @@ final class SlackBot(config: SlackConfig, ai: AiParts, api: SlackApi):
     if !ai.tools.write then
       Some("Changes from Slack are off. Set ZSTRAWBERRIES_AI_WRITE=on on the server to allow " +
         "them (each one still needs a Confirm).")
-    else if !config.mayWrite(user) then
-      Some("You may not make changes from Slack (ZSTRAWBERRIES_SLACK_WRITE_USERS).")
+    else if !config.mayWrite(user) then Some(notAllowed)
     else None
+
+  private def notAllowed: String =
+    if config.writeUsers.isEmpty then "Access control is on: changes from Slack need the " +
+      "Slack user ids that may make them in ZSTRAWBERRIES_SLACK_WRITE_USERS."
+    else "You may not make changes from Slack (ZSTRAWBERRIES_SLACK_WRITE_USERS)."
+
+  // The audit record of a change from Slack: denied, or ok/error from its outcome.
+  private def audited(user: String, action: String, target: String, project: String)(
+      run: ZIO[Client, String, String]): URIO[Client, String] =
+    run.foldZIO(
+      e =>
+        val why = e.stripPrefix(deniedMark)
+        audit.record(user, action, target, project,
+          if e.startsWith(deniedMark) then "denied" else "error", why).as(s"Not done: $why"),
+      t => audit.record(user, action, target, project,
+        if t.startsWith("Not done") then "error" else "ok", t.take(300)).as(t))
+
+  private val deniedMark = "denied: "
 
   // ---- questions ----
 
@@ -221,20 +243,20 @@ final class SlackBot(config: SlackConfig, ai: AiParts, api: SlackApi):
     id match
       case "zs_cancel" => say("Cancelled.", replace = true)
       case "zs_confirm" =>
-        (for
+        val tool    = ref.flatMap(string(_, "tool")).getOrElse("")
+        val project = ref.flatMap(string(_, "project")).getOrElse(config.project)
+        audited(user, tool, ref.flatMap(string(_, "input")).getOrElse(""), project)(for
           v       <- ZIO.fromOption(ref).orElseFail("the button lost its action")
-          tool    <- ZIO.fromOption(string(v, "tool")).orElseFail("no tool")
+          _       <- ZIO.fromOption(string(v, "tool")).orElseFail("no tool")
           input   <- ZIO.fromOption(string(v, "input").flatMap(_.fromJson[Json.Obj].toOption))
                        .orElseFail("no input")
-          project  = string(v, "project").getOrElse(config.project)
-          _       <- ZIO.foreachDiscard(writeProblem(user))(ZIO.fail(_))
+          _       <- ZIO.foreachDiscard(writeProblem(user))(p => ZIO.fail(deniedMark + p))
           _       <- ZIO.when(!ToolSpecs.write.exists(_.name == tool))(
                        ZIO.fail(s"$tool is no change"))
           _       <- ZIO.logInfo(
                        s"slack: <$user> confirmed ${ai.tools.describe(tool, input, project)}")
           out     <- ai.tools.call(tool, input, project)
         yield done(out, user))
-          .catchAll(e => ZIO.succeed(s"Not done: $e"))
           .flatMap(t => say(t, replace = true, inChannel = true))
       case "zs_ack" =>
         (refOf("p"), refOf("i")) match
@@ -244,7 +266,8 @@ final class SlackBot(config: SlackConfig, ai: AiParts, api: SlackApi):
         (refOf("p"), refOf("i")) match
           case (Some(p), Some(i)) =>
             writeProblem(user) match
-              case Some(problem) => say(problem)
+              case Some(problem) =>
+                audit.record(user, id.stripPrefix("zs_"), i, p, "denied", problem) *> say(problem)
               case None => incidentAction(id, p, i, user).flatMap(say(_, inChannel = true))
           case _ => say("The button lost its incident.")
       case _ => ZIO.unit // "Open in dashboard" and others: Slack opens the link itself
@@ -266,9 +289,9 @@ final class SlackBot(config: SlackConfig, ai: AiParts, api: SlackApi):
       // Never a retry of every failed job of the project: the incident must name a queue.
       if !l.contains("queue") then ZIO.succeed("This incident names no queue.")
       else
-        ZIO.logInfo(s"slack: <$user> confirmed ${ai.tools.describe(tool, input, project)}") *>
-          ai.tools.call(tool, input, project).map(out =>
-            done(out, user))
+        audited(user, tool, s"incident $incident: ${input.toJson}", project)(
+          ZIO.logInfo(s"slack: <$user> confirmed ${ai.tools.describe(tool, input, project)}") *>
+            ai.tools.call(tool, input, project).map(out => done(out, user)))
     }.catchAll(e => ZIO.succeed(s"Not done: $e"))
 
 object SlackBot:

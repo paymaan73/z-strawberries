@@ -2,7 +2,9 @@
 // state.json (a snapshot) and changes.log (one JSON line per change since, audit records with
 // their hashes as written). On start the snapshot is read, every line after it applied, and
 // the audit chain checked: a changed record is reported (GET /audit/verify, the server log),
-// never silently repaired. A cluster keeps it in the meta Raft group (ClusterSecurity).
+// never silently repaired. With encryption at rest on, every line and the snapshot are
+// written encrypted like the job log (docs/encryption.md); plain ones stay readable. A cluster
+// keeps it in the meta Raft group (ClusterSecurity).
 package zstrawberries.security
 
 import java.nio.channels.FileChannel
@@ -11,6 +13,7 @@ import java.nio.file.{Files, Path, Paths, StandardCopyOption, StandardOpenOption
 import zio.*
 import zio.json.*
 import zstrawberries.model.{ApiError, AuditRecord}
+import zstrawberries.store.{LineCipher, OpenError}
 
 trait SecurityStore:
   /** The state as this node knows it now. */
@@ -28,7 +31,7 @@ enum SecurityLine derives JsonCodec:
   case Audited(record: AuditRecord)
 
 final class FileSecurityStore private (dir: Path, ref: Ref[SecurityState], lock: Semaphore,
-    lines: Ref[Int], compactAfter: Int) extends SecurityStore:
+    lines: Ref[Int], compactAfter: Int, cipher: LineCipher) extends SecurityStore:
   import FileSecurityStore.*
 
   def state: UIO[SecurityState] = ref.get
@@ -52,7 +55,8 @@ final class FileSecurityStore private (dir: Path, ref: Ref[SecurityState], lock:
   // Appends the lines (and forces them to disk) before the new state is shown.
   private def write(next: List[SecurityLine])(update: SecurityState => SecurityState): Task[Unit] =
     for
-      _ <- ZIO.attemptBlocking(append(dir.resolve(changesFile), next.map(_.toJson)))
+      _ <- ZIO.attemptBlocking(append(dir.resolve(changesFile),
+             next.map(l => cipher.seal(l.toJson))))
       s <- ref.updateAndGet(update)
       n <- lines.updateAndGet(_ + next.size)
       _ <- ZIO.when(n >= compactAfter)(compact(s))
@@ -62,7 +66,7 @@ final class FileSecurityStore private (dir: Path, ref: Ref[SecurityState], lock:
   private def compact(s: SecurityState): Task[Unit] =
     ZIO.attemptBlocking {
       val tmp = dir.resolve(s"$stateFile.tmp")
-      Files.writeString(tmp, s.toJson, UTF_8)
+      Files.writeString(tmp, cipher.seal(s.toJson), UTF_8)
       force(tmp)
       Files.move(tmp, dir.resolve(stateFile), StandardCopyOption.ATOMIC_MOVE,
         StandardCopyOption.REPLACE_EXISTING)
@@ -73,10 +77,11 @@ object FileSecurityStore:
   val stateFile   = "state.json"
   val changesFile = "changes.log"
 
-  def make(dataDir: String, compactAfter: Int = 5000): Task[FileSecurityStore] =
+  def make(dataDir: String, compactAfter: Int = 5000, cipher: LineCipher = LineCipher.off)
+      : Task[FileSecurityStore] =
     for
       dir   <- ZIO.attemptBlocking(Files.createDirectories(Paths.get(dataDir, "security")))
-      read  <- ZIO.attemptBlocking(load(dir))
+      read  <- ZIO.attemptBlocking(load(dir, cipher))
       (s, n, cut) = read
       _     <- ZIO.when(cut)(ZIO.attemptBlocking(dropLastLine(dir.resolve(changesFile))) *>
                  ZIO.logWarning("security store: dropped a cut last line (a crash while writing)"))
@@ -85,15 +90,23 @@ object FileSecurityStore:
       ref   <- Ref.make(s)
       lock  <- Semaphore.make(1)
       lines <- Ref.make(n)
-    yield FileSecurityStore(dir, ref, lock, lines, compactAfter)
+    yield FileSecurityStore(dir, ref, lock, lines, compactAfter, cipher)
 
   /** The state on disk, the number of lines after the snapshot, and whether the last line
     * was cut. */
-  def load(dir: Path): (SecurityState, Int, Boolean) =
+  def load(dir: Path, cipher: LineCipher = LineCipher.off): (SecurityState, Int, Boolean) =
     val snap = dir.resolve(stateFile)
+    // A missing key stops the start, as for the job log: nothing is skipped silently.
+    def opened(text: String, where: String): Either[OpenError, String] =
+      cipher.open(text.trim) match
+        case Left(e @ OpenError.UnknownKey(_)) =>
+          throw IllegalStateException(s"$where: ${e.message}")
+        case other => other
     val base =
       if !Files.exists(snap) then SecurityState.empty
-      else Files.readString(snap, UTF_8).fromJson[SecurityState] match
+      else opened(Files.readString(snap, UTF_8), snap.toString)
+        .fold(e => throw IllegalStateException(s"$snap: ${e.message}"), identity)
+        .fromJson[SecurityState] match
         case Right(s) => s.copy(problem = s.verify.problem)
         case Left(e)  => throw IllegalStateException(s"$snap is not readable: $e")
     val file = dir.resolve(changesFile)
@@ -101,15 +114,18 @@ object FileSecurityStore:
       if Files.exists(file) then Files.readAllLines(file, UTF_8).toArray.toList.map(_.toString)
       else Nil
     val kept = text.filter(_.trim.nonEmpty)
+    def read(line: String, i: Int): Either[String, SecurityLine] =
+      opened(line, s"${file.getFileName} line ${i + 1}").left.map(_.message)
+        .flatMap(_.fromJson[SecurityLine])
     val state = kept.zipWithIndex.foldLeft(base) { case (s, (line, i)) =>
-      line.fromJson[SecurityLine] match
+      read(line, i) match
         case Right(SecurityLine.Changed(c)) => SecurityState.applyChange(s, c)
         case Right(SecurityLine.Audited(r)) => SecurityState.restore(s, r)
         // A crash while writing can leave a cut last line; anything else is a changed file.
         case Left(_) if i == kept.size - 1  => s
         case Left(e) => s.copy(problem = s.problem.orElse(Some(s"line ${i + 1} is unreadable: $e")))
     }
-    val cut = kept.lastOption.exists(_.fromJson[SecurityLine].isLeft)
+    val cut = kept.nonEmpty && read(kept.last, kept.size - 1).isLeft
     (state, if cut then kept.size - 1 else kept.size, cut)
 
   // Rewritten aside and moved in one step, so a crash leaves the old or the new file.

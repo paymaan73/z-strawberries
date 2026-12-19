@@ -41,7 +41,8 @@ object StuckWatch:
                                   mark(recorder, tools, r.job.id,
                                     s"no activity for ${idle / 1000} s (its limit is " +
                                       s"${limit.get} s): no timeline line and no heartbeat. " +
-                                      "It still runs; stop or kill it if it hangs")
+                                      "It still runs; stop or kill it if it hangs") *>
+                                  traced(tools, r.job, last, now)
                               case (false, Some(at)) =>
                                 r.stuckSince.set(None) *>
                                   recorder.note(r.job.id, EventKind.Log,
@@ -53,6 +54,15 @@ object StuckWatch:
       _     <- ZIO.foreachDiscard(queues.configs.map(_.name))(q =>
                  JobMetrics.gauge(JobMetrics.stuck, labels, q, byQueue.getOrElse(q, 0).toDouble))
     yield ()
+
+  // Tracing: a "stuck" span in the job's trace (under its enqueue span), from its last
+  // activity to the moment it was marked, so a trace view shows where it went quiet.
+  private def traced(tools: Tools, job: Job, from: Long, to: Long): UIO[Unit] =
+    val t = tools.telemetry
+    ZIO.when(t.enabled)(t.span("stuck",
+      parent = job.trace.flatMap(zstrawberries.telemetry.Telemetry.parse),
+      attributes = zstrawberries.telemetry.Telemetry.attrs("zs.job.id" -> job.id,
+        "zs.idle.seconds" -> (to - from) / 1000), startAt = Some(from))(ZIO.unit)).unit
 
   // The Stuck kind is written once every cluster node knows it; before, a Log line.
   private def mark(recorder: Recorder, tools: Tools, id: String, text: String): UIO[Unit] =

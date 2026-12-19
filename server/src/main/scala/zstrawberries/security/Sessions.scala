@@ -88,7 +88,9 @@ object Sessions:
   /** The secret from the configuration, or else one kept in <data dir>/security/session.key
     * (made on the first start, readable by this user only). A cluster needs the same secret
     * on every node, so there it must be configured. */
-  def secret(configured: Option[Array[Byte]], dataDir: String): Task[Array[Byte]] =
+  def secret(configured: Option[Array[Byte]], dataDir: String,
+      cipher: zstrawberries.store.LineCipher = zstrawberries.store.LineCipher.off)
+      : Task[Array[Byte]] =
     configured match
       case Some(s) => ZIO.succeed(s)
       case None =>
@@ -96,8 +98,11 @@ object Sessions:
           val file = Paths.get(dataDir, "security", "session.key")
           if !Files.exists(file) then
             Files.createDirectories(file.getParent)
-            Files.writeString(file, Crypto.randomToken(48))
+            // Encrypted with the active key when encryption at rest is on.
+            Files.writeString(file, cipher.seal(Crypto.randomToken(48)))
             try Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
             catch case _: UnsupportedOperationException => ()
-          Files.readString(file).trim.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+          cipher.open(Files.readString(file).trim)
+            .fold(e => throw IllegalStateException(s"$file: ${e.message}"), identity)
+            .trim.getBytes(java.nio.charset.StandardCharsets.UTF_8)
         }

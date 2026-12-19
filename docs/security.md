@@ -32,9 +32,9 @@ server itself.
 
 | Role | May |
 |---|---|
-| viewer | read everything it can see: jobs, queues, batches, topics, scripts, metrics, the cluster, `/events`, the assistant's status |
-| operator | what a viewer may, and run jobs: enqueue, bulk enqueue, retry, stop, interrupt, delete, reschedule and run now; pause and resume queues; publish to topics; races and flows; quiet and resume the server; drain and undrain cluster nodes; confirm the assistant's changes; MCP write tools |
-| admin | what an operator may, and manage: projects, script workers, topics and subscribers, migrations, backup download and restore, the console, the assistant's business context, API keys, SSO users, the audit settings and the audit log |
+| viewer | read everything it can see: jobs, queues, batches, topics, scripts, metrics, the cluster, `/events`, the assistant's status, alert rules, channels (secrets masked) and incidents, the off-site backup status |
+| operator | what a viewer may, and run jobs: enqueue, bulk enqueue, retry, stop, interrupt, force kill, delete, reschedule and run now; pause and resume queues; publish to topics; races and flows; quiet and resume the server; drain and undrain cluster nodes; acknowledge alert incidents; back up now (`POST /backups`); confirm the assistant's changes; MCP write tools |
+| admin | what an operator may, and manage: projects, script workers, topics and subscribers, migrations, backup download and restore, alert rules and channels (they hold webhook URLs, tokens and SMTP passwords; sending a test message too), the console, the assistant's business context, API keys, SSO users, the audit settings and the audit log |
 
 A grant is a role in the whole organization, or in one project (`operator:shop`). A
 principal can have several grants; in each project it has its highest one. Some things
@@ -52,6 +52,18 @@ The console (`POST /console`, the dashboard's Console page) runs commands with t
 server's own key, so it needs an admin. `POST /mcp` needs an organization viewer; a
 `tools/call` of a write tool (retry, stop, cancel, quiet, pause, resume) needs an
 organization operator.
+
+The Slack app's routes (`/slack/commands`, `/slack/events`, `/slack/interactions`) are the
+only public routes that act on jobs. Slack can not send an API key, so they are in the table
+with their own kind, `Signed`: no key, but every request must carry a valid Slack signature
+(`ZSTRAWBERRIES_SLACK_SIGNING_SECRET`), and the server refuses to start if a public route of
+that kind has no entry. What a Slack user may change is decided by the Slack settings:
+`ZSTRAWBERRIES_AI_WRITE=on` and `ZSTRAWBERRIES_SLACK_WRITE_USERS` (Slack user ids). With
+access control on, an empty `ZSTRAWBERRIES_SLACK_WRITE_USERS` means nobody may change
+anything from Slack (without access control it means everybody, as before); acknowledging
+an incident from Slack needs the list too. Every change made from Slack, and every refused
+one, is in the audit log with the Slack user as actor (`slack:U012AB3CD`, kind `slack`) and
+an action such as `slack.retry_job`, `slack.pause_queue` or `slack.alerts.ack`.
 
 `GET /auth/me` tells a caller who it is: name, kind (`key`, `env-key`, `user`), grants and
 organization role.
@@ -199,7 +211,8 @@ target (job id, queue, key id, email), in which project, the result (`ok`, `deni
 `error`) and HTTP status, the client's address, the time, the node and the request id
 (`X-Request-Id`, kept from the request or made up, and sent back in every answer). Refused
 changes (`401`, `403`) are recorded too, as are SSO logins, failed logins and sign-outs.
-Key tokens, session cookies and request bodies are never recorded.
+Changes made from the Slack app are recorded by the app itself (see Roles). Key tokens,
+session cookies and request bodies are never recorded.
 
 Reads are not recorded unless `auditReads` is turned on (Admin page, `access settings
 --audit-reads on` or `PUT /auth/settings`). A backup download and an audit export are
@@ -252,6 +265,10 @@ the node that made them (they are lost if that node restarts before the upgrade 
   on whichever node the load balancer picks) and a server key; the server refuses to start
   without them.
 - A request a node forwards to another node is audited once, by the node that received it.
+- With encryption at rest on ([encryption.md](encryption.md)), these changes and the access
+  control part of the meta group's snapshots are encrypted once every node runs protocol
+  version 7. On a single server the files in `<data dir>/security` (`state.json`,
+  `changes.log`, `session.key`) are encrypted line by line, like the job log.
 
 ## Configuration
 

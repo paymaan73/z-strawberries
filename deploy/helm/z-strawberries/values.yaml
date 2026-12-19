@@ -95,6 +95,74 @@ otel:
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability:4317
     OTEL_EXPORTER_OTLP_PROTOCOL: grpc
 
+# The dashboard's address as people reach it: links in alert and Slack messages, and the
+# SSO redirect. Empty: http://localhost:<httpPort>.
+publicUrl: ""
+# Behind an Ingress or load balancer: take the client address for the audit log from
+# X-Forwarded-For.
+trustProxy: false
+
+# Alerts and notifications (docs/alerts.md). Rules and channels are made in the dashboard,
+# the API or the CLI; these are the server's settings.
+alerts:
+  enabled: true
+  everySeconds: 10
+  # Email channels need an SMTP server.
+  smtp:
+    host: ""
+    port: ""
+    # starttls, tls or off; empty decides by the port.
+    tls: ""
+    from: ""
+    user: ""
+    # A Secret of your own with the key "smtp-password", or the value below.
+    existingSecret: ""
+    password: ""
+
+# The Slack app (docs/slack.md): /zs commands, questions and alert buttons. Its routes are
+# public but every request must carry Slack's signature.
+slack:
+  enabled: false
+  # The project questions are about by default, and channel -> project ("C123=shop,C456=ops").
+  project: default
+  channels: ""
+  # Slack user ids that may confirm changes ("U123,U456"). With access control on (API keys
+  # or SSO) an empty list lets nobody change anything from Slack.
+  writeUsers: ""
+  # A Secret of your own with the keys "slack-signing-secret" and (optional)
+  # "slack-bot-token", or the values below.
+  existingSecret: ""
+  signingSecret: ""
+  botToken: ""
+
+# Single sign-on for the dashboard with OpenID Connect, and the roles it gives
+# (docs/security.md). Named API keys and roles are managed in the app (Admin page).
+sso:
+  enabled: false
+  issuer: ""
+  clientId: ""
+  # The sign-in button's name, e.g. Okta.
+  name: ""
+  scopes: ""
+  # WHO=ROLE[:PROJECT] entries, e.g. "@example.com=viewer; group:ops=operator".
+  roles: ""
+  emailClaim: ""
+  groupsClaim: ""
+  # Empty: <publicUrl>/auth/callback.
+  redirectUrl: ""
+  sessionHours: ""
+  # A Secret of your own with the keys "sso-client-secret" and "session-secret" (32+
+  # characters; the same for every node, required in cluster mode), or the values below.
+  existingSecret: ""
+  clientSecret: ""
+  sessionSecret: ""
+
+# The assistant and MCP server (docs/ai.md). Write tools need writeMode and an operator role.
+assistant:
+  writeMode: false
+  # A Secret of your own with the key "ANTHROPIC_API_KEY" (optional: MCP works without it).
+  existingSecret: ""
+
 # Extra environment variables (list of EnvVar) and sources.
 env: []
 envFrom: []

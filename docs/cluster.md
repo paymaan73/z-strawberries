@@ -199,7 +199,9 @@ answer. Give every node its own persistent volume.
   409 and the `Stuck` and `Killed` timeline events are written as `Log` lines; until cluster
   version 5 (0.11.0), changing alert rules, channels or incidents answers 409; until every
   node reaches cluster version 6 (0.12.0), creating API keys or SSO users answers 409 and
-  audit records wait in memory, see [security.md](security.md#in-a-cluster)). A node older than the cluster version refuses to start. A node that
+  audit records wait in memory, see [security.md](security.md#in-a-cluster); until cluster
+  version 7 (0.12.0), Raft changes and snapshots are written plain even with encryption at
+  rest on, see [encryption.md](encryption.md#cluster)). A node older than the cluster version refuses to start. A node that
   meets a change it can not read skips only that change, logs a warning and counts it in
   `unreadableEntries`.
 - **Changing the member list** (adding or replacing nodes) needs a restart of all nodes with

@@ -92,6 +92,29 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 {{- end -}}
 
+{{- define "zs.smtpSecret" -}}
+{{- $v := .Values.alerts.smtp -}}
+{{- if $v.existingSecret -}}{{ $v.existingSecret }}
+{{- else if $v.password -}}{{ include "zs.secretName" . }}
+{{- end -}}
+{{- end -}}
+
+{{- define "zs.slackSecret" -}}
+{{- $v := .Values.slack -}}
+{{- if not $v.enabled -}}
+{{- else if $v.existingSecret -}}{{ $v.existingSecret }}
+{{- else if $v.signingSecret -}}{{ include "zs.secretName" . }}
+{{- end -}}
+{{- end -}}
+
+{{- define "zs.ssoSecret" -}}
+{{- $v := .Values.sso -}}
+{{- if not $v.enabled -}}
+{{- else if $v.existingSecret -}}{{ $v.existingSecret }}
+{{- else if or $v.clientSecret $v.sessionSecret -}}{{ include "zs.secretName" . }}
+{{- end -}}
+{{- end -}}
+
 {{/* "true" when some secret is given inline, so the chart makes its own Secret. */}}
 {{- define "zs.ownSecret" -}}
 {{- $api := and (not .Values.apiKeys.existingSecret) .Values.apiKeys.keys -}}
@@ -99,7 +122,12 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $encInline := and $enc.enabled (not $enc.existingSecret) $enc.keys -}}
 {{- $creds := .Values.backups.credentials -}}
 {{- $s3 := and .Values.backups.enabled (not $creds.existingSecret) $creds.accessKeyId -}}
-{{- if or $api $encInline $s3 -}}true{{- end -}}
+{{- $smtp := and (not .Values.alerts.smtp.existingSecret) .Values.alerts.smtp.password -}}
+{{- $sl := .Values.slack -}}
+{{- $slack := and $sl.enabled (not $sl.existingSecret) $sl.signingSecret -}}
+{{- $so := .Values.sso -}}
+{{- $sso := and $so.enabled (not $so.existingSecret) (or $so.clientSecret $so.sessionSecret) -}}
+{{- if or $api $encInline $s3 $smtp $slack $sso -}}true{{- end -}}
 {{- end -}}
 
 {{/* Grace period: the shutdown timeout plus room; a cluster node may first drain (preStop)

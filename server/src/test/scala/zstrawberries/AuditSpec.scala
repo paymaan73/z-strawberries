@@ -165,6 +165,47 @@ object AuditSpec extends ZIOSpecDefault:
       yield assertTrue(snap, again == before, again.verify.ok, again.audit.size == 7,
         ApiKeys.check(again, t, 2L).isDefined, again.settings.auditReads)
     },
+    test("with encryption at rest the security files are encrypted, and read back") {
+      import EncryptionSpec.{on1, only2}
+      for
+        dir    <- tempDir
+        store  <- FileSecurityStore.make(dir.toString, compactAfter = 3, cipher = on1)
+        (k, t)  = ApiKeys.create(NewApiKey("ci-secret-name", List(Grant(Viewer))), "test", 1L)
+        _      <- store.change(SecurityChange.KeyPut(k))
+        _      <- store.audit(Chunk.fromIterable((1 to 4).map(record(_))))
+        before <- store.state
+        sec     = dir.resolve("security")
+        texts   = List("state.json", "changes.log").map(f => Files.readString(sec.resolve(f)))
+        again  <- FileSecurityStore.make(dir.toString, cipher = on1).flatMap(_.state)
+        noKey  <- FileSecurityStore.make(dir.toString, cipher = only2).either
+        plain  <- FileSecurityStore.make(dir.toString).either
+        key    <- Sessions.secret(None, dir.toString, on1)
+        keyTxt  = Files.readString(sec.resolve("session.key"))
+        key2   <- Sessions.secret(None, dir.toString, on1)
+      yield assertTrue(
+        texts.forall(_.linesIterator.filter(_.nonEmpty).forall(_.startsWith("enc1:k1:"))),
+        texts.exists(_.nonEmpty), !texts.exists(_.contains("ci-secret-name")),
+        !texts.exists(_.contains("actor1")), again == before,
+        ApiKeys.check(again, t, 2L).isDefined,
+        noKey.left.exists(_.getMessage.contains("'k1'")), plain.isLeft,
+        keyTxt.startsWith("enc1:k1:"), key.sameElements(key2), key.length > 32)
+    },
+    test("in a cluster's meta snapshot the access control part is encrypted when on") {
+      import EncryptionSpec.on1
+      val (k, _) = ApiKeys.create(NewApiKey("ci-secret-name", List(Grant(Viewer))), "test", 1L)
+      val state  = SecurityState.applyChange(SecurityState.empty, SecurityChange.KeyPut(k))
+      val saved  = zstrawberries.engine.Projects.Saved(Nil, clusterVersion = 7)
+      val C      = zstrawberries.cluster.ClusterSecurity
+      val sealedText = C.snapshot(saved, state, Some(on1.seal))
+      val plainText  = C.snapshot(saved, state)
+      val warned     = scala.collection.mutable.ListBuffer.empty[String]
+      assertTrue(!sealedText.contains("ci-secret-name"), sealedText.contains("enc1:k1:"),
+        sealedText.fromJson[zstrawberries.engine.Projects.Saved].exists(_.clusterVersion == 7),
+        C.fromSnapshot(sealedText, on1).keys == state.keys,
+        C.fromSnapshot(plainText, on1).keys == state.keys,
+        C.fromSnapshot(sealedText, warn = warned += _) == SecurityState.empty,
+        warned.exists(_.contains("'k1'")))
+    },
     test("a cut last line (a crash while writing) is ignored") {
       for
         dir   <- tempDir

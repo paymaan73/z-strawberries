@@ -3,6 +3,21 @@
 {{- $apiSecret := include "zs.apiKeysSecret" . -}}
 {{- $encSecret := include "zs.encryptionSecret" . -}}
 {{- $s3Secret := include "zs.s3Secret" . -}}
+{{- $smtpSecret := include "zs.smtpSecret" . -}}
+{{- $slackSecret := include "zs.slackSecret" . -}}
+{{- $ssoSecret := include "zs.ssoSecret" . -}}
+{{- if and .Values.slack.enabled (not $slackSecret) }}
+{{- fail "slack.enabled needs slack.signingSecret or slack.existingSecret" }}
+{{- end }}
+{{- if and .Values.sso.enabled (not .Values.sso.issuer) }}
+{{- fail "sso.enabled needs sso.issuer and sso.clientId" }}
+{{- end }}
+{{- if and .Values.sso.enabled $cluster (not $apiSecret) }}
+{{- fail "sso in cluster mode needs apiKeys too: the nodes call each other with one" }}
+{{- end }}
+{{- if and .Values.sso.enabled $cluster (not $ssoSecret) }}
+{{- fail "sso in cluster mode needs sso.sessionSecret (or sso.existingSecret): the same on every node" }}
+{{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -140,6 +155,97 @@ spec:
                 secretKeyRef:
                   name: {{ $s3Secret }}
                   key: AWS_SESSION_TOKEN
+                  optional: true
+            {{- end }}
+            {{- with .Values.publicUrl }}
+            - name: ZSTRAWBERRIES_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.trustProxy }}
+            - name: ZSTRAWBERRIES_TRUST_PROXY
+              value: "on"
+            {{- end }}
+            - name: ZSTRAWBERRIES_ALERTS
+              value: {{ ternary "on" "off" .Values.alerts.enabled | quote }}
+            - name: ZSTRAWBERRIES_ALERTS_EVERY_SECONDS
+              value: {{ .Values.alerts.everySeconds | quote }}
+            {{- with .Values.alerts.smtp }}
+            {{- if .host }}
+            - name: ZSTRAWBERRIES_SMTP_HOST
+              value: {{ .host | quote }}
+            {{- range $k, $v := dict "PORT" .port "TLS" .tls "FROM" .from "USER" .user }}
+            {{- if $v }}
+            - name: ZSTRAWBERRIES_SMTP_{{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $smtpSecret }}
+            - name: ZSTRAWBERRIES_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $smtpSecret }}
+                  key: smtp-password
+                  optional: true
+            {{- end }}
+            {{- if .Values.slack.enabled }}
+            - name: ZSTRAWBERRIES_SLACK_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $slackSecret }}
+                  key: slack-signing-secret
+            - name: ZSTRAWBERRIES_SLACK_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $slackSecret }}
+                  key: slack-bot-token
+                  optional: true
+            {{- range $k, $v := dict "PROJECT" .Values.slack.project "CHANNELS" .Values.slack.channels "WRITE_USERS" .Values.slack.writeUsers }}
+            {{- if $v }}
+            - name: ZSTRAWBERRIES_SLACK_{{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.sso.enabled }}
+            {{- with .Values.sso }}
+            {{- range $k, $v := dict "ISSUER" .issuer "CLIENT_ID" .clientId "NAME" .name "SCOPES" .scopes "ROLES" .roles "EMAIL_CLAIM" .emailClaim "GROUPS_CLAIM" .groupsClaim "REDIRECT_URL" .redirectUrl }}
+            {{- if $v }}
+            - name: ZSTRAWBERRIES_SSO_{{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .sessionHours }}
+            - name: ZSTRAWBERRIES_SESSION_HOURS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $ssoSecret }}
+            - name: ZSTRAWBERRIES_SSO_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $ssoSecret }}
+                  key: sso-client-secret
+                  optional: true
+            - name: ZSTRAWBERRIES_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $ssoSecret }}
+                  key: session-secret
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- if .Values.assistant.writeMode }}
+            - name: ZSTRAWBERRIES_AI_WRITE
+              value: "on"
+            {{- end }}
+            {{- with .Values.assistant.existingSecret }}
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: ANTHROPIC_API_KEY
                   optional: true
             {{- end }}
             {{- if .Values.otel.enabled }}

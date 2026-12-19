@@ -72,14 +72,28 @@ The main ones; every value is in [values.yaml](values.yaml) with a comment.
 | `backups.everyMinutes`, `.keep`, `.keepDays` | `60`, `24`, `0` | schedule and retention |
 | `backups.credentials.existingSecret` | | a Secret with `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and optionally `AWS_SESSION_TOKEN`) |
 | `otel.enabled`, `otel.env` | `false` | [OpenTelemetry](../../../docs/tracing.md) export and its `OTEL_*` variables |
+| `publicUrl` | | the dashboard's address as people reach it (alert and Slack links, the SSO redirect) |
+| `trustProxy` | `false` | take the audit log's client address from `X-Forwarded-For` (behind an Ingress) |
+| `alerts.enabled`, `.everySeconds` | `true`, `10` | [alerts](../../../docs/alerts.md); rules and channels are made in the app |
+| `alerts.smtp.host`, `.port`, `.tls`, `.from`, `.user` | | the SMTP server for email channels |
+| `alerts.smtp.existingSecret` / `.password` | | a Secret with key `smtp-password`, or the password inline |
+| `slack.enabled` | `false` | the [Slack app](../../../docs/slack.md) |
+| `slack.project`, `.channels`, `.writeUsers` | `default` | the default project, channel to project, who may confirm changes |
+| `slack.existingSecret` / `.signingSecret`, `.botToken` | | a Secret with keys `slack-signing-secret` and (optional) `slack-bot-token`, or inline values |
+| `sso.enabled` | `false` | [single sign-on](../../../docs/security.md) for the dashboard |
+| `sso.issuer`, `.clientId`, `.name`, `.scopes`, `.roles`, `.emailClaim`, `.groupsClaim`, `.redirectUrl`, `.sessionHours` | | the OpenID Connect provider and the role mapping (`ZSTRAWBERRIES_SSO_*`) |
+| `sso.existingSecret` / `.clientSecret`, `.sessionSecret` | | a Secret with keys `sso-client-secret` and `session-secret`, or inline values; cluster mode needs the session secret and `apiKeys` |
+| `assistant.writeMode` | `false` | lets the assistant, MCP and Slack offer changes (each still needs an operator, or a Slack write user, and a Confirm) |
+| `assistant.existingSecret` | | a Secret with key `ANTHROPIC_API_KEY` for the Ask page and Slack answers |
 | `serviceMonitor.enabled` | `false` | a Prometheus Operator ServiceMonitor for `/metrics` |
 | `ingress.enabled` | `false` | an Ingress for the dashboard and API |
 | `podDisruptionBudget.enabled` | `true` | cluster mode only |
 
 ### Secrets
 
-Inline values (`apiKeys.keys`, `encryption.keys`, `backups.credentials.accessKeyId`) go into a
-Secret the chart creates, and into the Helm release history. For production, create the
+Inline values (`apiKeys.keys`, `encryption.keys`, `backups.credentials.accessKeyId`,
+`alerts.smtp.password`, `slack.signingSecret`, `slack.botToken`, `sso.clientSecret`,
+`sso.sessionSecret`) go into a Secret the chart creates, and into the Helm release history. For production, create the
 Secrets yourself (or with sealed-secrets, External Secrets, Vault) and name them:
 
 ```bash
@@ -88,6 +102,10 @@ kubectl -n jobs create secret generic zs-encryption \
   --from-literal=keys="2026a:$(openssl rand -base64 32)"
 kubectl -n jobs create secret generic zs-s3 \
   --from-literal=AWS_ACCESS_KEY_ID=... --from-literal=AWS_SECRET_ACCESS_KEY=...
+kubectl -n jobs create secret generic zs-slack \
+  --from-literal=slack-signing-secret=... --from-literal=slack-bot-token=xoxb-...
+kubectl -n jobs create secret generic zs-sso \
+  --from-literal=sso-client-secret=... --from-literal=session-secret="$(openssl rand -hex 32)"
 ```
 
 ```yaml
@@ -102,6 +120,17 @@ backups:
   region: eu-central-1
   credentials:
     existingSecret: zs-s3
+publicUrl: https://jobs.example.com
+slack:
+  enabled: true
+  existingSecret: zs-slack
+  writeUsers: U012AB3CD
+sso:
+  enabled: true
+  issuer: https://login.example.com
+  clientId: z-strawberries
+  roles: "@example.com=viewer; group:ops=operator"
+  existingSecret: zs-sso
 ```
 
 API keys and encryption keys are mounted as files (`ZSTRAWBERRIES_API_KEYS_FILE`,

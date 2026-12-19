@@ -63,6 +63,17 @@ All notable changes to this project are documented here. The format follows
   or a command (a KMS or Vault hook); each line names its key, so keys rotate without
   rewriting data. Turning it on for an existing data directory keeps old lines readable. Off
   by default.
+- Access control covers the routes of alerts, force kill and off-site backups: reading alerts
+  and the backup status needs a viewer, acknowledging incidents, `POST /jobs/{id}/kill` and
+  `POST /backups` an operator, alert rules and channels an admin; all of them are audited.
+  The Slack routes are in the permission table as signature-checked public routes, and
+  changes made from Slack are audited with the Slack user as actor.
+- Encryption at rest also covers the access control state: `<data dir>/security` on a single
+  server, and the access control changes and snapshot part of the meta group in a cluster.
+- Traces show force kills (a `killed` span and `zs.killed` on the job span) and stuck jobs
+  (a `stuck` span).
+- The Helm chart takes the settings of alerts (SMTP), the Slack app, SSO and the assistant,
+  with their secrets from a Secret of yours or the chart's.
 
 ### Changed
 - The console (`POST /console`) needs an admin; MCP and the assistant need an organization
@@ -74,6 +85,9 @@ All notable changes to this project are documented here. The format follows
 - Cluster protocol version 7: encrypted Raft changes are written only once every node runs a
   version that reads them.
 - Job JSON has a new optional `trace` field, and `POST /jobs` a new optional `traceparent`.
+- With access control on, an empty `ZSTRAWBERRIES_SLACK_WRITE_USERS` lets nobody make
+  changes from Slack (before: everybody), and acknowledging an incident from Slack needs the
+  list too.
 
 ## [0.11.0] - 2026-12-16
 

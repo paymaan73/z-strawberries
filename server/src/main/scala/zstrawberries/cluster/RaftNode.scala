@@ -225,7 +225,7 @@ object ClusterServer:
       case r: RegistryMachine => r.current.clusterVersion
     }.getOrElse(0)
     slots.computeIfAbsent(id, gid =>
-      if gid == metaGroupId then Slot(RegistryMachine(), None)
+      if gid == metaGroupId then Slot(RegistryMachine(cipher), None)
       else
         val machine = JobStateMachine(keepFinished, cipher, () => version())
         val hub     = Unsafe.unsafe(implicit u => runtime.unsafe.run(Hub.sliding[TimelineEvent](4096)).getOrThrow())

@@ -17,7 +17,7 @@ import zstrawberries.examples.*
 import zstrawberries.backup.BackupSource
 import zstrawberries.model.{ClusterOverview, PausedQueue}
 import zstrawberries.security.{Security, SecurityConfig, SecurityStore, FileSecurityStore}
-import zstrawberries.slack.{SlackConfig, SlackRoutes}
+import zstrawberries.slack.{SlackAudit, SlackConfig, SlackRoutes}
 import zstrawberries.store.LogStore
 import zstrawberries.telemetry.HttpTracing
 
@@ -44,12 +44,12 @@ object Main extends ZIOAppDefault:
         AlertRoutes.routes(engine, alerting)))
 
   // Access control (docs/security.md): API keys, roles, SSO and the audit log.
-  private def security(store: SecurityStore, node: String, cluster: Boolean) =
+  private def security(store: SecurityStore, node: String, cluster: Boolean, ops: Ops) =
     for
       cfg    <- ZIO.fromEither(SecurityConfig.from(sys.env.get, config.apiKeys, config.port, node))
                   .mapError(IllegalArgumentException(_))
       client <- ZIO.service[Client]
-      sec    <- Security.make(cfg, store, client, config.dataDir, cluster)
+      sec    <- Security.make(cfg, store, client, config.dataDir, cluster, ops.cipher)
     yield sec
 
   private def names(projects: ProjectDirectory[?]): UIO[Set[String]] =
@@ -113,8 +113,8 @@ object Main extends ZIOAppDefault:
       stopping <- Ref.make(false)
       alerting <- ZIO.service[Alerting]
       _        <- org
-      sec      <- FileSecurityStore.make(config.dataDir)
-                    .flatMap(security(_, "single", cluster = false))
+      sec      <- FileSecurityStore.make(config.dataDir, cipher = ops.cipher)
+                    .flatMap(security(_, "single", cluster = false, ops))
       key       = sec.serverKey
       projects <- Projects.make(config.org, config.orgTitle, config.store.copy(cipher = ops.cipher),
                     setup.handlers, engine, projectRoutes(alerting, key))
@@ -127,7 +127,9 @@ object Main extends ZIOAppDefault:
       parts    <- AiSetup.parts(AiConfig.fromEnv, projects, node, key,
                     ContextStore.of(engine.store))
       ai        = AiSetup.routesOf(parts, ApiDocs.version)
-      slack    <- SlackRoutes.make(SlackConfig.fromEnv(config.baseUrl), parts)
+      slack    <- SlackRoutes.make(
+                    SlackConfig.fromEnv(config.baseUrl).copy(restricted = !sec.config.open),
+                    parts, SlackAudit.to(sec))
       locked    = HttpTracing.trace(ops.telemetry)(sec.protect(
                     ProjectRoutes.manage(projects) ++ LiveRoutes.metrics ++ node ++ ai ++
                       OffsiteRoutes.routes(offsite) ++ sec.routes(names(projects)) ++
@@ -151,7 +153,7 @@ object Main extends ZIOAppDefault:
       cluster  <- ZIO.fromEither(ClusterConfig.parse(nodeId, members)).mapError(IllegalArgumentException(_))
       server   <- ClusterServer.make(cluster, config.dataDir, config.keepFinished, ops.cipher)
       sec      <- ClusterSecurity.store(server)
-                    .flatMap(security(_, cluster.self.id, cluster = true))
+                    .flatMap(security(_, cluster.self.id, cluster = true, ops))
       key       = sec.serverKey
       tools    <- ZIO.service[Tools]
       alerting <- ZIO.service[Alerting]
@@ -191,7 +193,9 @@ object Main extends ZIOAppDefault:
       parts    <- AiSetup.parts(AiConfig.fromEnv, projects, node, key,
                     ClusterContext.store(projects, client, key))
       ai        = AiSetup.routesOf(parts, ApiDocs.version)
-      slack    <- SlackRoutes.make(SlackConfig.fromEnv(config.baseUrl), parts)
+      slack    <- SlackRoutes.make(
+                    SlackConfig.fromEnv(config.baseUrl).copy(restricted = !sec.config.open),
+                    parts, SlackAudit.to(sec))
       locked    = HttpTracing.trace(ops.telemetry)(sec.protect(
                     ClusterRoutes.manage(projects) ++ node ++ overview ++
                       ClusterRoutes.drain(projects, control) ++ LiveRoutes.metrics ++ ai ++
