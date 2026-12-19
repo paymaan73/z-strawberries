@@ -11,11 +11,12 @@
 const env = typeof process !== "undefined" ? process.env : {};
 
 export class ZsError extends Error {
-  constructor(status, message) {
+  constructor(status, message, jobId) {
     super(`HTTP ${status}: ${message}`);
     this.name = "ZsError";
     this.status = status;
     this.serverMessage = message;
+    this.jobId = jobId; // a 409 for a unique key: the job that holds it
   }
 }
 export class Unauthorized extends ZsError {}
@@ -50,7 +51,10 @@ export class Client {
    * options: key, delaySeconds, runAt (a Date or epoch ms), runAtLocal ("2026-12-31 09:30"),
    * everySeconds, cron, timeZone ("Asia/Tehran"), idempotencyKey (the same key returns the
    * same job), retry (rules by error code, like
-   * [{ error: "card_declined", action: "Fail" }]).
+   * [{ error: "card_declined", action: "Fail" }]), priority (0 to 9, higher starts first),
+   * uniqueKey or unique ({ fields, scope: "Queued"|"Active"|"Window", windowSeconds,
+   * onConflict: "Reject"|"ReturnExisting" }): a taken key throws Conflict with `jobId`;
+   * maxRuntimeSeconds, stuckAfterSeconds.
    */
   enqueue(queue, handler, payload = {}, options = {}) {
     return this.#call("POST", "/jobs", request(queue, handler, payload, options));
@@ -77,6 +81,9 @@ export class Client {
 
   /** Interrupts a running job and keeps its side effects. */
   interrupt(id) { return this.#call("POST", `/jobs/${id}/interrupt`); }
+
+  /** Force kills a running job that does not respond: Failed (code killed), not run again. */
+  kill(id) { return this.#call("POST", `/jobs/${id}/kill`); }
 
   /** Deletes a job that is not running (a running one is a Conflict). */
   delete(id) { return this.#call("DELETE", `/jobs/${id}`); }
@@ -152,9 +159,11 @@ export class Client {
 async function failure(res) {
   const text = await res.text();
   let message = text;
-  try { message = JSON.parse(text).message ?? text; } catch { /* not JSON */ }
+  let jobId;
+  try { const answer = JSON.parse(text); message = answer.message ?? text; jobId = answer.jobId; }
+  catch { /* not JSON */ }
   const Kind = errors[res.status] ?? ZsError;
-  return new Kind(res.status, message);
+  return new Kind(res.status, message, jobId ?? undefined);
 }
 
 function query(params) {
@@ -176,6 +185,10 @@ function request(queue, handler, payload, options) {
   if (options.key != null) body.key = String(options.key);
   if (options.idempotencyKey != null) body.idempotencyKey = String(options.idempotencyKey);
   if (options.retry) body.retry = options.retry;
+  const extra = ["priority", "uniqueKey", "unique", "maxRuntimeSeconds", "stuckAfterSeconds"];
+  for (const name of extra) {
+    if (options[name] != null) body[name] = options[name];
+  }
   return { ...body, ...timingOf(options) };
 }
 

@@ -8,6 +8,8 @@ import zio.*
 import zstrawberries.model.*
 import zstrawberries.model.JobStatus.*
 import zstrawberries.store.JobStore
+import zstrawberries.telemetry.Telemetry
+import io.opentelemetry.api.trace.SpanKind
 
 final class JobTimedOut(seconds: Long) extends Exception(s"timed out after $seconds s")
 
@@ -29,14 +31,49 @@ final class Runner(
     handlers.get(job.handler) match
       case None          => close(job, Failed, Some(s"unknown handler '${job.handler}'"), 0)
       case Some(handler) =>
-        runHandler(job, handler, config, whenInterrupted, beforeRetry) @@ ZIOAspect.annotated("job_id", job.id)
+        traced(job)(runHandler(job, handler, config, whenInterrupted, beforeRetry)) @@
+          ZIOAspect.annotated("job_id", job.id)
+
+  private def telemetry = tools.telemetry
+
+  // The job span: from when the job became ready (its "wait" child) to its final status,
+  // the child of its enqueue span, so it joins the caller's trace. Each attempt and each
+  // side effect is a span under it. A run after a restart is a new job span.
+  private def traced(job: Job)(run: IO[String, Unit]): IO[String, Unit] =
+    if !telemetry.enabled then run
+    else
+      val ready  = job.runAt.fold(job.updatedAt)(_ max job.updatedAt)
+      val attrs  = Telemetry.attrs("messaging.system" -> "z-strawberries",
+        "messaging.operation" -> "process", "messaging.destination.name" -> job.queue,
+        "zs.project" -> tools.project, "zs.job.id" -> job.id, "zs.handler" -> job.handler,
+        "zs.node" -> tools.node)
+      val parent = job.trace.flatMap(Telemetry.parse)
+      telemetry.span(s"job ${job.handler}", SpanKind.CONSUMER, parent, attrs, Some(ready),
+        isError = (_: Cause[String]) => false)(
+        Time.now.flatMap(now => telemetry.record("wait", ready, now)) *> run)
 
   // `beforeRetry` runs before every attempt after the first: the queue's rate limit, so a
   // retry is a start like any other and counts against it.
   private def runHandler(job: Job, handler: JobHandler, config: QueueConfig, when: StopMode, beforeRetry: UIO[Unit]) =
     for
+      start  <- Time.now
+      first   = job.runStartedAt.getOrElse(start)
+      started = job.copy(status = Running, updatedAt = start, runStartedAt = Some(first))
+      limit   = job.maxRuntimeSeconds.orElse(config.maxRuntimeSeconds)
+      left    = limit.map(s => s * 1000 - (start - first))
+      result <- (limit, left) match
+                  // Run again after a restart, but its time is up already: do not start it.
+                  case (Some(s), Some(ms)) if ms <= 0 =>
+                    close(started, Failed, Some(Runner.limitText(s)), job.attempts,
+                      Some(Runner.limitCode))
+                  case _ => runWatched(started, handler, config, when, beforeRetry, limit.zip(left))
+    yield result
+
+  private def runWatched(started: Job, handler: JobHandler, config: QueueConfig, when: StopMode,
+      beforeRetry: UIO[Unit], limit: Option[(Long, Long)]) =
+    val job = started
+    for
       start    <- Time.now
-      started   = job.copy(status = Running, updatedAt = start)
       _        <- store.update(started)
       _        <- JobMetrics.jobStarted(tools.labels, job.queue)
       ctx      <- JobContext.make(started, tools, recorder, store)
@@ -44,28 +81,101 @@ final class Runner(
       code     <- Ref.make(Option.empty[String])
       mode     <- Ref.make(Option.empty[StopMode])
       finished <- Promise.make[Nothing, Unit]
-      fiber    <- ResourceUse.forJob(job.id)(attempts(started, handler, ctx, config, tries, code, beforeRetry)).fork
-      _        <- running.add(RunningJob(started, fiber, mode, finished))
-      exit     <- fiber.await
+      kill     <- Promise.make[Nothing, Kill]
+      activity <- Ref.make(start)
+      stuck    <- Ref.make(Option.empty[Long])
+      killAfter = config.killAfterSeconds.max(1).seconds
+      // A daemon: a force kill leaves it behind on purpose (see `killed`).
+      fiber    <- ResourceUse.forJob(job.id)(
+                    attempts(started, handler, ctx, config, tries, code, beforeRetry, kill,
+                      killAfter)).forkDaemon
+      _        <- running.add(
+                    RunningJob(started, fiber, mode, finished, kill, activity, stuck, killAfter))
+      limiter  <- ZIO.foreach(limit)((s, ms) =>
+                    limitAfter(job, s, ms, fiber, mode, kill, killAfter).forkDaemon)
+      // The fiber's end, or a force kill, whichever comes first. When the engine stops, the
+      // job is interrupted and left Running: the next leader or start runs it again.
+      outcome  <- fiber.await.raceEither(kill.await)
+                    .onInterrupt(fiber.interrupt *> running.remove(job.id))
+                    .ensuring(ZIO.foreachDiscard(limiter)(_.interrupt))
       chosen   <- mode.get
       n        <- tries.get
       end      <- Time.now
-      status    = statusOf(exit, chosen, when)
-      error     = exit.causeOption.filterNot(_.isInterruptedOnly).map(messageOf)
-      _        <- JobMetrics.jobFinished(tools.labels, job.queue, status, end - start)
+      result   <- outcome match
+                    case Right(why) => killed(started, fiber, why, n, end - start, finished)
+                    case Left(exit) =>
+                      ended(started, exit, chosen, when, limit, ctx, code, n, end - start)
+                        .ensuring(running.remove(job.id) *> finished.succeed(()))
+    yield result
+
+  // The fiber ended: the status, the error and its code, a revert after a stop.
+  private def ended(job: Job, exit: Exit[Throwable, Unit], chosen: Option[StopMode],
+      when: StopMode, limit: Option[(Long, Long)], ctx: JobContext,
+      code: Ref[Option[String]], n: Int, millis: Long) =
+    val status  = statusOf(exit, chosen, when)
+    val byLimit =
+      chosen.contains(StopMode.Limit) && exit.causeOption.exists(_.isInterruptedOnly)
+    val error   =
+      if byLimit then limit.map((s, _) => Runner.limitText(s))
+      else exit.causeOption.filterNot(_.isInterruptedOnly).map(messageOf)
+    for
+      _        <- JobMetrics.jobFinished(tools.labels, job.queue, status, millis)
       // A revert undoes this run's side effects; the steps it saved go with them.
-      _        <- ZIO.when(status == Stopped || status == Cancelled)(
-                    ctx.revert.flatMap(undone => ZIO.when(undone > 0)(ctx.forgetThisRun)))
-      lastCode <- code.get
-      result   <- close(started, status, error, n, if status == Failed then lastCode else None)
-                    .ensuring(running.remove(job.id) *> finished.succeed(()))
+      _        <- ZIO.when(status == Stopped || status == Cancelled)(telemetry.span("revert")(
+                    ctx.revert).flatMap(undone => ZIO.when(undone > 0)(ctx.forgetThisRun)))
+      lastCode <- if byLimit then ZIO.some(Runner.limitCode) else code.get
+      result   <- close(job, status, error, n, if status == Failed then lastCode else None)
+    yield result
+
+  // The total runtime limit: when it is up, the job is interrupted (it ends Failed with the
+  // code runtime_limit, not retried); a fiber that does not end in time is force killed.
+  private def limitAfter(job: Job, seconds: Long, millis: Long, fiber: Fiber[Throwable, Unit],
+      mode: Ref[Option[StopMode]], kill: Promise[Nothing, Kill], killAfter: Duration): UIO[Unit] =
+    val text = Runner.limitText(seconds)
+    val late = Kill(Runner.limitCode,
+      s"$text, and it did not respond to the interruption within ${killAfter.toSeconds} s")
+    for
+      _     <- ZIO.sleep(millis.millis)
+      mine  <- mode.modify(m => if m.isEmpty then (true, Some(StopMode.Limit)) else (false, m))
+      _     <- ZIO.when(mine)(
+                 recorder.event(job.id, EventKind.TimedOut, s"$text; ending it") *>
+                   fiber.interruptFork *>
+                   fiber.await.timeout(killAfter).flatMap(ended =>
+                     ZIO.when(ended.isEmpty)(kill.succeed(late))))
+    yield ()
+
+  // A force kill: the job is closed as Failed at once and not run again (another copy could
+  // run beside the old fiber). The fiber is interrupted and left behind; until it ends it
+  // counts as a zombie, and a side effect it started may still finish.
+  private def killed(job: Job, fiber: Fiber.Runtime[Throwable, Unit], why: Kill, tries: Int,
+      millis: Long, finished: Promise[Nothing, Unit]) =
+    val gated = tools.clusterVersion() >= zstrawberries.cluster.Protocol.uniqueAndStuck
+    val text  = s"${why.message}. It is closed as Failed and not run again. Its fiber was left " +
+      "behind and may still finish a side effect it had started (an HTTP call, a query): " +
+      "check that before you run the job again"
+    for
+      _      <- JobMetrics.jobFinished(tools.labels, job.queue, Failed, millis)
+      _      <- JobMetrics.killed(tools.labels, job.queue, why.code)
+      // Tracing: the job span says it was killed, and a "killed" span marks the moment.
+      _      <- telemetry.annotate("zs.killed", why.code) *>
+                  Time.now.flatMap(now => telemetry.record("killed", now, now,
+                    Telemetry.attrs("zs.kill.code" -> why.code)))
+      _      <- fiber.interruptFork
+      _      <- JobMetrics.zombieStarted(tools.labels) *>
+                  (fiber.await *> JobMetrics.zombieEnded(tools.labels) *>
+                    ZIO.logInfo(s"the fiber of killed job ${job.id} has ended")).forkDaemon
+      _      <- if gated then recorder.event(job.id, EventKind.Killed, text)
+                else recorder.event(job.id, EventKind.Log, s"killed: $text")
+      result <- close(job, Failed, Some(why.message), tries, Some(why.code))
+                  .ensuring(running.remove(job.id) *> finished.succeed(()))
     yield result
 
   // One attempt = the handler with a timeout. After a failed attempt the retry rules
   // decide: wait and try again, run a fix job and try again, or give up (maybe enqueueing
   // a follow-up job). Steps saved by earlier attempts are skipped (see JobContext.step).
   private def attempts(job: Job, h: JobHandler, ctx: JobContext, c: QueueConfig, tries: Ref[Int],
-      code: Ref[Option[String]], beforeRetry: UIO[Unit]): Task[Unit] =
+      code: Ref[Option[String]], beforeRetry: UIO[Unit], kill: Promise[Nothing, Kill],
+      killAfter: Duration): Task[Unit] =
     def again: Task[Unit] = beforeRetry *> attempt
 
     def attempt: Task[Unit] =
@@ -76,7 +186,14 @@ final class Runner(
         _    <- recorder.event(job.id, EventKind.Started,
                   s"${job.handler} in ${job.queue}" + (if n > 1 then s", attempt $n" else ""))
         _    <- store.get(job.id).flatMap(ZIO.foreachDiscard(_)(j => store.update(j.copy(attempts = n))))
-        exit <- h.run(ctx).timeoutFail(JobTimedOut(c.timeoutSeconds))(c.timeoutSeconds.seconds).exit
+        // A handler that ignores the timeout's interruption is force killed a while later.
+        late  = Kill("timeout", "force killed: the attempt passed its timeout of " +
+                  s"${c.timeoutSeconds} s " +
+                  s"and did not respond to the interruption within ${killAfter.toSeconds} s")
+        watch <- (ZIO.sleep(c.timeoutSeconds.seconds + killAfter) *> kill.succeed(late)).forkDaemon
+        exit  <- telemetry.span(s"attempt $n", attributes = Telemetry.attrs("zs.attempt" -> n))(
+                   h.run(ctx).timeoutFail(JobTimedOut(c.timeoutSeconds))(c.timeoutSeconds.seconds)
+                 ).exit.ensuring(watch.interrupt)
         _    <- exit match
                   case Exit.Success(_) => ZIO.unit
                   case Exit.Failure(cause) =>
@@ -146,6 +263,9 @@ final class Runner(
       done    = latest.copy(status = status, error = error, attempts = tries, updatedAt = now, errorCode = code,
                   usage = usage.orElse(latest.usage))
       _      <- store.update(done)
+      _      <- telemetry.annotate("zs.job.status", status.toString) *>
+                  telemetry.annotate("zs.attempts", tries.toLong)
+      _      <- ZIO.when(status == Failed)(telemetry.markError(error.getOrElse("failed")))
       // A failure names its code too ("memory_limit: ..."), like the retry rules see it.
       text    = error.fold(s"after ${count(tries, "attempt")}")(e => code.fold(e)(c => s"$c: $e"))
       _      <- recorder.event(job.id, eventOf(status), text)
@@ -161,6 +281,7 @@ final class Runner(
           case StopMode.Stop      => Stopped
           case StopMode.Cancel    => Cancelled
           case StopMode.Interrupt => Interrupted
+          case StopMode.Limit     => Failed
       case Exit.Failure(_) => Failed
 
   private def messageOf(cause: Cause[Throwable]): String =
@@ -174,3 +295,10 @@ final class Runner(
     case Cancelled   => EventKind.Cancelled
     case Dropped     => EventKind.Dropped
     case _           => EventKind.Failed
+
+object Runner:
+  /** The error code of a job that ran longer than its total runtime limit. */
+  val limitCode = "runtime_limit"
+
+  def limitText(seconds: Long): String =
+    s"ran longer than its runtime limit of $seconds s (all attempts together)"

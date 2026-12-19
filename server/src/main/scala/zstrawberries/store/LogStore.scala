@@ -27,6 +27,7 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
   // Every read is served from memory.
   def get(id: String): UIO[Option[Job]] = memory.get(id)
   def byIdempotencyKey(key: String): UIO[Option[Job]] = memory.byIdempotencyKey(key)
+  def byUniqueKey(key: String): UIO[List[Job]]        = memory.byUniqueKey(key)
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]] =
     memory.list(queue, status, limit)
   def children(parentId: String): UIO[List[Job]]       = memory.children(parentId)
@@ -62,12 +63,16 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
       .flatMap(_.await)
   def waitingSince: UIO[Map[String, (Int, Long)]] = memory.waitingSince
 
+  def alerts: UIO[zstrawberries.alerts.AlertState] = memory.alerts
+  def saveAlert(c: zstrawberries.alerts.AlertChange): Task[Unit] =
+    change(memory.saveAlert(c).orDie, AlertChanged(c)).flatMap(_.await)
+
 object LogStore:
   /** Replays the files in the data dir, then starts the batch writer. */
   def make(config: LogStoreConfig): ZIO[Scope, Throwable, LogStore] =
     val files = SegmentFiles(config.dir)
     for
-      replay  <- Replay.run(files, config.keepFinished)
+      replay  <- Replay.run(files, config.keepFinished, config.cipher)
       _       <- ZIO.logInfo(
                    s"log replayed: ${replay.goodLines} lines, ${replay.badLines} bad, " +
                      s"${replay.state.jobs.size} jobs in memory"

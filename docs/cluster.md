@@ -36,7 +36,14 @@ Groups of one node:
 - **one group per project**: the project's jobs, timelines, side effects and topics.
 
 All groups share one Raft port per node. A project's queues change without a restart: its
-leader stops the engine and starts it with the new queues.
+leader applies the new queues to the running engine (new queues get workers, changed ones
+their new settings, removed ones let their workers end after their job); running jobs go
+on. See [Live queue changes](api.md#live-queue-changes).
+
+Unique jobs are decided by the project's leader against the project's replicated jobs:
+one enqueue of a key at a time, and the key is saved with the job, so a new leader after a
+failover sees it held. An enqueue on a follower is forwarded to the leader, as every
+enqueue.
 
 ## What you get
 
@@ -188,7 +195,13 @@ answer. Give every node its own persistent volume.
   in `/cluster`) when every node reports that version in `/readyz`. Until then the new
   features wait (from 0.7.0 to 0.8.0: no lease release marker, so a new leader waits the
   lease; no rebalancing; until every node runs 0.10.0, cluster version 3, pausing a queue
-  answers 409). A node older than the cluster version refuses to start. A node that
+  answers 409; until every node knows cluster version 4 (0.11.0), a unique enqueue answers
+  409 and the `Stuck` and `Killed` timeline events are written as `Log` lines; until cluster
+  version 5 (0.11.0), changing alert rules, channels or incidents answers 409; until every
+  node reaches cluster version 6 (0.12.0), creating API keys or SSO users answers 409 and
+  audit records wait in memory, see [security.md](security.md#in-a-cluster); until cluster
+  version 7 (0.12.0), Raft changes and snapshots are written plain even with encryption at
+  rest on, see [encryption.md](encryption.md#cluster)). A node older than the cluster version refuses to start. A node that
   meets a change it can not read skips only that change, logs a warning and counts it in
   `unreadableEntries`.
 - **Changing the member list** (adding or replacing nodes) needs a restart of all nodes with
@@ -212,6 +225,9 @@ answer. Give every node its own persistent volume.
 - **Security.** The Raft port has no authentication or encryption. Only the cluster nodes
   may reach it (private network, firewall or security group). API keys protect the HTTP
   port as in single-node mode; forwarded requests keep their `Authorization` header.
+  Named API keys, SSO users and the audit log are replicated in the meta group, so they
+  are the same on every node; with SSO, every node needs the same
+  `ZSTRAWBERRIES_SESSION_SECRET`. See [security.md](security.md).
 - **Handover waits for jobs, not for single steps.** A graceful handover moves a project
   once its running jobs have ended; a job still running after the shutdown timeout (on a
   stop or a drain) is interrupted and runs again on the new leader. A project with a job

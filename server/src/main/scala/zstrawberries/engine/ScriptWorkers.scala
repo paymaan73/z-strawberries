@@ -208,14 +208,17 @@ object ScriptWorkers:
         saved    <- ctx.checkpoints
         code     <- Ref.make(Option.empty[String])
         logged   <- Ref.make(0)
-        env       = ScriptRunner.environment(Some(ctx.job), ctx.job.payload, saved, attempt)
+        trace    <- ctx.traceparent // the attempt's span, so the script can join the trace
+        env       = ScriptRunner.environment(Some(ctx.job), ctx.job.payload, saved, attempt) ++
+                      trace.map("TRACEPARENT" -> _)
         log       = (text: String) => logged.getAndUpdate(_ + 1).flatMap { n =>
                       if n < maxLogLines then ctx.log(text)
                       else if n == maxLogLines then ctx.log("(more output is not shown)")
                       else ZIO.unit
                     }
         outcome  <- ScriptRunner.run(config, worker.language, worker.code, worker.timeoutSeconds, env,
-                      ctx.job.payload.toJson, {
+                      // Any output is activity, also past the lines the timeline shows.
+                      ctx.job.payload.toJson, line => ctx.heartbeat *> (line match {
                         case ScriptRunner.Line.Out(t) =>
                           ScriptRunner.signal(t) match
                             case Some(ScriptRunner.Signal.Progress(p))      => ctx.progress(p)
@@ -223,7 +226,7 @@ object ScriptWorkers:
                             case Some(ScriptRunner.Signal.ErrorCode(c))     => code.set(Some(c))
                             case None                                       => log(t)
                         case ScriptRunner.Line.Err(t) => log(s"stderr: $t")
-                      }, worker.memoryMb)
+                      }), worker.memoryMb)
         errorCode <- code.get
         _         <- ZIO.unless(outcome.exitCode.contains(0))(
                        ctx.fail(errorCodeOf(outcome, errorCode),

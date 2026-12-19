@@ -39,14 +39,16 @@ object ClusterSpec extends ZIOSpecDefault:
     ZIO.attempt { val socket = java.net.ServerSocket(0); try socket.getLocalPort finally socket.close() }
 
   /** `version` below Protocol.version: the node acts as an older build would. */
-  def start(config: ClusterConfig, dir: Path, version: Int = Protocol.version): Task[TestNode] =
+  def start(config: ClusterConfig, dir: Path, version: Int = Protocol.version,
+      cipher: zstrawberries.store.LineCipher = zstrawberries.store.LineCipher.off): Task[TestNode] =
     for
       scope  <- Scope.make
       calls  <- Ref.make(Vector.empty[String])
       db     <- AppDb.make(s"cluster-${config.self.id}-${java.util.UUID.randomUUID}")
       work    = WorkSwitch()
       tools   = Tools(FakeHttp(calls), db, "http://fake", work = work)
-      server <- scope.extend[Any](ClusterServer.make(config, dir.resolve(config.self.id).toString, 10000))
+      path    = dir.resolve(config.self.id).toString
+      server <- scope.extend[Any](ClusterServer.make(config, path, 10000, cipher))
       ps     <- scope.extend[Any](ClusterProjects.make("acme", "Acme", server, setup, tools, 100, 5.millis,
                   (_, _) => (_ => ZIO.succeed(zio.http.Response.ok)), settings))
       ctl    <- scope.extend[Any](NodeControl.make(ps, probe, version))
@@ -55,13 +57,16 @@ object ClusterSpec extends ZIOSpecDefault:
       member <- ps.member("default").someOrFail(RuntimeException("no default project"))
     yield TestNode(config.self.id, member.node, member.leader, scope, server, ps, work, ctl)
 
-  def cluster(dir: Path, old: Set[String] = Set.empty): Task[(List[ClusterConfig], List[TestNode])] =
+  def cluster(dir: Path, old: Set[String] = Set.empty,
+      cipher: zstrawberries.store.LineCipher = zstrawberries.store.LineCipher.off)
+      : Task[(List[ClusterConfig], List[TestNode])] =
     for
       ports   <- ZIO.foreach(List(1, 2, 3))(_ => freePort)
       members  = List("n1", "n2", "n3").zip(ports).map((id, p) => s"$id=127.0.0.1:$p:0").mkString(",")
       configs <- ZIO.foreach(List("n1", "n2", "n3"))(id =>
                    ZIO.fromEither(ClusterConfig.parse(id, members)).mapError(RuntimeException(_)))
-      nodes   <- ZIO.foreach(configs)(c => start(c, dir, if old(c.self.id) then 0 else Protocol.version))
+      nodes   <- ZIO.foreach(configs)(c =>
+                   start(c, dir, if old(c.self.id) then 0 else Protocol.version, cipher))
     yield (configs, nodes)
 
   def retrying[A](what: String)(get: Task[Option[A]]): Task[A] =

@@ -18,8 +18,13 @@ object Protocol:
   /** 0: 0.7.0 and older (they report no version).
     * 1: 0.8.0: the LeaseReleased marker in project logs, SetClusterVersion in the meta group.
     * 2: 0.9.0: AiContextSaved (the assistant's business context) in the default project.
-    * 3: 0.10.0: QueuePaused (pause and resume one queue) in project logs. */
-  val version: Int = 3
+    * 3: 0.10.0: QueuePaused (pause and resume one queue) in project logs.
+    * 4: 0.11.0: unique jobs (the UniqueScope enum on a job) and the Stuck and Killed timeline
+    *    events in project logs.
+    * 5: 0.11.0: AlertChanged (alert rules, channels and incidents) in project logs.
+    * 6: 0.12.0: Security (API keys, SSO users, settings, the audit log) in the meta group.
+    * 7: 0.12.0: encrypted batches and snapshot lines ("enc1:...", docs/encryption.md). */
+  val version: Int = 7
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -29,6 +34,19 @@ object Protocol:
 
   /** The version that brought pausing one queue into project logs. */
   val queuePause: Int = 3
+
+  /** The version that brought unique jobs and the Stuck and Killed timeline events. Before
+    * it, a unique enqueue answers 409 and those events are written as Log lines. */
+  val uniqueAndStuck: Int = 4
+
+  /** The version that brought alert rules, channels and incidents into project logs. */
+  val alerts: Int = 5
+
+  /** The version that brought access control and the audit log into the meta group. */
+  val security: Int = 6
+
+  /** The version from which batches and snapshots may be encrypted at rest. */
+  val encryption: Int = 7
 
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =

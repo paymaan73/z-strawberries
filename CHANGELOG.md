@@ -6,6 +6,168 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-16
+
+### Added
+- Roles: viewer (reads everything it can see), operator (also enqueues, retries, stops,
+  interrupts, deletes and reschedules jobs, pauses queues, quiets the server, drains nodes)
+  and admin (also manages projects, scripts, topics, backups, the console, API keys, SSO
+  users and settings). A grant is for the whole organization or one project. Every route is
+  in one permission table; the server refuses to start if a route has none, and an unknown
+  route answers 404. A too low role answers 403 with the role needed. See docs/security.md.
+- Named API keys with a name, grants and an optional expiry: created, rotated (with a grace
+  period of up to 7 days) and revoked from the dashboard's new Admin page,
+  `z-strawberries key create|rotate|revoke`, `keys`, or `/auth/keys`. The token
+  (`zsk_...`, 256 random bits) is shown once and only its SHA-256 hash is stored.
+  `GET /auth/me` and `z-strawberries whoami` show who a key is.
+- Audit log: every change, and every refused one, with actor, role, action, target,
+  project, result, status, client address, time, node and request id (`X-Request-Id`, now
+  sent back with every answer). Records are hash chained; `GET /audit/verify`, the new Audit
+  page and `z-strawberries audit verify [--file]` find a changed, removed or reordered
+  record. Query with filters (`GET /audit`, `z-strawberries audit`), export as JSON lines
+  (`GET /audit/export`, `audit export`). Retention by days and count (default 90 days,
+  100000 records) and auditing reads (off by default) are admin settings.
+- SSO login for the dashboard with OpenID Connect (authorization code with PKCE, discovery,
+  signature, issuer, audience, expiry and nonce checks): Google, Okta, Azure AD / Entra ID,
+  Keycloak and others. Roles from `ZSTRAWBERRIES_SSO_ROLES` by email, email domain or
+  group, plus grants given on the Admin page; users can be disabled and their sessions
+  ended. Sessions are encrypted `HttpOnly`, `SameSite=Lax` cookies (`Secure` behind https),
+  with a CSRF token for every change. New settings `ZSTRAWBERRIES_PUBLIC_URL`,
+  `ZSTRAWBERRIES_SSO_*`, `ZSTRAWBERRIES_SESSION_SECRET`, `ZSTRAWBERRIES_SESSION_HOURS` and
+  `ZSTRAWBERRIES_TRUST_PROXY`.
+- In a cluster, keys, SSO users, settings, ended sessions and the audit log are replicated
+  in the meta Raft group (cluster protocol version 6): a key made on one node works on every
+  node, and every node holds the same audit chain.
+- OpenTelemetry tracing and metrics export (docs/tracing.md). With `ZSTRAWBERRIES_OTEL=on`
+  every job gets one trace: `enqueue <queue>` (producer), `job <handler>` (consumer) with a
+  `wait` span for its queue time, `attempt N`, `step <name>` and a client span per side
+  effect, plus a server span per HTTP request. A W3C `traceparent` from the request header or
+  the new `traceparent` field of `POST /jobs` is joined; the job keeps its trace context in a
+  new `trace` field, so its spans join the same trace after restarts and failover. Webhooks
+  and `ctx.http` calls send `traceparent`, Scala handlers read `ctx.traceparent`, script
+  workers get `TRACEPARENT`. OTLP over gRPC or HTTP, configured by the standard `OTEL_*`
+  variables; the `/metrics` metrics are exported too. Off by default, near zero cost when off.
+- Helm chart in `deploy/helm/z-strawberries`: single server or a 3 or 5 node cluster as a
+  StatefulSet with stable network ids, a volume per pod and a headless service; probes on
+  `/livez` and `/readyz`, a preStop `node drain`, a grace period derived from the shutdown
+  timeout, a PodDisruptionBudget, non-root read-only pods, Secrets for API keys, encryption
+  keys and S3 credentials, and optional Ingress, ServiceMonitor and OpenTelemetry settings.
+- Off-site backups to S3, MinIO, Cloudflare R2 and other S3-compatible stores
+  (docs/backups.md). Scheduled (`ZSTRAWBERRIES_BACKUP_EVERY_MINUTES`) and on demand
+  (`POST /backups`, `z-strawberries backups now`, a Back up now button on the Backup page),
+  with retention by count and age. Every file is uploaded with its SHA-256 in a manifest
+  written last. `z-strawberries backups verify` checks a backup and `backups restore ID --to
+  DIR` rebuilds a data directory, refusing damaged backups. Metrics
+  `zstrawberries_backup_last_success_timestamp_seconds`, `_last_bytes` and `_failures_total`.
+- Encryption at rest (docs/encryption.md). `ZSTRAWBERRIES_ENCRYPTION=on` encrypts every new
+  line of the log and snapshots, and in a cluster every Raft change and snapshot, with
+  AES-256-GCM, so off-site backups are encrypted too. Keys come from the environment, a file
+  or a command (a KMS or Vault hook); each line names its key, so keys rotate without
+  rewriting data. Turning it on for an existing data directory keeps old lines readable. Off
+  by default.
+- Access control covers the routes of alerts, force kill and off-site backups: reading alerts
+  and the backup status needs a viewer, acknowledging incidents, `POST /jobs/{id}/kill` and
+  `POST /backups` an operator, alert rules and channels an admin; all of them are audited.
+  The Slack routes are in the permission table as signature-checked public routes, and
+  changes made from Slack are audited with the Slack user as actor.
+- Encryption at rest also covers the access control state: `<data dir>/security` on a single
+  server, and the access control changes and snapshot part of the meta group in a cluster.
+- Traces show force kills (a `killed` span and `zs.killed` on the job span) and stuck jobs
+  (a `stuck` span).
+- The Helm chart takes the settings of alerts (SMTP), the Slack app, SSO and the assistant,
+  with their secrets from a Secret of yours or the chart's.
+
+### Changed
+- The console (`POST /console`) needs an admin; MCP and the assistant need an organization
+  role (viewer to read, operator for write tools and Confirm, admin for the business
+  context). With only the server's own keys, as before, nothing changes: they are admin
+  keys. Without keys and SSO the server stays open, as before.
+- Cluster protocol version 6. Until every node runs it, creating keys or users answers 409
+  and audit records wait in memory. Old logs, snapshots and settings are read as before.
+- Cluster protocol version 7: encrypted Raft changes are written only once every node runs a
+  version that reads them.
+- Job JSON has a new optional `trace` field, and `POST /jobs` a new optional `traceparent`.
+- With access control on, an empty `ZSTRAWBERRIES_SLACK_WRITE_USERS` lets nobody make
+  changes from Slack (before: everybody), and acknowledging an incident from Slack needs the
+  list too.
+
+## [0.11.0] - 2026-12-16
+
+### Added
+- Unique jobs: `uniqueKey`, or `unique.fields` to build the key from the handler and
+  payload fields, with a scope (`Queued`: while it waits, `Active`: until it ended,
+  `Window`: for `windowSeconds`) and `onConflict` (`Reject`: 409 with the holder's `jobId`,
+  `ReturnExisting`: the holder). The key is saved with the job, so it holds after a restart
+  and on a new cluster leader, which decides it against the replicated jobs. Recurring
+  runs skip while the last run holds the key; bulk rows with a taken key count as
+  existing; running an ended job again is a 409 while another job holds its key. The job
+  page shows the key; `z-strawberries enqueue --unique KEY | --unique-fields F,G
+  [--unique-scope] [--unique-window] [--on-conflict]`.
+- Job priority 0 to 9 (`low` 0, `normal` 5, `high` 7, `critical` 9) inside a queue: higher
+  starts first, arrival order within a priority, and aging (queue `agingSeconds`, default
+  60, one level per wait) so a low job is never starved. `GET /jobs?priority=`, a Priority
+  column and filter on the Jobs page, `--priority` on `enqueue` and `jobs`.
+- Stuck jobs: `stuckAfterSeconds` (queue or job) marks a running job with no timeline line
+  and no heartbeat (`ctx.heartbeat`; a script's output lines count) for that long: a
+  `Stuck` event, `stuck` and `idleSeconds` in `GET /busy`, a stuck count per queue, the
+  metrics `zstrawberries_jobs_stuck` and `_stuck_total`, and a mark on the Busy page and
+  queue cards. It is only marked, never stopped.
+- Runtime limit over all attempts (`maxRuntimeSeconds`, queue or job): a job past it fails
+  with the code `runtime_limit` and is not retried.
+- Force kill: `POST /jobs/{id}/kill`, `z-strawberries kill ID` and a Kill button on the Busy
+  and job pages end a running job at once as `Failed` (code `killed`), not run again,
+  without waiting for a handler that ignores interruption. A stop, interrupt, timeout or
+  runtime limit the handler ignores for `killAfterSeconds` (queue, default 30) becomes a
+  kill. A `Killed` event warns that a side effect it had started may still finish; metrics
+  `zstrawberries_jobs_killed_total{code}` and `zstrawberries_zombie_fibers`.
+- `z-strawberries queue update NAME [options]` changes only the options given. The queue
+  editor on the Projects page takes the runtime and stuck limits.
+- The `busy_jobs` and `get_job` assistant and MCP tools show stuck jobs, idle time,
+  priority, unique key and limits. The clients take the new enqueue fields, give a 409's
+  holder (`job_id`, `jobId`, `JobID`) and have `kill`.
+- Alerts and notifications. Alert rules per project: a job failed (some queues, handlers or
+  error codes, or only after its last attempt), a failure rate over a window, a backlog
+  (oldest wait, or the saturation hint), a stuck or silent job, a queue paused too long, and
+  in a cluster a node not ready or a project without a leader. Each rule has a severity, a
+  cooldown, grouping (one incident sends one message, later occurrences only count, and a
+  "resolved" message follows), reminders and quiet hours. Channels: Slack (incoming webhook
+  or bot token), a generic webhook (JSON signed with HMAC-SHA256, retries with backoff and a
+  stable delivery id), email over SMTP and Microsoft Teams. Secrets are masked in every
+  answer and log. An Alerts page in the dashboard (rules, channels with Send test,
+  incidents with Acknowledge), `GET/POST/PUT/DELETE /alerts...`, and `z-strawberries alerts`
+  commands. Kept in the project's log; in a cluster only the project's leader runs the
+  rules, and a new leader sends exactly the messages the old one did not. See
+  docs/alerts.md.
+- A Slack app: `/zs status`, `/zs busy`, `/zs alerts`, `/zs retry <job>`, `/zs pause` and
+  `/zs resume`, mentions and direct messages answered in a thread, questions answered by the
+  assistant with its tools and business context (setup help without an API key), and
+  Open, Acknowledge, Retry failed and Pause queue buttons on alert messages. Every request
+  is checked with Slack's signing secret; changes need `ZSTRAWBERRIES_AI_WRITE=on` and a
+  click on Confirm. See docs/slack.md for the app manifest, scopes and settings.
+- The assistant and MCP server have an `alert_incidents` tool.
+- A `JobStuck` alert rule also fires for a job the engine marked stuck (`stuckAfterSeconds`),
+  and counts heartbeats as activity; `/zs busy` marks and counts stuck jobs.
+
+### Changed
+- A project's queue changes (settings, new and removed queues) apply in the running
+  engine: no restart, no running job interrupted, waiting jobs keep their place. A queue
+  removed while paused and added again with the same name is no longer paused, and an
+  engine that starts forgets pauses of queues it does not have. Removing a queue with
+  unfinished jobs is still refused with 409.
+- A queue's workers take from one shared list instead of one lane each: a free worker
+  takes the best job whose key is not busy, so one slow key no longer holds up other keys
+  that hashed to its lane. Jobs of one key still run one at a time and in order. `capacity`
+  now limits the waiting jobs of the whole queue (before: of each lane); `lanes` in
+  `GET /queues` counts waiting jobs per worker as before.
+- Cluster protocol version 4: unique jobs and the `Stuck` and `Killed` events are written
+  once every node runs it; until then a unique enqueue is a 409 and the events are `Log`
+  lines.
+- A stop or interrupt of a job that does not respond now ends after `killAfterSeconds`
+  (force kill) instead of waiting for the handler forever.
+- Cluster protocol version 5: alert rules, channels and incidents are new log entries. They
+  are written only once every node runs this version; until then changing alerts answers
+  409.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added

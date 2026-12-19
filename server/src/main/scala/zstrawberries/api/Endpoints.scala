@@ -29,8 +29,12 @@ object Endpoints:
     endpoint(Method.POST / "jobs")
       .in[EnqueueRequest]
       .out[Job]
-      .outErrors[ApiError](notFound, badRequest, rejected)
-      ?? Doc.p("Enqueue a job (or schedule it with delaySeconds, runAt, everySeconds, cron).")
+      .outErrors[ApiError](notFound, badRequest, conflict, rejected)
+      ?? Doc.p("Enqueue a job (or schedule it with delaySeconds, runAt, everySeconds, cron). " +
+        "priority 0 to 9 (default 5): higher starts first in its queue. uniqueKey (or " +
+        "unique.fields) with unique.scope Queued, Active or Window: while another job holds " +
+        "the key, 409 with its jobId, or (unique.onConflict ReturnExisting) that job. 409 also " +
+        "while a cluster is being upgraded to a version that knows unique jobs.")
 
   val listJobs =
     endpoint(Method.GET / "jobs")
@@ -40,11 +44,13 @@ object Endpoints:
       .query(HttpCodec.query[String]("batch").optional)
       .query(HttpCodec.query[Int]("offset").optional)
       .query(HttpCodec.query[String]("q").optional)
+      .query(HttpCodec.query[Int]("priority").optional)
       .out[List[Job]]
       .outErrors[ApiError](notFound, badRequest)
       ?? Doc.p("Newest jobs first. Filters: queue, status (e.g. Running), batch (a batch id), q (text in the " +
-        "id, handler, key, payload or error). limit (default 100) and offset (default 0) page through " +
-        "the list. 400 for an unknown status, 404 for an unknown queue.")
+        "id, handler, key, payload, error or unique key), priority (0 to 9, exactly). limit " +
+        "(default 100) and offset (default 0) page through the list. 400 for an unknown " +
+        "status, 404 for an unknown queue.")
 
   val getJob =
     endpoint(Method.GET / "jobs" / string("id"))
@@ -69,6 +75,14 @@ object Endpoints:
       .out[Job]
       .outErrors[ApiError](notFound, conflict)
       ?? Doc.p("Interrupt a running job. Its side effects are kept.")
+
+  val killJob =
+    endpoint(Method.POST / "jobs" / string("id") / "kill")
+      .out[Job]
+      .outErrors[ApiError](notFound, conflict)
+      ?? Doc.p("Force kill a running job that does not respond to stop or interrupt: it is " +
+        "closed at once as Failed (errorCode killed) and not run again; its fiber is left " +
+        "behind and may still finish a side effect it started. 409 if the job is not running.")
 
   val rescheduleJob =
     endpoint(Method.POST / "jobs" / string("id") / "reschedule")
@@ -322,9 +336,10 @@ object Endpoints:
       .in[ProjectChange]
       .out[ProjectInfo]
       .outErrors[ApiError](notFound, badRequest, conflict)
-      ?? Doc.p("Change a project's title and/or replace its list of queues. New queues restart the " +
-        "project's workers: waiting jobs are enqueued again and running ones go on after their saved " +
-        "steps. A queue that still has unfinished jobs can not be removed (409).")
+      ?? Doc.p("Change a project's title and/or replace its list of queues. The queues change " +
+        "in the running project, without a restart: running jobs go on with the settings they " +
+        "started with, waiting jobs keep their place. A queue that still has unfinished jobs " +
+        "can not be removed (409).")
 
   val deleteProject =
     endpoint(Method.DELETE / "projects" / string("project"))
@@ -338,7 +353,7 @@ object Endpoints:
     endpoint(Method.POST / "jobs" / "bulk")
       .in[BulkEnqueue]
       .out[BulkResult]
-      .outErrors[ApiError](notFound, badRequest, rejected)
+      .outErrors[ApiError](notFound, badRequest, conflict, rejected)
       ?? Doc.p("Enqueue one job per payload (for example the rows of a CSV file), now, at a time, or spread over a period. Everything is checked first: a bad request enqueues nothing.")
 
   val listScripts =
@@ -398,6 +413,23 @@ object Endpoints:
       .outErrors[ApiError](notFound, badRequest, rejected)
       ?? Doc.p("Copy the chosen jobs of a Redis, read with a layout, into this project. Each job keeps its payload and run time and gets the idempotency key <layout>:<queue>:<id>, so copying again adds only new jobs. With dryRun only counts. Redis is only read.")
 
+  val offsiteStatus =
+    endpoint(Method.GET / "backups")
+      .out[OffsiteStatus]
+      ?? Doc.p("Off-site backups to S3 (docs/backups.md): the bucket, schedule and " +
+        "retention (never the credentials), the last success or error, and this node's " +
+        "backups, newest first.")
+
+  val offsiteNow =
+    endpoint(Method.POST / "backups")
+      .out[OffsiteBackup]
+      .outErrors[OffsiteFailure](HttpCodec.error[OffsiteFailure.Refused](Status.Conflict),
+        HttpCodec.error[OffsiteFailure.Failed](Status.BadGateway))
+      ?? Doc.p("Back up now: the data directory (snapshots and log segments, encrypted if " +
+        "encryption at rest is on) is uploaded with a manifest of SHA-256 checksums. " +
+        "Answers when the upload is done. 409 when backups are not configured or one is " +
+        "running, 502 when the bucket could not be written.")
+
   val migration = List(migrationLayouts, scanMigration, migrate)
 
   val batches = List(topUsage, listBatches, getBatch, retryBatch, retryJob, retryJobs)
@@ -407,8 +439,9 @@ object Endpoints:
   val projects = List(getOrg, listProjects, createProject, getProject, updateProject, deleteProject)
 
   val all = projects ++ scripts ++ migration ++ batches ++ List(
-    system, quietState, quiet, resume, console, backup, restore,
-    enqueue, enqueueMany, listJobs, getJob, deleteJob, stopJob, interruptJob, rescheduleJob, runNow,
+    system, quietState, quiet, resume, console, backup, restore, offsiteStatus, offsiteNow,
+    enqueue, enqueueMany, listJobs, getJob, deleteJob, stopJob, interruptJob, killJob,
+    rescheduleJob, runNow,
     listQueues, pauseQueue, resumeQueue, busy, listHandlers,
     listTopics, getTopic, createTopic, updateTopic, deleteTopic,
     addSubscriber, updateSubscriber, removeSubscriber, publish, race, flow

@@ -16,7 +16,13 @@ final case class EnqueueRequest(
     runAtLocal: Option[String] = None,  // "2026-12-31T09:30", a wall-clock time in timeZone
     timeZone: Option[String] = None,    // IANA zone like "Asia/Tehran" for runAtLocal and cron; default UTC
     retry: List[RetryRule] = Nil,       // rules for this job, checked before its queue's
-    idempotencyKey: Option[String] = None // enqueue at most once: the same key returns the same job
+    idempotencyKey: Option[String] = None, // at most once: the same key returns the same job
+    priority: Option[Int] = None,        // 0..9, higher starts first; default 5
+    uniqueKey: Option[String] = None,    // no second job with this key while this one holds it
+    unique: Option[UniqueOptions] = None, // how long the key is held, the key from payload fields
+    maxRuntimeSeconds: Option[Long] = None, // all attempts together; else the queue's limit
+    stuckAfterSeconds: Option[Long] = None, // no activity this long: stuck; else the queue's
+    traceparent: Option[String] = None     // W3C trace context to join (else the request's header)
 ) derives JsonCodec, Schema
 
 /** A new time for a scheduled job. Give exactly one of delaySeconds, runAt, runAtLocal
@@ -48,7 +54,8 @@ final case class QueueInfo(
     heldByRate: Int = 0,                // of `waiting`: taken from a lane, held by the rate limit
     paused: Boolean = false,            // paused: accepts jobs, starts none
     pausedSince: Option[Long] = None,
-    saturation: Option[QueueSaturation] = None // how busy its workers are, with a scaling hint
+    saturation: Option[QueueSaturation] = None, // how busy its workers are, with a scaling hint
+    stuck: Int = 0                      // running jobs without activity for too long
 ) derives JsonCodec, Schema
 
 /** A subscriber turns every event of its topic into a job in its own queue. `extra` is
@@ -288,7 +295,9 @@ final case class BulkEnqueue(
     idempotencyPrefix: Option[String] = None, // job i gets the key "<prefix>-<i>": a repeat enqueues nothing new
     retry: List[RetryRule] = Nil,
     batchName: Option[String] = None,      // shown with the batch; the file name, for example
-    onComplete: Option[BatchCallback] = None // enqueued once when every job of the batch has ended
+    onComplete: Option[BatchCallback] = None, // enqueued once when every job of the batch has ended
+    priority: Option[Int] = None,          // of every job
+    unique: Option[UniqueOptions] = None   // each row's key from these fields; taken: `existing`
 ) derives JsonCodec, Schema
 
 /** `enqueued` new jobs; `existing` rows whose idempotency key already had a job. */

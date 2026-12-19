@@ -10,7 +10,8 @@ final class JobScheduler(
     sleepers: Ref[Map[String, Fiber.Runtime[Nothing, Unit]]],
     store: JobStore,
     recorder: Recorder,
-    queues: QueueManager
+    queues: QueueManager,
+    uniques: UniqueKeys
 ):
   /** The job is already stored with status Scheduled and a runAt time. */
   def schedule(job: Job): UIO[Unit] =
@@ -29,11 +30,11 @@ final class JobScheduler(
     }
 
   /** One extra run of a recurring job, now; its schedule stays as it is. Returns the run. */
-  def runOnce(template: Job): UIO[Job] =
+  def runOnce(template: Job): IO[ApiError, Job] =
     for
-      run <- JobFactory.runOf(template)
-      _   <- recorder.event(template.id, EventKind.ChildAdded, s"run ${run.id}, started by hand")
-      _   <- queues.enqueue(run).ignoreLogged
+      run  <- JobFactory.runOf(template)
+      gone <- enqueueRun(template, run, "started by hand")
+      _    <- ZIO.foreachDiscard(gone)(other => ZIO.fail(Jobs.taken(run.unique.get.key, other)))
     yield run
 
   private def fire(job: Job): UIO[Unit] =
@@ -46,8 +47,7 @@ final class JobScheduler(
   private def fireRecurring(template: Job): UIO[Unit] =
     for
       run  <- JobFactory.runOf(template)
-      _    <- recorder.event(template.id, EventKind.ChildAdded, s"run ${run.id}")
-      _    <- queues.enqueue(run).ignoreLogged
+      _    <- enqueueRun(template, run, "")
       now  <- Time.now
       next  = Timing.nextRun(template, template.runAt.getOrElse(now), now)
       again = template.copy(runAt = Some(next), updatedAt = now)
@@ -55,7 +55,25 @@ final class JobScheduler(
       _    <- schedule(again)
     yield ()
 
+  // A run of a unique template holds the template's key: while an earlier run (or another
+  // job) holds it, this run is skipped and the template's timeline says so. Returns the
+  // holder when the run was skipped.
+  private def enqueueRun(template: Job, run: Job, how: String): UIO[Option[Job]] =
+    val note = if how.isEmpty then "" else s", $how"
+    def go = recorder.event(template.id, EventKind.ChildAdded, s"run ${run.id}$note") *>
+      queues.enqueue(run).ignoreLogged
+    run.unique match
+      case None => go.as(None)
+      case Some(u) =>
+        uniques.locked(u.key)(uniques.holder(u.key, Set(template.id)).flatMap {
+          case None        => go.as(None)
+          case Some(other) =>
+            recorder.event(template.id, EventKind.Log, s"run skipped: job ${other.id} holds the " +
+              s"unique key '${u.key}' (${other.status})").as(Some(other))
+        })
+
 object JobScheduler:
-  def make(store: JobStore, recorder: Recorder, queues: QueueManager): UIO[JobScheduler] =
+  def make(store: JobStore, recorder: Recorder, queues: QueueManager, uniques: UniqueKeys)
+      : UIO[JobScheduler] =
     Ref.make(Map.empty[String, Fiber.Runtime[Nothing, Unit]])
-      .map(sleepers => JobScheduler(sleepers, store, recorder, queues))
+      .map(sleepers => JobScheduler(sleepers, store, recorder, queues, uniques))

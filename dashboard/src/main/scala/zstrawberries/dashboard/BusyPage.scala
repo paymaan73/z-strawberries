@@ -1,8 +1,10 @@
 // Busy: what runs right now, like Sidekiq's Busy tab. Every running job of every project (in
 // a cluster, of every node), longest running first, with where it runs, since when, its
-// attempt, its newest timeline line and the CPU and memory it used so far. A running job can
-// be stopped (its side effects are undone) or interrupted (they are kept). Paused queues are
-// listed with a Resume button. Reloads every 2 s, in place: rows are keyed by job id.
+// attempt, its newest timeline line and the CPU and memory it used so far. A job with no
+// activity for longer than its stuck limit is marked stuck. A running job can be stopped
+// (its side effects are undone), interrupted (they are kept) or, when it does not respond,
+// force killed. Paused queues are listed with a Resume button. Reloads every 2 s, in place:
+// rows are keyed by job id.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
@@ -43,11 +45,19 @@ object BusyPage:
       )),
       child <-- report.map(_.pausedQueues).distinct.map(paused =>
         if paused.isEmpty then emptyNode else pausedNotice(paused, reload)),
+      child <-- jobs.map(_.count(_.stuck)).distinct.map(n =>
+        if n == 0 then emptyNode
+        else
+          div(cls := "notice warn", role := "status",
+            strong(if n == 1 then "1 job is stuck. " else s"$n jobs are stuck. "),
+            "No timeline line and no heartbeat for longer than its limit. It still runs: stop " +
+              "it, or kill it if it does not respond to a stop.")),
       div(
         cls := "tiles busy-tiles",
         tile("running now", jobs.map(_.size.toString)),
         tile("longest running",
           jobs.map(_.headOption.fold("-")(j => Format.span(j.runningMillis)))),
+        tile("stuck", jobs.map(_.count(_.stuck).toString)),
         tile("projects busy", jobs.map(_.map(_.project).distinct.size.toString)),
         tile("nodes answering",
           report.map(r => s"${r.nodes.count(_.answered)} of ${r.nodes.size}"))
@@ -74,6 +84,7 @@ object BusyPage:
     val link = Page.address(Page.JobDetail(id), first.project)
     val busy = Var(false)
     tr(
+      cls <-- job.map(j => if j.stuck then "stuck-row" else ""),
       td(a(href := link, title := id, code(Format.shortId(id)))),
       td(div(cls := "clip", title := first.project, first.project)),
       td(div(cls := "clip", title := first.queue, first.queue)),
@@ -97,20 +108,43 @@ object BusyPage:
           onClick --> (_ => act(first, revert = true, busy, reload))),
         button(cls := "button tiny", disabled <-- busy.signal,
           title := "Interrupt it and keep its side effects", "Interrupt",
-          onClick --> (_ => act(first, revert = false, busy, reload)))
+          onClick --> (_ => act(first, revert = false, busy, reload))),
+        button(cls := "button tiny danger", disabled <-- busy.signal,
+          title := "End it now as Failed, without waiting for it to respond", "Kill",
+          onClick --> (_ => kill(first, busy, reload)))
       )
     )
 
-  // The newest timeline line, and a mark when the job has said nothing for a while.
+  // The newest timeline line, and a mark when the job is stuck (past its limit) or has
+  // said nothing for a while (no limit set).
   private def activity(j: BusyJob): HtmlElement =
-    val now   = j.startedAt + j.runningMillis
-    val quiet = j.runningMillis > quietAfterMs && j.activityAt.exists(_ < now - quietAfterMs)
+    val quiet = !j.stuck && j.stuckAfterSeconds.isEmpty && j.runningMillis > quietAfterMs &&
+      j.idleSeconds * 1000 > quietAfterMs
     div(
       j.activity.fold[HtmlElement](span(cls := "muted", "-"))(t =>
         div(cls := "clip", title := t, t)),
+      Option.when(j.stuck)(span(cls := "pill stuck-pill",
+        title := s"No activity for ${Format.span(j.idleSeconds * 1000)}; its limit is " +
+          s"${j.stuckAfterSeconds.fold("-")(s => Format.span(s * 1000))}",
+        s"stuck, idle ${Format.span(j.idleSeconds * 1000)}")),
       Option.when(quiet)(span(cls := "pill quiet-pill",
         title := "No new timeline line for over a minute: it may be stuck, or just slow", "quiet"))
     )
+
+  private def kill(j: BusyJob, busy: Var[Boolean], reload: Observer[Unit]): Unit =
+    val id = Format.shortId(j.id)
+    val question = s"Kill job $id of ${j.project}? It is closed as Failed at once and not run " +
+      "again. Its work is left behind without waiting, so a side effect it had started (an HTTP " +
+      "call, a query) may still finish. Use Stop first when the job still responds."
+    if dom.window.confirm(question) then
+      busy.set(true)
+      ServerApi.killIn(j.project, j.id).foreach { reply =>
+        busy.set(false)
+        reply match
+          case Left(e)  => Toast.error(e)
+          case Right(_) => Toast.ok(s"Job $id killed: it failed with the code killed.")
+        reload.onNext(())
+      }(unsafeWindowOwner)
 
   private def memory(j: BusyJob): String =
     if j.peakRssBytes > 0 then s"${Format.memory(j.peakRssBytes)} peak"

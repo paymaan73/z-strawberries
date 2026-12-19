@@ -1,5 +1,6 @@
-// The top of a job's page: what the job is (id, queue, handler, key, payload), how it is
-// going (status, attempts, error) and, in one sentence, what that status means.
+// The top of a job's page: what the job is (id, queue, handler, key, priority, unique key,
+// limits, payload), how it is going (status, attempts, error) and, in one sentence, what
+// that status means.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
@@ -27,7 +28,16 @@ object JobHeader:
       fact("queue", child <-- job.map(_.queue).distinct.map(q => Router.link(Page.Jobs(queue = q), q))),
       fact("handler", text <-- job.map(_.handler)),
       fact("partition key", child <-- job.map(_.key).distinct.map(_.fold[Node](span(cls := "muted", "-"))(code(_)))),
+      fact("priority", child <-- job.map(_.priority).distinct.map(p =>
+        span(JobsTable.priority(p), " ",
+          span(cls := "muted small", Priority.describe(p).dropWhile(_ != '('))))),
+      optional("unique key", job.map(_.unique).distinct)(u =>
+        span(code(u.key), span(cls := "muted small", s" held ${u.describe}"))),
       fact("attempts", text <-- job.map(_.attempts.toString)),
+      optional("runtime limit", job.map(_.maxRuntimeSeconds).distinct)(s =>
+        s"${Format.span(s * 1000)} over all attempts"),
+      optional("stuck after", job.map(_.stuckAfterSeconds).distinct)(s =>
+        s"${Format.span(s * 1000)} without activity"),
       optional("error code", job.map(_.errorCode).distinct)(c => code(c)),
       optional("idempotency key", job.map(_.idempotencyKey).distinct)(k => code(k)),
       optional("batch", job.map(_.batch).distinct)(b =>
@@ -54,6 +64,9 @@ object JobHeader:
       case JobStatus.Enqueued    => "Waits in its queue for a free worker."
       case JobStatus.Running     => s"A worker runs it right now ($effects so far)."
       case JobStatus.Succeeded   => s"Finished successfully with $effects."
+      case JobStatus.Failed if job.error.exists(_.startsWith("force killed")) =>
+        "Force killed: it was closed without waiting for it and will not run again by itself. " +
+          "A side effect it had started may still have finished; check before running it again."
       case JobStatus.Failed      =>
         val tries = if job.attempts > 0 then s" after ${Format.plural(job.attempts, "attempt")}" else ""
         s"Failed$tries and will not run again by itself."

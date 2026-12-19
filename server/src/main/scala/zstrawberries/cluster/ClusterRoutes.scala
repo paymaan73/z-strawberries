@@ -9,7 +9,7 @@ import zio.http.*
 import zio.json.*
 import zstrawberries.api.{ApiDocs, ApiRoutes, LiveRoutes, ProjectRoutes, SystemMonitor}
 import zstrawberries.api.ProjectRoutes.Answer
-import zstrawberries.engine.{ProjectDirectory, WorkSwitch}
+import zstrawberries.engine.{Engine, ProjectDirectory, WorkSwitch}
 import zstrawberries.model.{ClusterOverview, NodeOverview, ProjectPlacement}
 
 object ClusterRoutes:
@@ -18,23 +18,26 @@ object ClusterRoutes:
   /** The paths only a project's leader can answer. */
   private val leaderOnly =
     Set("jobs", "queues", "handlers", "topics", "races", "flows", "scripts", "migrate", "batches",
-      "usage")
+      "usage", "alerts")
 
-  /** How one project answers on this node. */
-  def project(name: String, member: ClusterProjects.Member, console: Routes[Client, Response]): Answer =
+  /** How one project answers on this node. `more`: routes of the engine besides the API's
+    * own (the alert API). */
+  def project(name: String, member: ClusterProjects.Member, console: Routes[Client, Response],
+      more: Engine => Routes[Any, Response] = _ => Routes.empty): Answer =
     req =>
       req.path.segments.headOption match
         case Some("events")                 => LiveRoutes.eventsFrom(member.node.liveEvents)(req).merge
         case Some("console")                => console(req).merge
-        case Some(first) if leaderOnly(first) => answer(name, member, req)
+        case Some(first) if leaderOnly(first) => answer(name, member, req, more)
         case _ => ZIO.succeed(ProjectRoutes.error(Status.NotFound,
                     s"not available in a cluster: ${req.method} ${req.path.encode}"))
 
-  private def answer(name: String, member: ClusterProjects.Member, req: Request): ZIO[Client & Scope, Nothing, Response] =
+  private def answer(name: String, member: ClusterProjects.Member, req: Request,
+      more: Engine => Routes[Any, Response]): ZIO[Client & Scope, Nothing, Response] =
     member.leader.engine.flatMap {
       case Some(engine) =>
         // A 500 here usually means we lost the leadership while answering: say "retry".
-        ApiRoutes.routes(engine).runZIO(req).flatMap { response =>
+        (ApiRoutes.routes(engine) ++ more(engine)).runZIO(req).flatMap { response =>
           if response.status != Status.InternalServerError then ZIO.succeed(response)
           else member.node.isLeaderReady.map(leading => if leading then response else unavailable)
         }

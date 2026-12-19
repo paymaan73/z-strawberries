@@ -1,0 +1,250 @@
+# Default values for the z-strawberries chart. See README.md next to this file.
+
+image:
+  repository: ghcr.io/paymaan73/z-strawberries
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# single: one server (a StatefulSet of 1 with its own volume).
+# cluster: a Raft cluster of cluster.replicas nodes (3 or 5), multi-master by project.
+mode: single
+
+cluster:
+  # 3 survives one failed node, 5 survives two. Even numbers add no safety.
+  replicas: 3
+  raftPort: 9090
+  leaderLeaseMs: 5000
+  # auto: projects move back to their preferred node after a restart; off: they stay.
+  rebalance: auto
+
+# The organization this release belongs to (lowercase letters, digits and -).
+org: default
+orgTitle: ""
+
+httpPort: 8080
+
+# On a stop signal the server goes quiet and waits this long for running jobs; in a cluster,
+# how long each project may take to end its jobs before it is handed over (also on a drain).
+shutdownTimeoutSeconds: 25
+# Added to the shutdown timeout for terminationGracePeriodSeconds: JVM start of the drain
+# command, the stop itself and the flush of logs and traces.
+terminationGraceExtraSeconds: 15
+
+jvm:
+  # Passed as -J-Xmx; keep it below the memory limit (about 70%).
+  maxHeap: 512m
+  extraArgs: []
+
+persistence:
+  enabled: true
+  size: 10Gi
+  # "" uses the cluster's default StorageClass.
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  annotations: {}
+
+# API keys. Without keys the API is open to anyone who can reach the Service.
+apiKeys:
+  # A Secret of your own with the key "api-keys" (one key per line).
+  existingSecret: ""
+  # Or keys the chart puts into a Secret it creates. Prefer existingSecret in production.
+  keys: []
+
+# Encryption at rest of job payloads and results (docs/encryption.md).
+encryption:
+  enabled: false
+  # The key new lines are encrypted with; default: the first key.
+  activeKeyId: ""
+  # A Secret of your own with the key "keys": one ID:BASE64 per line (openssl rand -base64 32).
+  existingSecret: ""
+  # Or keys the chart puts into a Secret it creates, e.g. ["2026a:BASE64..."].
+  keys: []
+
+# Off-site backups to S3, MinIO or Cloudflare R2 (docs/backups.md).
+backups:
+  enabled: false
+  bucket: ""
+  # Empty: AWS S3 in the region. MinIO: http://minio.minio:9000.
+  # R2: https://ACCOUNT.r2.cloudflarestorage.com
+  endpoint: ""
+  region: us-east-1
+  prefix: z-strawberries
+  # "" decides by the endpoint (path style for anything but amazonaws.com).
+  pathStyle: ""
+  everyMinutes: 60
+  keep: 24
+  keepDays: 0
+  credentials:
+    # A Secret with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and optionally
+    # AWS_SESSION_TOKEN), or the two values below. Access keys are required: instance
+    # roles and IRSA web identity tokens are not supported yet.
+    existingSecret: ""
+    accessKeyId: ""
+    secretAccessKey: ""
+
+# OpenTelemetry tracing and metrics export over OTLP (docs/tracing.md).
+otel:
+  enabled: false
+  # Standard OTEL_* variables, e.g. the collector's endpoint and protocol.
+  env:
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability:4317
+    OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+
+# The dashboard's address as people reach it: links in alert and Slack messages, and the
+# SSO redirect. Empty: http://localhost:<httpPort>.
+publicUrl: ""
+# Behind an Ingress or load balancer: take the client address for the audit log from
+# X-Forwarded-For.
+trustProxy: false
+
+# Alerts and notifications (docs/alerts.md). Rules and channels are made in the dashboard,
+# the API or the CLI; these are the server's settings.
+alerts:
+  enabled: true
+  everySeconds: 10
+  # Email channels need an SMTP server.
+  smtp:
+    host: ""
+    port: ""
+    # starttls, tls or off; empty decides by the port.
+    tls: ""
+    from: ""
+    user: ""
+    # A Secret of your own with the key "smtp-password", or the value below.
+    existingSecret: ""
+    password: ""
+
+# The Slack app (docs/slack.md): /zs commands, questions and alert buttons. Its routes are
+# public but every request must carry Slack's signature.
+slack:
+  enabled: false
+  # The project questions are about by default, and channel -> project ("C123=shop,C456=ops").
+  project: default
+  channels: ""
+  # Slack user ids that may confirm changes ("U123,U456"). With access control on (API keys
+  # or SSO) an empty list lets nobody change anything from Slack.
+  writeUsers: ""
+  # A Secret of your own with the keys "slack-signing-secret" and (optional)
+  # "slack-bot-token", or the values below.
+  existingSecret: ""
+  signingSecret: ""
+  botToken: ""
+
+# Single sign-on for the dashboard with OpenID Connect, and the roles it gives
+# (docs/security.md). Named API keys and roles are managed in the app (Admin page).
+sso:
+  enabled: false
+  issuer: ""
+  clientId: ""
+  # The sign-in button's name, e.g. Okta.
+  name: ""
+  scopes: ""
+  # WHO=ROLE[:PROJECT] entries, e.g. "@example.com=viewer; group:ops=operator".
+  roles: ""
+  emailClaim: ""
+  groupsClaim: ""
+  # Empty: <publicUrl>/auth/callback.
+  redirectUrl: ""
+  sessionHours: ""
+  # A Secret of your own with the keys "sso-client-secret" and "session-secret" (32+
+  # characters; the same for every node, required in cluster mode), or the values below.
+  existingSecret: ""
+  clientSecret: ""
+  sessionSecret: ""
+
+# The assistant and MCP server (docs/ai.md). Write tools need writeMode and an operator role.
+assistant:
+  writeMode: false
+  # A Secret of your own with the key "ANTHROPIC_API_KEY" (optional: MCP works without it).
+  existingSecret: ""
+
+# Extra environment variables (list of EnvVar) and sources.
+env: []
+envFrom: []
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 768Mi
+  limits:
+    memory: 1Gi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automount: false
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: jobs.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# Prometheus Operator ServiceMonitor for /metrics.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}
+  # With API keys, /metrics needs one. Defaults to the chart's Secret (key "metrics-key");
+  # set both for an existingSecret.
+  bearerTokenSecret:
+    name: ""
+    key: ""
+
+# Cluster mode only: at most one node down by choice (drain, upgrade) at a time.
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+probes:
+  startup:
+    # The log is replayed before the port opens: give a large data directory time.
+    periodSeconds: 5
+    failureThreshold: 120
+  liveness:
+    periodSeconds: 10
+    failureThreshold: 6
+  readiness:
+    periodSeconds: 2
+    failureThreshold: 2
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+# Empty: in cluster mode, nodes prefer different Kubernetes nodes.
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
