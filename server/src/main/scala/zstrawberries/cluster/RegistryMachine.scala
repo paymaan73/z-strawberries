@@ -15,8 +15,12 @@ import org.apache.ratis.statemachine.impl.{BaseStateMachine, SimpleStateMachineS
 import org.apache.ratis.util.MD5FileUtil
 import zio.json.*
 import zstrawberries.engine.Projects.{Saved, SavedProject}
+import zstrawberries.store.LineCipher
 
-final class RegistryMachine extends BaseStateMachine:
+/** `cipher` encrypts the access control changes (keys, users, the audit log) and the
+  * security part of snapshots once the cluster version has reached Protocol.encryption; the
+  * project list, node versions and drains stay plain (docs/encryption.md). */
+final class RegistryMachine(cipher: LineCipher = LineCipher.off) extends BaseStateMachine:
   import RegistryMachine.*
   private val storage = SimpleStateMachineStorage()
   private val state   = AtomicReference(Saved(Nil))
@@ -38,6 +42,15 @@ final class RegistryMachine extends BaseStateMachine:
 
   override def getStateMachineStorage: SimpleStateMachineStorage = storage
 
+  // Encrypt what this node writes now: encryption on, and every node can read it.
+  private def sealing: Boolean =
+    cipher.writes && state.get.clusterVersion >= Protocol.encryption
+
+  /** One change as it goes into the meta log: access control changes encrypted when on. */
+  def encode(change: Change): String = change match
+    case Change.Security(_) if sealing => cipher.seal(change.toJson)
+    case _                             => change.toJson
+
   override def initialize(server: RaftServer, group: RaftGroupId, raft: RaftStorage): Unit =
     super.initialize(server, group, raft)
     storage.init(raft)
@@ -47,7 +60,8 @@ final class RegistryMachine extends BaseStateMachine:
 
   override def applyTransaction(trx: TransactionContext): CompletableFuture[Message] =
     val entry = trx.getLogEntry
-    entry.getStateMachineLogEntry.getLogData.toStringUtf8.fromJson[Change] match
+    val raw   = entry.getStateMachineLogEntry.getLogData.toStringUtf8
+    cipher.open(raw).left.map(_.message).flatMap(_.fromJson[Change]) match
       case Right(Change.Security(c)) =>
         secured.updateAndGet(s => zstrawberries.security.SecurityState.applyChange(s, c))
       case Right(change) => state.updateAndGet(s => applyTo(s, change))
@@ -66,7 +80,9 @@ final class RegistryMachine extends BaseStateMachine:
     if last == null then -1L
     else
       val file = storage.getSnapshotFile(last.getTerm, last.getIndex)
-      Files.writeString(file.toPath, ClusterSecurity.snapshot(state.get, secured.get), UTF_8)
+      val seal = Option.when(sealing)((text: String) => cipher.seal(text))
+      Files.writeString(file.toPath, ClusterSecurity.snapshot(state.get, secured.get, seal),
+        UTF_8)
       val md5 = MD5FileUtil.computeAndSaveMd5ForFile(file)
       storage.updateLatestSnapshot(SingleFileSnapshotInfo(FileInfo(file.toPath, md5), last))
       last.getIndex
@@ -77,7 +93,7 @@ final class RegistryMachine extends BaseStateMachine:
       text.fromJson[Saved] match
         case Right(saved) =>
           state.set(saved)
-          secured.set(ClusterSecurity.fromSnapshot(text))
+          secured.set(ClusterSecurity.fromSnapshot(text, cipher, log.error(_)))
         case Left(error) =>
           unreadable.incrementAndGet()
           Metrics.unreadable("meta", 1)

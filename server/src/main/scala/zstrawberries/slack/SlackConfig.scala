@@ -7,17 +7,22 @@ final case class SlackConfig(
     botToken: Option[String],         // ZSTRAWBERRIES_SLACK_BOT_TOKEN: answers to mentions, DMs
     project: String,                  // the project questions are about by default
     channels: Map[String, String],    // Slack channel id -> project
-    writeUsers: Set[String],          // Slack user ids that may confirm changes (empty: all)
+    writeUsers: Set[String],          // Slack user ids that may confirm changes (empty: all,
+                                      // or nobody when `restricted`)
     api: String,                      // Slack's Web API (a fake one in tests)
     publicUrl: String,                // the dashboard, for links
-    maxSkewSeconds: Long = 300        // requests older than this are refused (replays)
+    maxSkewSeconds: Long = 300,       // requests older than this are refused (replays)
+    // Access control is on (API keys or SSO): an empty writeUsers then lets nobody change
+    // anything from Slack, instead of everybody (docs/security.md).
+    restricted: Boolean = false
 ):
   def on: Boolean = signingSecret.isDefined
 
   def projectFor(channel: Option[String]): String =
     channel.flatMap(channels.get).getOrElse(project)
 
-  def mayWrite(user: String): Boolean = writeUsers.isEmpty || writeUsers.contains(user)
+  def mayWrite(user: String): Boolean =
+    if writeUsers.isEmpty then !restricted else writeUsers.contains(user)
 
 object SlackConfig:
   def from(env: String => Option[String], baseUrl: String): SlackConfig =

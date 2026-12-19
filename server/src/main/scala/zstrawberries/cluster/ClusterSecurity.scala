@@ -21,6 +21,7 @@ import zstrawberries.engine.Projects.Saved
 import zstrawberries.model.{ApiError, AuditRecord}
 import zstrawberries.model.ApiError.Conflict
 import zstrawberries.security.{SecurityChange, SecurityState, SecurityStore}
+import zstrawberries.store.LineCipher
 
 final class ClusterSecurityStore(server: ClusterServer, meta: MetaClient) extends SecurityStore:
   def state: UIO[SecurityState] = ZIO.succeed(server.registry.security)
@@ -42,7 +43,7 @@ final class ClusterSecurityStore(server: ClusterServer, meta: MetaClient) extend
   // Committed by the meta leader; then wait until this node has applied it too.
   private def submit(c: SecurityChange): Task[Unit] =
     val change: RegistryMachine.Change = RegistryMachine.Change.Security(c)
-    meta.send(change.toJson).flatMap { index =>
+    meta.send(server.registry.encode(change)).flatMap { index =>
       ZIO.succeed(server.registry.appliedIndex)
         .repeat(Schedule.recurUntil[Long](_ >= index) && Schedule.spaced(20.millis))
         .timeoutFail(RuntimeException("this node did not apply the change in time"))(10.seconds)
@@ -79,17 +80,31 @@ object ClusterSecurity:
 
   /** The meta snapshot: the project list as always, with the security state beside it in a
     * field older builds ignore. Without any security state it is exactly the old document. */
-  def snapshot(saved: Saved, security: SecurityState): String =
+  def snapshot(saved: Saved, security: SecurityState,
+      seal: Option[String => String] = None): String =
     if security == SecurityState.empty then saved.toJson
     else
-      (saved.toJsonAST, security.toJsonAST) match
-        case (Right(Json.Obj(fields)), Right(sec)) => Json.Obj(fields :+ ("security" -> sec)).toJson
-        case _                                     => saved.toJson
+      // With encryption at rest the security part is one encrypted string ("enc1:...").
+      val sec: Either[String, Json] = seal match
+        case Some(f) => Right(Json.Str(f(security.toJson)))
+        case None    => security.toJsonAST
+      (saved.toJsonAST, sec) match
+        case (Right(Json.Obj(fields)), Right(s)) => Json.Obj(fields :+ ("security" -> s)).toJson
+        case _                                   => saved.toJson
 
   /** The security state in a meta snapshot (empty in snapshots of older builds). The audit
     * chain is checked; a break is kept as the state's problem. */
-  def fromSnapshot(text: String): SecurityState =
+  def fromSnapshot(text: String, cipher: LineCipher = LineCipher.off,
+      warn: String => Unit = _ => ()): SecurityState =
     text.fromJson[Json.Obj].toOption.flatMap(_.get("security"))
-      .flatMap(_.as[SecurityState].toOption)
+      .flatMap {
+        case Json.Str(encrypted) =>
+          cipher.open(encrypted) match
+            case Right(plain) => plain.fromJson[SecurityState].toOption
+            case Left(problem) =>
+              warn(s"the access control part of the meta snapshot: ${problem.message}")
+              None
+        case other => other.as[SecurityState].toOption
+      }
       .map(s => s.copy(problem = s.problem.orElse(s.verify.problem)))
       .getOrElse(SecurityState.empty)

@@ -139,6 +139,14 @@ def genuine(secret, headers, body):
     return hmac.compare_digest("sha256=" + mac, headers["X-ZS-Signature"])
 ```
 
+## Who may do what
+
+With access control on ([security.md](security.md)), a viewer of the project reads rules,
+channels (secrets masked) and incidents; an operator also acknowledges incidents; only an
+admin creates, changes and deletes rules and channels, and sends a test message. Every
+change is in the audit log (`alerts.rule-create`, `alerts.channel-save`, `alerts.ack`, ...).
+A `JobStuck` rule also fires for a job the engine marked stuck (its `stuckAfterSeconds`).
+
 ## In a cluster
 
 Each project's rules run on that project's leader only, next to its engine. Incidents and

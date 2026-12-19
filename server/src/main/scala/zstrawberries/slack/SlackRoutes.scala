@@ -19,13 +19,17 @@ import zstrawberries.slack.SlackBot.string
 
 object SlackRoutes:
   /** The Slack app on the assistant's parts (same tools, same business context). */
-  def make(config: SlackConfig, ai: AiParts): UIO[Routes[Client, Response]] =
+  def make(config: SlackConfig, ai: AiParts, audit: SlackAudit = SlackAudit.none)
+      : UIO[Routes[Client, Response]] =
     ZIO.logInfo(if !config.on then "slack: off (no ZSTRAWBERRIES_SLACK_SIGNING_SECRET)"
       else s"slack: on at /slack/commands, /slack/events, /slack/interactions; questions " +
         s"${if ai.assistant.isDefined then "answered by the assistant" else "get setup help"}" +
-        s"; changes ${if ai.tools.write then "on, with Confirm" else "off"}" +
+        s"; changes ${if !ai.tools.write then "off"
+          else if config.restricted && config.writeUsers.isEmpty then
+            "off (access control is on: set ZSTRAWBERRIES_SLACK_WRITE_USERS)"
+          else "on, with Confirm"}" +
         (if config.botToken.isEmpty then "; no bot token (mentions are not answered)" else "")) *>
-      routes(config, SlackBot(config, ai, SlackApi(config)))
+      routes(config, SlackBot(config, ai, SlackApi(config), audit))
 
   def routes(config: SlackConfig, bot: SlackBot): UIO[Routes[Client, Response]] =
     Ref.make(Map.empty[String, Long]).map { seen =>

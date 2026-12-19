@@ -60,7 +60,8 @@ object Security:
 
   /** `cluster`: the nodes must share the session secret and call each other with an env key. */
   def make(config: SecurityConfig, store: SecurityStore, client: Client, dataDir: String,
-      cluster: Boolean): ZIO[Scope, Throwable, Security] =
+      cluster: Boolean, cipher: zstrawberries.store.LineCipher = zstrawberries.store.LineCipher.off)
+      : ZIO[Scope, Throwable, Security] =
     for
       _        <- ZIO.when(cluster && config.sso.isDefined && config.envKeys.isEmpty)(ZIO.fail(
                     IllegalArgumentException("cluster mode with SSO: set ZSTRAWBERRIES_API_KEYS " +
@@ -71,7 +72,7 @@ object Security:
                       "ZSTRAWBERRIES_SESSION_SECRET to the same value on every node")))
       audit    <- AuditLog.make(store)
       sessions <- ZIO.foreach(config.sso)(_ =>
-                    Sessions.secret(config.sessionSecret, dataDir)
+                    Sessions.secret(config.sessionSecret, dataDir, cipher)
                       .map(Sessions(_, config.sessionHours, config.secureCookies)))
       oidc     <- ZIO.foreach(config.sso)(Oidc.make(_, client))
       internal  = Option.when(!config.open && config.envKeys.isEmpty)(Crypto.randomToken(32))

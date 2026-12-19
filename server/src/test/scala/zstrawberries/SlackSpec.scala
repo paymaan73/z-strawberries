@@ -36,7 +36,8 @@ object SlackSpec extends ZIOSpecDefault:
   final case class Bot(routes: Routes[Client, Response], engine: Engine, fake: Fake)
 
   /** The Slack routes on an engine with alerting; `claude`: a fake model, else none. */
-  def bot(write: Boolean, claude: Option[Claude] = None, users: Set[String] = Set.empty)
+  def bot(write: Boolean, claude: Option[Claude] = None, users: Set[String] = Set.empty,
+      restricted: Boolean = false, audit: SlackAudit = SlackAudit.none)
       : ZIO[Scope & Client, Throwable, Bot] =
     for
       fake    <- fakeHttp
@@ -49,8 +50,8 @@ object SlackSpec extends ZIOSpecDefault:
                    apiKey = claude.map(_ => "test-key"))
       parts   <- AiSetup.parts(ai, directory(e, a), server, None, context, claude)
       config   = SlackConfig(Some(secret), Some("xoxb-bot"), "default", Map("C9" -> "default"),
-                   users, fake.url, "http://zs.test")
-      routes  <- SlackRoutes.routes(config, SlackBot(config, parts, SlackApi(config)))
+                   users, fake.url, "http://zs.test", restricted = restricted)
+      routes  <- SlackRoutes.routes(config, SlackBot(config, parts, SlackApi(config), audit))
     yield Bot(routes, e, fake)
 
   def signed(path: String, body: String, form: Boolean = true, ts: Option[Long] = None,
@@ -157,6 +158,37 @@ object SlackSpec extends ZIOSpecDefault:
         answers.last.body.contains("\"replace_original\":true"),
         again.updatedAt > job.updatedAt
       )
+    },
+    test("with access control on, changes need the Slack write list; every one is audited") {
+      def confirmValue(offer: Json.Obj): String =
+        offer.get("blocks").collect { case Json.Arr(bs) => bs }.toList.flatten
+          .flatMap(_.toJson.fromJson[Json.Obj].toOption)
+          .flatMap(_.get("elements").collect { case Json.Arr(es) => es }.toList.flatten)
+          .flatMap(_.toJson.fromJson[Json.Obj].toOption)
+          .find(_.get("action_id").contains(Json.Str("zs_confirm")))
+          .flatMap(_.get("value")).collect { case Json.Str(v) => v }.get
+      for
+        seen    <- Ref.make(Vector.empty[(String, String, String)])
+        audit    = new SlackAudit:
+                     def record(user: String, action: String, target: String, project: String,
+                         result: String, detail: String) =
+                       seen.update(_ :+ (user, action, result))
+        nobody  <- bot(write = true, restricted = true, audit = audit)
+        job0    <- failedJob(nobody.engine)
+        refused <- command(nobody, s"retry ${job0.id}")
+        _       <- click(nobody, "zs_ack", """{"p":"default","i":"x"}""")
+        _       <- nobody.fake.waitFor(1, "answers")
+        b       <- bot(write = true, users = Set("U1"), restricted = true, audit = audit)
+        job     <- failedJob(b.engine)
+        offer   <- command(b, s"retry ${job.id}")
+        before  <- b.fake.seen.get.map(_.size)
+        _       <- click(b, "zs_confirm", confirmValue(offer._2))
+        _       <- b.fake.waitFor(before + 1, "answers")
+        records <- seen.get
+      yield assertTrue(
+        text(refused._2).contains("ZSTRAWBERRIES_SLACK_WRITE_USERS"),
+        records.contains(("U1", "alerts.ack", "denied")),
+        records.contains(("U1", "retry_job", "ok")))
     },
     test("questions: setup help without a key, the assistant's answer with one") {
       for
