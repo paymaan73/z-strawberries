@@ -113,6 +113,12 @@ during upload) and is never restored. Incomplete backups older than a day are de
 Backups are logical copies of the jobs, not of Raft terms, the cluster membership, or a
 node's drain state.
 
+A cluster backup also leaves out access control: named API keys, users and their grants, and
+the audit log live in the meta group and are not in it. Keep them safe separately: export the
+audit log (`z-strawberries audit export`) on a schedule, and after a restore create the keys
+again or keep using the keys from `ZSTRAWBERRIES_API_KEYS`. A single server's backup does
+include them, because they are files in `<data dir>/security`.
+
 ## Backing up now
 
 - **Dashboard:** Backup page, **Off-site backups (S3)**, **Back up now**. It also shows the
