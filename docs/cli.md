@@ -14,6 +14,14 @@ z-strawberries run-now 3f2a                 # a recurring job keeps its schedule
 z-strawberries stop 1cf0d6ef                # interrupt and revert; shows what was undone
                                             # (a stopped job run again does its steps again)
 z-strawberries interrupt 1cf0d6ef           # interrupt and keep its side effects
+z-strawberries kill 1cf0d6ef                # end a job that does not respond: Failed, not
+                                            # run again (its call may still finish)
+z-strawberries enqueue reports send_report user=7 --priority high --unique-fields user
+                                            # one report per user until it ended (409 names
+                                            # the job that holds the key)
+z-strawberries enqueue imports import_users --unique nightly --on-conflict existing \
+  --max-runtime 3600 --stuck-after 300      # the running import if there is one; limits
+z-strawberries jobs --priority 9            # only critical jobs
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
 z-strawberries retry 1cf0d6ef               # run an ended job again
 z-strawberries retry --queue emails --code smtp_down --yes   # many at once (without --yes: count)
@@ -24,6 +32,8 @@ z-strawberries queues                       # lanes, running, waiting, counts, s
 z-strawberries queue pause emails           # start no job of this queue (running ones end,
                                             # new ones wait); kept across restarts
 z-strawberries queue resume emails          # its jobs start again
+z-strawberries queue update emails --project shop --partitions 8 --stuck-after 120
+                                            # applies at once, no restart; running jobs go on
 z-strawberries busy [--project P]           # every running job of every project and node:
                                             # where, since when, attempt, what it does now
 z-strawberries system                       # uptime, workers, CPU, memory, threads, disk
@@ -36,12 +46,34 @@ z-strawberries node drain n1 --wait         # cluster: hand n1's projects to oth
                                             # return when it leads nothing (--timeout, 300 s)
 z-strawberries node undrain n1              # cluster: n1 may lead projects again
 z-strawberries node n1                      # cluster: is n1 draining, what it leads
+z-strawberries backups                      # off-site backups to S3: settings, last result,
+                                            # this node's backups (docs/backups.md)
+z-strawberries backups now                  # back up to S3 now
+z-strawberries backups verify latest        # download, check every SHA-256, replay the log
+z-strawberries backups restore latest --to ./restored   # rebuild a data directory
 z-strawberries ask "Why did payments fail in the last hour?"   # the built-in assistant
                                             # (needs ANTHROPIC_API_KEY on the server; docs/ai.md)
+z-strawberries alerts                       # open incidents, alert rules, channels (docs/alerts.md)
+z-strawberries alerts channel save ops.json # add or change a channel from a JSON file
+z-strawberries alerts rule save rule.json   # add a rule (or change it: the file has its "id")
+z-strawberries alerts test ops-slack        # send a test message to a channel
+z-strawberries alerts ack 9b1c2d3e-...      # acknowledge an incident: no more messages
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c
 z-strawberries scheduled
+z-strawberries whoami                       # who this key is, its roles
+z-strawberries key create ci --grants operator:shop,viewer --expires-days 90
+                                            # a named key; the token is shown once
+z-strawberries keys                         # named keys (never their tokens)
+z-strawberries key rotate 1a2b3c4d5e6f --grace 3600   # new token; the old one works 1 h more
+z-strawberries key revoke 1a2b3c4d5e6f --yes
+z-strawberries user grant ana@example.com --grants operator:shop   # SSO users (also: users,
+                                            # user disable, enable, revoke-sessions, remove)
+z-strawberries audit --actor ana@example.com --action jobs. --since 2026-12-01
+z-strawberries audit export --out audit.jsonl
+z-strawberries audit verify [--file audit.jsonl]      # check the hash chain
+z-strawberries access settings --audit-reads off --retention-days 90
 z-strawberries help                         # every command and option
 ```
 
@@ -65,5 +97,19 @@ watching all jobs (Ctrl+C to stop)
   `ZSTRAWBERRIES_API_KEY`. On the server itself the tool picks up the server's own API key,
   so `docker exec zs z-strawberries jobs` works as is.
 - `--project NAME` (or `ZSTRAWBERRIES_PROJECT`) picks the project.
+- `alerts` has `incidents [--all] [--limit N]`, `rules`, `rule save FILE`, `rule delete ID`,
+  `channels`, `channel save FILE`, `channel delete NAME`, `test NAME` and `ack ID`. The
+  files hold the JSON the API takes (see [alerts.md](alerts.md)); secrets come back masked,
+  and a masked value saved again keeps the stored secret. `alerts test` exits with 1 when
+  the receiver refused the message.
+- A named key (`zsk_...`) works like the server's key, within its role; a command it may
+  not run exits with 1 and says which role it needs. Keys, users, audit and access
+  settings need an admin; see [security.md](security.md).
+- `backups verify` and `backups restore` do not call the server: they run where you start
+  them, read the bucket with the `ZSTRAWBERRIES_BACKUP_S3_*` (or `AWS_*`) variables and
+  decrypt with the `ZSTRAWBERRIES_ENCRYPTION_*` keys, like the server. `--node N` picks a
+  node's backups in a cluster, `--org O` another org, `--no-check` skips the replay (the
+  checksums are always checked). Restore needs an absent or empty `--to` directory. They are
+  not offered in the dashboard's console.
 - `z-strawberries help` prints the full reference, including projects, script workers,
   import, migrate, backup and topics.

@@ -97,6 +97,6 @@ object AiRoutes:
   private def apiError(e: ApiError): Response =
     e match
       case ApiError.NotFound(m)   => error(Status.NotFound, m)
-      case ApiError.Conflict(m)   => error(Status.Conflict, m)
+      case ApiError.Conflict(m, _) => error(Status.Conflict, m)
       case ApiError.BadRequest(m) => error(Status.BadRequest, m)
       case ApiError.Rejected(m)   => error(Status.TooManyRequests, m)

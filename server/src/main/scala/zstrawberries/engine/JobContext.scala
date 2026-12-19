@@ -7,6 +7,8 @@ import zio.*
 import zio.json.*
 import zstrawberries.model.*
 import zstrawberries.store.JobStore
+import zstrawberries.telemetry.Telemetry
+import io.opentelemetry.api.trace.SpanKind
 
 /** How to undo one side effect that worked. */
 final case class Undo(effect: SideEffect, run: Task[Unit])
@@ -39,13 +41,23 @@ final class JobContext(
   def step[A: JsonEncoder: JsonDecoder](name: String)(work: Task[A]): Task[A] =
     saved.get.map(_.get(s"step:$name")).flatMap {
       case Some(json) =>
-        ZIO.fromEither(json.fromJson[A]).mapError(e => RuntimeException(s"step $name: saved result unreadable: $e"))
-          .tap(_ => recorder.event(job.id, EventKind.Checkpoint, s"step $name: done before, skipped"))
+        val skipped = Telemetry.attrs("zs.step.skipped" -> true)
+        tools.telemetry.span(s"step $name", attributes = skipped)(
+          ZIO.fromEither(json.fromJson[A])
+            .mapError(e => RuntimeException(s"step $name: saved result unreadable: $e"))
+            .tap(_ => recorder.event(job.id, EventKind.Checkpoint,
+              s"step $name: done before, skipped")))
       case None =>
-        work.tap(value =>
-          save(s"step:$name", value.toJson) *>
-            recorder.event(job.id, EventKind.Checkpoint, s"step $name: done and saved"))
+        val ran = Telemetry.attrs("zs.step.skipped" -> false)
+        tools.telemetry.span(s"step $name", attributes = ran)(
+          work.tap(value =>
+            save(s"step:$name", value.toJson) *>
+              recorder.event(job.id, EventKind.Checkpoint, s"step $name: done and saved")))
     }
+
+  /** The W3C traceparent of the span running now (the current side effect, step or
+    * attempt), to pass on to a call the handler makes itself. None when tracing is off. */
+  def traceparent: UIO[Option[String]] = Telemetry.currentTraceparent
 
   /** Saves a value (for example how many rows were imported) that survives retries and restarts. */
   def checkpoint(key: String, value: String): UIO[Unit] = save(key, value)
@@ -73,6 +85,10 @@ final class JobContext(
 
   def log(message: String): UIO[Unit] = recorder.event(job.id, EventKind.Log, message)
 
+  /** Says the job is alive without writing a timeline line: a long step that writes nothing
+    * calls it now and then, so the job is not marked stuck (see stuckAfterSeconds). */
+  def heartbeat: UIO[Unit] = recorder.heartbeat(job.id)
+
   def progress(percent: Int): UIO[Unit] =
     store.get(job.id).flatMap(ZIO.foreachDiscard(_)(j => store.update(j.copy(progress = percent))))
       *> recorder.event(job.id, EventKind.Progress, s"$percent%")
@@ -89,7 +105,8 @@ final class JobContext(
       seq    <- counter.updateAndGet(_ + 1)
       start  <- Time.now
       _      <- recorder.event(job.id, EventKind.SideEffectStarted, s"#$seq $kind $name")
-      result <- call.exit
+      attrs   = Telemetry.attrs("zs.side_effect.kind" -> kind, "zs.side_effect.seq" -> seq)
+      result <- tools.telemetry.span(s"$kind $name", SpanKind.CLIENT, attributes = attrs)(call).exit
       end    <- Time.now
       effect  = SideEffect(job.id, seq, kind, name, start, end - start, result.isSuccess,
                   result.causeOption.map(_.squash.getMessage), UndoStatus.NotNeeded)
@@ -114,7 +131,9 @@ final class JobContext(
                    s"reverting ${stack.size} side effects, newest first")
                )
       _     <- ZIO.foreachDiscard(stack) { undo =>
-                 undo.run.exit.flatMap { exit =>
+                 val seq = Telemetry.attrs("zs.side_effect.seq" -> undo.effect.seq)
+                 tools.telemetry.span(s"undo ${undo.effect.kind} ${undo.effect.name}",
+                   attributes = seq)(undo.run).exit.flatMap { exit =>
                    val status = if exit.isSuccess then UndoStatus.Undone else UndoStatus.UndoFailed
                    store.saveSideEffect(undo.effect.copy(undo = status)) *>
                      recorder.event(job.id, EventKind.Reverted,

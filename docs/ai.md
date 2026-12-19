@@ -10,6 +10,10 @@ your team's chat: "Why did payments fail in the last hour?", "What is running ri
   `z-strawberries ask "..."`. The server calls the Claude API itself. Needs
   `ANTHROPIC_API_KEY` on the server.
 
+The assistant also answers in Slack: `/zs <question>`, a mention of the app, or a direct
+message ([slack.md](slack.md)), with the same tools and context; a change it proposes there
+comes with a Confirm button.
+
 Both know your business through the **business context**: a Markdown text in which you say
 what your projects, queues, handlers and jobs mean, who owns them and which runbook applies.
 
@@ -22,13 +26,14 @@ Read-only, always there:
 | `list_projects` | The organization's projects, their queues and job counts (and each project's leader in a cluster) |
 | `queue_overview` | Per queue: waiting, running, held by a rate limit, paused, oldest wait, a scaling hint, counts by status, successes and failures in the last 5 and 60 minutes |
 | `search_jobs` | Jobs by status, queue, handler, text (id, key, payload, error) and time, newest first |
-| `get_job` | One job (by id or its first 8 characters): error, payload, saved steps, timeline, side effects, children |
+| `get_job` | One job (by id or its first 8 characters): error, payload, priority, unique key, runtime and stuck limits, saved steps, timeline, side effects, children |
 | `recent_failures` | Failed jobs of the last N minutes grouped by queue, handler and error, with sample ids; jobs being retried |
 | `scheduled_jobs` | Delayed and recurring (cron, every N seconds) jobs, soonest first |
 | `server_health` | Version, uptime, CPU, memory, disk, quiet mode; in a cluster the nodes and every project's leader |
 | `metrics_summary` | Per queue and handler over N minutes: succeeded, failed, failure rate, time from enqueue to end, top CPU |
 | `list_batches` | Bulk enqueues and file imports with their progress |
-| `busy_jobs` | What runs right now in every project (and, in a cluster, on every node), longest running first: node, start, attempt, newest timeline line, CPU and memory; the paused queues; nodes that did not answer |
+| `alert_incidents` | The project's alert incidents (open ones unless `open_only` is false): rule, severity, title, detail, count, when it opened and was last seen, resolved or acknowledged; see [alerts.md](alerts.md) |
+| `busy_jobs` | What runs right now in every project (and, in a cluster, on every node), longest running first: node, start, attempt, newest timeline line, CPU and memory, priority, seconds since its last activity and whether it is stuck; how many are stuck; the paused queues; nodes that did not answer |
 
 Write tools, only with `ZSTRAWBERRIES_AI_WRITE=on`:
 
@@ -53,7 +58,9 @@ any node answers (a project's calls go to its leader, as all API calls do).
 2.0 message per request, answered as `application/json` (`initialize`, `ping`, `tools/list`,
 `tools/call`; notifications get `202`). There is no event stream (`GET /mcp` is `405`) and no
 session. It is protected by the API keys like every other route: send
-`Authorization: Bearer <key>`. A request from a browser page on another host (an `Origin`
+`Authorization: Bearer <key>`. With access control on, it needs an organization viewer, and a
+`tools/call` of a write tool an organization operator; every write tool call is in the audit
+log ([security.md](security.md)). A request from a browser page on another host (an `Origin`
 header that is not this host or localhost) gets `403`. Set `ZSTRAWBERRIES_MCP=off` to turn it
 off.
 
@@ -181,8 +188,10 @@ By default both the MCP server and the assistant can only read. With
   `POST /assistant/confirm {"tool","input","project"}`; the server logs every confirmed
   change. `z-strawberries ask` only shows a proposed change.
 
-Anyone with an API key can already make these changes through the API, so write mode adds no
-new power; it lets the AI propose them. Keep API keys to people who may change jobs.
+Anyone with an operator key can already make these changes through the API, so write mode
+adds no new power; it lets the AI propose them. The assistant's chat needs an organization
+viewer, Confirm an organization operator (and is in the audit log), and changing the business
+context an admin.
 
 Payloads, error texts and timeline messages are written by jobs and their inputs, so they can
 contain anything, including text that looks like instructions. The tools return them as data

@@ -18,39 +18,83 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_BATCH_SIZE` | `2000` | group commit: maximum changes written per fsync |
 | `ZSTRAWBERRIES_BATCH_WAIT_MS` | `5` | group commit: maximum wait to fill a batch |
 | `ZSTRAWBERRIES_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
-| `ZSTRAWBERRIES_API_KEYS` | (none: API open) | comma-separated API keys; when set, the API, `/events` and `/metrics` need `Authorization: Bearer <key>` |
+| `ZSTRAWBERRIES_API_KEYS` | (none: API open) | comma-separated server keys (admin keys, also used between cluster nodes); when set, the API, `/events` and `/metrics` need `Authorization: Bearer <key>` or a named key; see [security.md](security.md) |
 | `ZSTRAWBERRIES_API_KEYS_FILE` | (none) | file with one API key per line (`#` starts a comment), e.g. a mounted secret; combined with `ZSTRAWBERRIES_API_KEYS` |
+| `ZSTRAWBERRIES_PUBLIC_URL` | `http://localhost:<port>` | how browsers reach the server; `https://...` makes session cookies `Secure`; the default SSO redirect URL is `<public url>/auth/callback` |
+| `ZSTRAWBERRIES_SSO_ISSUER` | (none: SSO off) | OpenID Connect issuer for the dashboard login (Google, Okta, Azure AD, Keycloak...); see [security.md](security.md#sso-login-for-the-dashboard) |
+| `ZSTRAWBERRIES_SSO_CLIENT_ID`, `ZSTRAWBERRIES_SSO_CLIENT_SECRET` (`_FILE`) | (none) | the application registered at the provider; the secret is never logged |
+| `ZSTRAWBERRIES_SSO_REDIRECT_URL` | `<public url>/auth/callback` | the redirect URL registered at the provider |
+| `ZSTRAWBERRIES_SSO_ROLES` | (none) | who gets which role: `@example.com=viewer; group:ops=operator; ana@example.com=admin; group:shop=operator:shop` |
+| `ZSTRAWBERRIES_SSO_NAME`, `ZSTRAWBERRIES_SSO_SCOPES` | `SSO`, `openid email profile` | the sign-in button's provider name; the scopes asked for |
+| `ZSTRAWBERRIES_SSO_GROUPS_CLAIM`, `ZSTRAWBERRIES_SSO_EMAIL_CLAIM` | `groups`, `email` | ID token claims with the groups and the email (Azure AD: `preferred_username`) |
+| `ZSTRAWBERRIES_SESSION_SECRET` (`_FILE`) | generated into `<data>/security/session.key` | key of the dashboard's session cookies, at least 32 characters; the same on every cluster node |
+| `ZSTRAWBERRIES_SESSION_HOURS` | `8` | how long a dashboard session lasts (1 to 720) |
+| `ZSTRAWBERRIES_TRUST_PROXY` | `off` | `on` takes the client address for the audit log from `X-Forwarded-For` |
 | `ZSTRAWBERRIES_CLUSTER` | (none: single node) | cluster members `id=host:raftPort:httpPort,...`; see [cluster.md](cluster.md) |
 | `ZSTRAWBERRIES_NODE_ID` | (none) | this node's id in `ZSTRAWBERRIES_CLUSTER` |
 | `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal: the server goes quiet and waits this long for running jobs to end; in a cluster, how long each project this node leads may take to end its running jobs before it is handed over (also on a drain); see [deployment.md](deployment.md#restarts-and-rolling-updates) |
 | `ZSTRAWBERRIES_LEADER_LEASE_MS` | `5000` | cluster mode: how long a leader's right to run jobs lasts without the majority; see [cluster.md](cluster.md) |
 | `ZSTRAWBERRIES_REBALANCE` | `auto` | cluster mode: `auto` hands projects back to their preferred node (graceful handover) once it is up and ready again; `off` leaves leaders where they are |
+| `ZSTRAWBERRIES_ENCRYPTION` | `off` | `on` encrypts new log, snapshot and Raft lines (job payloads, results, steps, errors, timelines) with AES-256-GCM; see [encryption.md](encryption.md) |
+| `ZSTRAWBERRIES_ENCRYPTION_KEYS` | (none) | encryption keys `id:base64,...` (32-byte keys: `openssl rand -base64 32`); the first is active. Never logged |
+| `ZSTRAWBERRIES_ENCRYPTION_KEYS_FILE` | (none) | file with one `id:base64` key per line, e.g. a mounted secret; combined with the others |
+| `ZSTRAWBERRIES_ENCRYPTION_KEYS_COMMAND` | (none) | command run once at start that prints `id:base64` lines (a KMS or Vault hook); its output is never logged |
+| `ZSTRAWBERRIES_ENCRYPTION_KEY_ID` | the first key | the key new lines are encrypted with; the others stay for reading |
+| `ZSTRAWBERRIES_BACKUP_S3_BUCKET` | (none: off) | off-site backups to this S3 bucket; see [backups.md](backups.md) |
+| `ZSTRAWBERRIES_BACKUP_S3_ENDPOINT` | `https://s3.<region>.amazonaws.com` | another S3 service, e.g. `http://minio:9000` or `https://<account>.r2.cloudflarestorage.com` |
+| `ZSTRAWBERRIES_BACKUP_S3_REGION` | `AWS_REGION`, else `us-east-1` | the signing region (`auto` for R2) |
+| `ZSTRAWBERRIES_BACKUP_S3_PREFIX` | `z-strawberries` | keys start with `<prefix>/<org>/<node>/` |
+| `ZSTRAWBERRIES_BACKUP_S3_PATH_STYLE` | by endpoint | `true` for `host/bucket/key`; default false for AWS, true for anything else |
+| `ZSTRAWBERRIES_BACKUP_S3_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_SESSION_TOKEN` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | S3 credentials. Never logged |
+| `ZSTRAWBERRIES_BACKUP_EVERY_MINUTES` | `60` | scheduled backups (in a cluster, by the node that leads the project list); `0`: on demand only |
+| `ZSTRAWBERRIES_BACKUP_KEEP` | `24` | newest complete backups kept per node |
+| `ZSTRAWBERRIES_BACKUP_KEEP_DAYS` | `0` | also delete backups older than this (`0`: no age limit); the newest is always kept |
+| `ZSTRAWBERRIES_OTEL` | `off` | `on` exports traces and metrics over OTLP, configured by the standard `OTEL_*` variables (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_SERVICE_NAME`, ...); `OTEL_SDK_DISABLED=true` overrides it; see [tracing.md](tracing.md) |
 | `ANTHROPIC_API_KEY` | (none: assistant off) | turns on the built-in assistant (Ask page, `/assistant/chat`, `ask`); see [ai.md](ai.md). Never logged |
 | `ZSTRAWBERRIES_AI_MODEL` | `claude-opus-5-5` | the assistant's model |
 | `ZSTRAWBERRIES_AI_EFFORT` | `low` | the assistant's effort: `low`, `medium`, `high`, `xhigh` or `max` |
-| `ZSTRAWBERRIES_AI_WRITE` | `off` | `on` offers write tools (retry, stop, cancel, quiet, pause and resume a queue) to MCP clients and the assistant; the assistant's changes need a Confirm |
+| `ZSTRAWBERRIES_AI_WRITE` | `off` | `on` offers write tools (retry, stop, cancel, quiet, pause and resume a queue) to MCP clients and the assistant, and allows changes from Slack; the assistant's and Slack's changes need a Confirm |
 | `ZSTRAWBERRIES_MCP` | `on` | `off` removes the MCP server at `POST /mcp` |
 | `ZSTRAWBERRIES_AI_CONTEXT_FILE` | (none) | Markdown file with the business context for the AI; text saved in the dashboard wins over it |
 | `ZSTRAWBERRIES_AI_MAX_ROUNDS` | `8` | most tool rounds per question (1 to 30) |
 | `ZSTRAWBERRIES_AI_MAX_TOKENS` | `16000` | longest answer of the model, thinking included (1024 to 64000) |
+| `ZSTRAWBERRIES_ALERTS` | `on` | `off` stops running alert rules and sending messages; see [alerts.md](alerts.md) |
+| `ZSTRAWBERRIES_ALERTS_EVERY_SECONDS` | `10` | how often each project's alert rules run (1 to 300) |
+| `ZSTRAWBERRIES_PUBLIC_URL` | the server's address | the dashboard's address, for links in alert and Slack messages |
+| `ZSTRAWBERRIES_SMTP_HOST` | (none: no email) | SMTP server for email alert channels |
+| `ZSTRAWBERRIES_SMTP_PORT` | `587` (`465` with `ssl`, `25` with `off`) | SMTP port |
+| `ZSTRAWBERRIES_SMTP_TLS` | `starttls` | `starttls`, `ssl` or `off` |
+| `ZSTRAWBERRIES_SMTP_USER`, `ZSTRAWBERRIES_SMTP_PASSWORD` | (none) | SMTP login (AUTH PLAIN). The password is never logged |
+| `ZSTRAWBERRIES_SMTP_FROM` | `z-strawberries@<host>` | sender address of alert emails |
+| `ZSTRAWBERRIES_SLACK_SIGNING_SECRET` | (none: Slack app off) | turns on the Slack app (`/zs`, mentions, buttons on alerts); see [slack.md](slack.md). Never logged |
+| `ZSTRAWBERRIES_SLACK_BOT_TOKEN` | (none) | `xoxb-...` bot token, to answer mentions and direct messages. Never logged |
+| `ZSTRAWBERRIES_SLACK_PROJECT` | `default` | the project Slack commands are about when none is named |
+| `ZSTRAWBERRIES_SLACK_CHANNELS` | (none) | Slack channel to project, like `C0123=shop,C0456=billing` |
+| `ZSTRAWBERRIES_SLACK_WRITE_USERS` | (everyone) | Slack user ids who may confirm changes from Slack |
 | `ZSTRAWBERRIES_DASHBOARD_JS` | `dashboard/target/scala-3.3.7/dashboard-fastopt/main.js` | compiled dashboard served at `/dashboard.js` |
 
 ## Authentication
 
-With `ZSTRAWBERRIES_API_KEYS` or `ZSTRAWBERRIES_API_KEYS_FILE` set, every request to the
-API, `/events` and `/metrics` must send `Authorization: Bearer <key>` (the dashboard sends
-the key in a `SameSite=Strict` cookie instead). Wrong or missing keys get `401`. Keys are
-compared in constant time. With no keys the API is open and a warning is logged at startup.
+With `ZSTRAWBERRIES_API_KEYS` or `ZSTRAWBERRIES_API_KEYS_FILE` set (or SSO on), every
+request to the API, `/events` and `/metrics` must send `Authorization: Bearer <key>` (the
+dashboard sends the key in a `SameSite=Strict` cookie instead, or uses its SSO session).
+Wrong or missing keys get `401`, a role that is too low `403`. Keys are compared in constant
+time. With no keys and no SSO the API is open and a warning is logged at startup.
 
-- **Rotation.** Several keys can be active at a time: add the new key, restart, move the
-  clients, remove the old key, restart.
+The server's own keys are admin keys. Named keys with a role (viewer, operator, admin) for
+the organization or one project, SSO login, and the audit log of every change are described
+in [security.md](security.md).
+
+- **Rotation.** Named keys rotate without a restart (`z-strawberries key rotate ID --grace
+  3600`). For the server's own keys: add the new key, restart, move the clients, remove the
+  old key, restart.
 - **TLS.** The server speaks plain HTTP. Put it behind a reverse proxy or load balancer
   that terminates TLS so keys are never sent in clear text.
 - **Prometheus.** Scrape `/metrics` with the key, e.g.
   `authorization: { type: Bearer, credentials_file: /etc/prometheus/zs-key }`.
-- **Public routes.** `/`, `/dashboard.js`, `/dashboard.css`, the icons, `/docs` and
-  `/openapi.json` hold no job data and stay public. The `/fake/...` routes belong to the
-  demo handlers.
+- **Public routes.** `/`, `/dashboard.js`, the style sheets, the icons, `/docs`,
+  `/openapi.json`, `/livez`, `/readyz`, `/auth/config` and the SSO login routes hold no job
+  data and stay public. The `/fake/...` routes belong to the demo handlers.
 
 ## Command line
 
@@ -100,11 +144,18 @@ data/
 - **One server per directory.** Two processes writing the same log will corrupt it.
 - **Disk usage** is bounded by compaction: at most a snapshot plus a few 64 MB segments.
   One million finished no-op jobs used about 130 MB.
-- **Backup.** Stop the server and copy the directory, or copy it from a filesystem snapshot.
-  A copy taken while the server runs is still readable: the replay skips a half-written
-  last line.
+- **Backup.** Turn on off-site backups to S3, MinIO or R2 ([backups.md](backups.md)): the
+  server uploads the directory on a schedule with checksums, while it runs. Or stop the
+  server and copy the directory, or copy it from a filesystem snapshot. A copy taken while
+  the server runs is still readable: the replay skips a half-written last line.
+- **Encryption.** With [encryption at rest](encryption.md) on, lines are
+  `enc1:<key id>:...` instead of JSON; plain and encrypted lines can be in the same file.
 - **Restore.** Put the files back and start the server. It replays the newest snapshot and
   the segments after it.
+- **Security state.** On a single server `security/` holds named API keys (as hashes), SSO users, the audit
+  settings, the audit log (`state.json` and `changes.log`) and the generated session key.
+  Back it up with the rest; the server checks the audit hash chain when it starts. In a
+  cluster this state is in the meta group's Raft log and snapshots instead.
 
 ## Delivery guarantees
 
@@ -136,13 +187,24 @@ data/
     `zstrawberries_queue_oldest_wait_seconds`, `zstrawberries_queue_paused` (1 while
     paused), `zstrawberries_queue_saturated_seconds` (how long every lane has been busy while
     jobs wait; 0 otherwise)
+  - `zstrawberries_jobs_stuck`: running jobs marked stuck now (per queue);
+    `zstrawberries_jobs_stuck_total`: jobs marked stuck
+  - `zstrawberries_jobs_killed_total{...,code}`: jobs force killed (`killed` by hand or after
+    a stop, `timeout`, `runtime_limit`); `zstrawberries_zombie_fibers`: fibers of killed jobs
+    that have not ended yet (they hold threads or connections; alert when it keeps growing)
   - `zstrawberries_project_leader{project,node}`: 1 on the node that runs the project
   - `zstrawberries_store_fsync_ms` (histogram): time to write and fsync one batch; alert on
     its high quantiles to see a slow disk before memory or `503`s do
   - `zstrawberries_store_batch_size` (histogram): changes per fsync
   - `zstrawberries_store_pending_writes`: changes not on disk yet
   - `zstrawberries_raft_unreadable_entries_total{group}` (cluster): Raft log changes this
-    node skipped because it could not read them (written by a newer node); alert above 0
+    node skipped because it could not read them (written by a newer node, or encrypted with
+    a key it does not have); alert above 0
+  - `zstrawberries_backup_last_success_timestamp_seconds`, `zstrawberries_backup_last_bytes`,
+    `zstrawberries_backup_failures_total`: off-site backups ([backups.md](backups.md))
+- With `ZSTRAWBERRIES_OTEL=on`, traces of every job (enqueue, wait, attempts, steps, side
+  effects) and HTTP request, and the metrics above, go to an OpenTelemetry backend over
+  OTLP; see [tracing.md](tracing.md).
 - `GET /queues` returns waiting and running counts per queue and per lane, whether a queue
   is paused, and `saturation` with a scaling hint (see below).
 - `GET /busy` (dashboard Busy page, `z-strawberries busy`): every running job of every
@@ -187,6 +249,16 @@ groups:
         for: 1h
         annotations:
           summary: "{{ $labels.project }}/{{ $labels.queue }} has been paused for an hour"
+      - alert: JobsStuck
+        expr: max by (project, queue) (zstrawberries_jobs_stuck) > 0
+        for: 10m
+        annotations:
+          summary: "{{ $labels.project }}/{{ $labels.queue }}: a job shows no activity; see Busy"
+      - alert: ZombieFibers
+        expr: max by (project, node) (zstrawberries_zombie_fibers) > 10
+        for: 30m
+        annotations:
+          summary: "{{ $labels.node }}: killed jobs whose work never ended"
       - alert: ProjectWithoutLeader
         expr: sum by (project) (zstrawberries_project_leader) == 0
         for: 2m
@@ -206,6 +278,28 @@ waits too. The pause is written to the project's log, so it stays after a restar
 cluster, on a new leader, until `queue resume NAME`. `GET /quiet` and `z-strawberries quiet
 status` list paused queues, as does the Busy page. Quiet mode (`/quiet`) is the whole
 server's switch; a paused queue stays paused when quiet mode ends.
+
+### Stuck jobs and force kill
+
+Give a queue (or a job) `stuckAfterSeconds` to see jobs that hang: a running job with no
+timeline line and no heartbeat for that long is marked stuck (a `Stuck` event, a flag and a
+pill on the Busy page, a note on the queue card, the metrics above). Nothing is stopped:
+the operator decides. Stop or Interrupt first; a job that does not respond to them within
+`killAfterSeconds` (queue setting, default 30) is force killed, and the Kill button on the
+Busy and job pages (`z-strawberries kill ID`, `POST /jobs/{id}/kill`) kills at once. A
+killed job ends `Failed` and is not run again by itself, because its old work may still be
+going on: check what it did (its side effects) before running it again. A total runtime
+limit (`maxRuntimeSeconds`, over all attempts) ends jobs that run too long; see
+[api.md](api.md#stuck-jobs-runtime-limits-and-force-kill).
+
+### Changing queues
+
+Queue settings, new queues and removed queues apply to the running project at once, without
+a restart and without interrupting running jobs: `z-strawberries queue update NAME
+--partitions 8`, the Projects page, or `PUT /projects/{name}`. A queue with unfinished jobs
+is not removed (409): pause it, let it empty, then remove it. The server's built-in project
+(`default`) takes its queues from the code and changes with a restart. See
+[api.md](api.md#live-queue-changes).
 
 ## Performance and tuning
 

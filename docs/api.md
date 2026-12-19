@@ -3,14 +3,19 @@
 Base URL: `http://localhost:8080` by default. Request and response bodies are JSON; send
 `Content-Type: application/json` with every request body. The full OpenAPI document is
 served at `/openapi.json` (OpenAPI 3.1) with an interactive reference at `/docs`. The
-document groups operations by tag (Jobs, Queues, Topics, Workflows, Monitoring), gives each
+document groups operations by tag (Jobs, Queues, Topics, Workflows, Monitoring, Alerts), gives each
 an `operationId` for client generators, and describes every error response and the
 `apiKey` (HTTP Bearer) security scheme. Generate a client with any OpenAPI generator, for
 example `openapi-generator-cli generate -i http://localhost:8080/openapi.json -g kotlin`.
 
-When the server has API keys (`ZSTRAWBERRIES_API_KEYS`), send one with every request:
-`Authorization: Bearer <key>`. Without a valid key the API, `/events` and `/metrics`
-answer `401`.
+When the server has API keys (`ZSTRAWBERRIES_API_KEYS`) or SSO, send a key with every
+request: `Authorization: Bearer <key>`. Without a valid key the API, `/events` and
+`/metrics` answer `401`; a key whose role is too low for the call answers `403` with the
+role it needs (`jobs.retry needs role operator in project shop; ci has viewer there`).
+Every answer carries `X-Request-Id` (the one sent, or a new one), which the audit log
+records. Roles, named keys (`/auth/keys`), SSO users (`/auth/users`), the audit log
+(`/audit`) and their endpoints are described in [security.md](security.md); they are in
+`/openapi.json` under the Access tag.
 
 ## Organization and projects
 
@@ -28,7 +33,7 @@ Every call below goes to one project:
 | GET | `/projects` | The projects | |
 | POST | `/projects` | Create a project: `{"name":"shop","title":"Web shop","queues":[{"name":"emails","partitions":4}]}`. A queue needs only its `name`; the rest default as in the command line: `partitions` 1, `maxAttempts` 3, `backoffMillis` 1000, `timeoutSeconds` 300, `strategy` `BackPressure`, no `capacity` (unbounded) | 400 bad name or queues, 409 the name is taken |
 | GET | `/projects/{name}` | One project | 404 |
-| PUT | `/projects/{name}` | `{"title":...}` and/or `{"queues":[...]}`: replaces the queues; a removed queue must have no unfinished jobs | 400, 404, 409 for `default` |
+| PUT | `/projects/{name}` | `{"title":...}` and/or `{"queues":[...]}`: replaces the queues, applied at once in the running project without a restart (see [Live queue changes](#live-queue-changes)); a removed queue must have no unfinished jobs | 400, 404, 409 for `default` or a removed queue with unfinished jobs |
 | DELETE | `/projects/{name}?confirm={name}` | Remove a project with its jobs, topics and log | 400 without `confirm`, 404 |
 
 The project `default` can not be changed or removed (`409`): its queues come from the server's code.
@@ -99,10 +104,121 @@ A queue (in a project's `queues`, or the server's setup) takes three optional li
 | `maxPayloadKb` | `64` | A job whose payload JSON is bigger is refused with 400 (a bulk enqueue names the row) |
 | `memoryMb` | `256` | The payloads of the waiting jobs use at most this much. When it is used up the queue's `strategy` decides: wait (`BackPressure`), drop the new job with 429 (`Dropping`) or drop the oldest waiting jobs (`Sliding`) |
 
+The runtime, stuck and kill settings are in [Stuck jobs, runtime limits and force
+kill](#stuck-jobs-runtime-limits-and-force-kill), `agingSeconds` in [Priority and order in a
+queue](#priority-and-order-in-a-queue).
+
 `GET /queues` answers `waitingBytes` for each queue, and `heldByRate`: the jobs held back by
 the rate limit. They are counted in `waiting` too, as they have not started. A script worker takes `memoryMb` too
 (16 or more; in a change, 0 removes it): a run that uses more is stopped and the job fails
 with the error code `memory_limit`.
+
+## Live queue changes
+
+A change of a project's queues (`PUT /projects/{name}`, `queue add|update|remove` in the
+command line, the Projects page) applies in the running project, without restarting it and
+without interrupting a running job:
+
+- A changed queue takes its new settings at once. Running jobs keep the settings they
+  started with (timeout, attempts); the next job that starts uses the new ones. A new rate
+  limit applies to the next start, also for a job that already waits for the old one. More
+  `partitions` start more workers at once; fewer let the extra workers end after their
+  current job. Waiting jobs stay where they are and keep their order.
+- A new queue gets its workers at once. A pause left over from an earlier queue of the
+  same name is cleared: a queue removed while paused and added again starts unpaused.
+- A queue is removed only when it has no unfinished job (scheduled, waiting or running):
+  otherwise the change is refused with `409` and names the queues. The server does not wait
+  for those jobs within the request: a job may run for hours, and in a cluster the change
+  must be valid on whichever node leads next. To remove a busy queue, pause it, let its jobs
+  finish (or delete them), then remove it. A job that comes in during the removal fails with
+  a message that says so.
+
+In a cluster the change is committed to the project list and the project's leader applies
+it the same way, within a quarter of a second.
+
+## Priority and order in a queue
+
+A job has a `priority` from 0 (lowest) to 9 (highest); the default is 5. The command line
+and the dashboard also take the names `low` (0), `normal` (5), `high` (7) and `critical`
+(9). In a queue a higher priority starts first; jobs of one priority start in the order
+they came in. Waiting raises a job's rank: every `agingSeconds` (a queue setting, default
+60) it waited counts as one priority level, so a low job is never starved: it is passed
+only by higher jobs that came in less than `agingSeconds` per level after it, and waits at
+most `9 x agingSeconds` longer than it would without priorities.
+
+Jobs with the same partition `key` never run at the same time and start in the order they
+came in, whatever their priority: a later job of a key is never ranked before an earlier
+one. `partitions` is the number of workers of a queue; they all take from one list, so a
+free worker takes the best job whose key is not busy. `lanes` in `GET /queues` counts the
+waiting jobs per worker as before (a key always counts in one), for the dashboard's bars.
+`capacity` limits the waiting jobs of the whole queue.
+
+## Unique jobs
+
+A unique job has a key that no other job of the project may hold at the same time. Give
+the key with `uniqueKey`, or let the server build it from the handler and payload fields
+with `unique.fields` (`["user"]` gives `send_report:{"user":"7"}`; an empty list uses the
+whole payload). Not both.
+
+```json
+POST /jobs
+{"queue": "reports", "handler": "send_report", "payload": {"user": "7"},
+ "unique": {"fields": ["user"], "scope": "Active", "onConflict": "Reject"}}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `uniqueKey` | | the key, at most 500 characters |
+| `unique.fields` | | build the key from these payload fields (they must be in the payload) |
+| `unique.scope` | `Active` | how long a job holds its key: `Queued` while it waits (scheduled or enqueued), `Active` until it has ended, `Window` for `windowSeconds` after it was enqueued, also after it ended |
+| `unique.windowSeconds` | | the window, 1 or more; only with `Window` |
+| `unique.onConflict` | `Reject` | `Reject`: `409` with the holder's id in `jobId`; `ReturnExisting`: answer `200` with the job that holds the key, nothing new is enqueued |
+
+```json
+409 {"message": "job 1cf0d6ef-... holds the unique key 'send_report:{\"user\":\"7\"}' (Running; it holds it until it has ended)",
+     "jobId": "1cf0d6ef-..."}
+```
+
+The job saves its key and scope (`unique` on the job), so the key is held across a restart
+and, in a cluster, on a new leader: the project's leader decides against the project's
+replicated jobs, one enqueue of a key at a time. A recurring job holds its key itself, and
+each run copies it: a run whose key is still held (the last run has not ended) is skipped,
+and the template's timeline says so. Running an ended job again by hand is a `409` while
+another job holds its key. In a bulk enqueue with `unique` each row gets its own key; a row
+whose key is held counts as `existing`. Flow and race steps can not be unique. Until every
+cluster node runs 0.11.0 or later (cluster protocol 4), a unique enqueue is a `409`.
+
+## Stuck jobs, runtime limits and force kill
+
+| Setting | On | Default | Meaning |
+|---|---|---|---|
+| `stuckAfterSeconds` | job, queue | none | a running job with no activity this long is marked stuck |
+| `maxRuntimeSeconds` | job, queue | none | the job may run this long over all its attempts, the waits between them included |
+| `killAfterSeconds` | queue | 30 | a stop, interrupt, timeout or runtime limit waits this long for the handler to end, then force kills the job |
+| `agingSeconds` | queue | 60 | waiting this long counts as one priority level (see above) |
+
+The job's own value wins over its queue's. Activity is a timeline line (`ctx.log`, a step,
+an HTTP call, SQL) or `ctx.heartbeat`; a script worker's every output line counts too. A
+stuck job gets a `Stuck` event, the flag `stuck` (with `idleSeconds`) in `GET /busy`, the
+count `stuck` in `GET /queues` and the metrics `zstrawberries_jobs_stuck` (gauge, per queue)
+and `zstrawberries_jobs_stuck_total`. It is not stopped: a long call without output may be
+fine. When it shows activity again, its timeline says so and the mark goes.
+
+A job past its `maxRuntimeSeconds` is interrupted and ends `Failed` with the error code
+`runtime_limit`; it is not retried. A job that already used up its time before a restart
+fails without starting again.
+
+`POST /jobs/{id}/kill` ends a running job at once: it is closed `Failed` with the error code
+`killed` and not run again, without waiting for its handler. Use it for a job that does not
+respond to stop or interrupt (a call that ignores interruption). A stop, interrupt, timeout
+or runtime limit the handler ignores for `killAfterSeconds` turns into the same kill (error
+codes `killed`, `timeout`, `runtime_limit`). The handler's fiber is left behind and may
+still finish a side effect it had started (an HTTP call, a query): check that before you
+run the job again. The job's timeline gets a `Killed` event; the metrics
+`zstrawberries_jobs_killed_total{code}` and `zstrawberries_zombie_fibers` (fibers of killed
+jobs that have not ended yet) count them. Until every cluster node runs protocol 4, the
+`Stuck` and `Killed` events are written as `Log` lines starting with `stuck:` and
+`killed:`.
 
 ## Copying jobs in from another job system
 
@@ -114,22 +230,44 @@ with the error code `memory_limit`.
 
 The layout format is in [migration.md](migration.md).
 
+## Alerts
+
+Alert rules, channels and incidents of a project; see [alerts.md](alerts.md). Secrets
+(`url`, `token`, `secret` of a channel) come back masked; sending the masked value back
+keeps the saved one. Changes answer 409 while a cluster is being upgraded (not every node
+knows alerts yet).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/alerts` | `rules`, `channels` (masked), the newest 100 `incidents`, `emailReady` (SMTP set up), `slackInteractive` (Slack app set up) and `cluster` | |
+| GET | `/alerts/incidents?open=true&limit=100` | Incidents, newest first; `open=true` only open ones | 400 `limit` below 1 |
+| GET | `/alerts/incidents/{incidentId}` | One incident with its messages and deliveries | 404 |
+| POST | `/alerts/incidents/{incidentId}/ack` | Acknowledge: `{"by":"sara"}`; no more messages for it | 404, 409 resolved |
+| POST | `/alerts/rules` | Add a rule (`AlertRule`, see alerts.md); answers it with its `id` | 400 bad rule, unknown queue or channel; 409 upgrading |
+| PUT | `/alerts/rules/{ruleId}` | Change a rule | 400, 404, 409 |
+| DELETE | `/alerts/rules/{ruleId}` | Remove a rule; its open incidents are resolved | 404, 409 |
+| PUT | `/alerts/channels/{channelName}` | Add or change a channel (`AlertChannel`): `{"name":"ops","kind":"Slack","url":"https://hooks.slack.com/..."}` | 400 bad channel, 409 |
+| DELETE | `/alerts/channels/{channelName}` | Remove a channel | 404, 409 a rule uses it |
+| POST | `/alerts/channels/{channelName}/test` | Send a test message now; answers `{"ok":true,"message":"sent to ops"}` or what the receiver answered | 404 |
+| POST | `/slack/commands`, `/slack/events`, `/slack/interactions` | The Slack app ([slack.md](slack.md)). No API key: Slack signs each request with the signing secret | 401 bad signature, 404 Slack not set up |
+
 ## Endpoints
 
 | Method | Path | Description | Errors |
 |---|---|---|---|
-| POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler, bad cron or a time in the past, 429 rejected by a full `Dropping` queue |
-| GET | `/jobs?queue=&status=&batch=&q=&limit=&offset=` | Newest jobs first, optionally filtered. `q` searches id, handler, key, payload values and error (any case); `offset` skips that many for the next page | 400 unknown status or bad number, 404 unknown queue |
+| POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler, bad cron, a time in the past, a priority outside 0 to 9 or bad unique options, 409 a unique key another job holds (with its `jobId`), 429 rejected by a full `Dropping` queue |
+| GET | `/jobs?queue=&status=&batch=&q=&priority=&limit=&offset=` | Newest jobs first, optionally filtered. `q` searches id, handler, key, payload values, error and unique key (any case); `priority` (0 to 9) matches exactly; `offset` skips that many for the next page | 400 unknown status or bad number, 404 unknown queue |
 | GET | `/jobs/{id}` | One job with its timeline, side effects and children | 404 |
 | DELETE | `/jobs/{id}` | Delete a job and cancel its schedule | 404, 409 if running |
 | POST | `/jobs/{id}/stop` | Stop a running job and revert its side effects | 404, 409 if not running |
 | POST | `/jobs/{id}/interrupt` | Interrupt a running job, keep its side effects | 404, 409 if not running |
+| POST | `/jobs/{id}/kill` | Force kill a running job that does not respond: `Failed` with code `killed` at once, not run again; a side effect it started may still finish | 404, 409 if not running |
 | POST | `/jobs/{id}/reschedule` | Give a scheduled job a new time (`RescheduleRequest`) | 400, 404, 409 if not scheduled |
 | POST | `/jobs/{id}/run-now` | Run a scheduled job now; a recurring one gets one extra run and keeps its schedule | 404, 409 if not scheduled |
-| GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status, `paused` and `pausedSince`, and `saturation` (`workers`, `busy`, `waiting`, `oldestWaitSeconds`, `saturatedSeconds`, `hint`) | |
+| GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status, `paused` and `pausedSince`, `stuck` (running jobs marked stuck), and `saturation` (`workers`, `busy`, `waiting`, `oldestWaitSeconds`, `saturatedSeconds`, `hint`) | |
 | POST | `/queues/{name}/pause` | Pause one queue: none of its jobs (and no new attempt of a running one) starts, running jobs go on to their end, new jobs are accepted and wait. Kept in the project's log: it stays after a restart and on a new cluster leader. Answers the queue | 404 unknown queue, 409 while a cluster is being upgraded (not every node runs 0.10.0 yet) |
 | POST | `/queues/{name}/resume` | Resume a paused queue: its jobs start again. Answers the queue | 404, 409 as above |
-| GET | `/busy?project=` | Busy: every running job, longest running first, with `project`, `queue`, `handler`, `node`, `startedAt`, `runningMillis`, `attempt` of `maxAttempts`, `progress`, `activity` (its newest timeline line) and `activityAt`, `cpuMillis`, `allocatedBytes`, `peakRssBytes`; `nodes` (did each answer, how many jobs it runs), `pausedQueues` and `partial`. Every project unless `project` is given. In a cluster the node that answers asks every other node (2 s each); a node that does not answer is listed with `answered: false` and `partial` is `true`: its jobs are missing, not finished. `?local=true` answers for this node only | |
+| GET | `/busy?project=` | Busy: every running job, longest running first, with `project`, `queue`, `handler`, `node`, `startedAt`, `runningMillis`, `attempt` of `maxAttempts`, `progress`, `activity` (its newest timeline line) and `activityAt`, `cpuMillis`, `allocatedBytes`, `peakRssBytes`, `priority`, `idleSeconds` (since its last activity), `stuck`, `stuckAfterSeconds` and `maxRuntimeSeconds` (the limits that apply); `nodes` (did each answer, how many jobs it runs), `pausedQueues` and `partial`. Every project unless `project` is given. In a cluster the node that answers asks every other node (2 s each); a node that does not answer is listed with `answered: false` and `partial` is `true`: its jobs are missing, not finished. `?local=true` answers for this node only | |
 | GET | `/handlers` | Names of all registered handlers | |
 | GET | `/backup` | The whole state, or one queue (`?queue=`), as one JSON document. | |
 | POST | `/restore` | Makes the server, or one queue (`?queue=`), exactly as in a backup. | `Backup` |
@@ -168,6 +306,8 @@ stays deleted. A subscriber's job gets the event's payload plus its `extra` valu
 | PUT | `/assistant/context` | Save the business context (`ContextUpdate`); empty text goes back to the file | 400 too long |
 
 The MCP and assistant routes are not in `/openapi.json`; [ai.md](ai.md) describes them.
+With access control on, the assistant and MCP need an organization role: viewer to read,
+operator for write tools and the assistant's Confirm, admin for the business context.
 
 ### Cluster mode
 
@@ -202,6 +342,10 @@ POST /jobs
 | `runAt` | no | run once at this time (epoch milliseconds) |
 | `everySeconds` | no | run every N seconds |
 | `cron` | no | run on a cron schedule, unix syntax, UTC (`0 9 * * 1` = Mondays 09:00 UTC) |
+| `priority` | no | 0 to 9, higher starts first in its queue; default 5 (see [Priority](#priority-and-order-in-a-queue)) |
+| `uniqueKey`, `unique` | no | no second job with this key while this one holds it (see [Unique jobs](#unique-jobs)) |
+| `maxRuntimeSeconds` | no | all attempts together may run this long; else the queue's limit |
+| `stuckAfterSeconds` | no | no activity this long marks the running job stuck; else the queue's limit |
 
 The response is the stored job, including its `id` and `status` (`Enqueued` or
 `Scheduled`). It is sent after the job is fsynced to disk.
@@ -211,11 +355,11 @@ The response is the stored job, including its `id` and `status` (`Enqueued` or
 | Status | Meaning |
 |---|---|
 | `Scheduled` | waiting for its time (delay, `runAt`, or a recurring template) |
-| `Enqueued` | waiting in a lane |
+| `Enqueued` | waiting in its queue for a free worker |
 | `Waiting` | a flow parent waiting for its children |
 | `Running` | a worker is running it |
 | `Succeeded` | finished without error |
-| `Failed` | failed on its last attempt |
+| `Failed` | failed on its last attempt, or force killed (error code `killed`), or past its runtime limit (`runtime_limit`) |
 | `Stopped` | stopped; its side effects were reverted |
 | `Interrupted` | interrupted; its side effects were kept |
 | `Cancelled` | lost a race, or cancelled by a failing flow |
@@ -257,7 +401,7 @@ application/json"}` (for `curl -d` without `-H 'Content-Type: application/json'`
 | 400 | invalid request: unknown handler, bad cron expression, a body that is not JSON or misses a field, a query parameter that is not a number |
 | 401 | missing or invalid API key |
 | 404 | unknown job, queue or topic |
-| 409 | the action conflicts with the job's state |
+| 409 | the action conflicts with the job's state; a unique key another job holds (the answer has its `jobId`) |
 | 429 | a full `Dropping` queue rejected the job |
 | 503 | the disk is behind: the store's write queue is full. Sent only to requests that add jobs, with `Retry-After` (seconds); try again then |
 

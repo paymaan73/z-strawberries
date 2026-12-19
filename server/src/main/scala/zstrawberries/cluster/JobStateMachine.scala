@@ -21,9 +21,12 @@ import scala.jdk.CollectionConverters.*
 import zio.json.*
 import zio.json.ast.Json
 import zstrawberries.model.TimelineEvent
-import zstrawberries.store.{LogEntry, MemoryState}
+import zstrawberries.store.{LineCipher, LogEntry, MemoryState}
 
-final class JobStateMachine(keepFinished: Int) extends BaseStateMachine:
+/** `cipher` encrypts batches and snapshot lines once `clusterVersion` has reached
+  * Protocol.encryption (older nodes could not read them); it always reads both kinds. */
+final class JobStateMachine(keepFinished: Int, cipher: LineCipher = LineCipher.off,
+    clusterVersion: () => Int = () => 0) extends BaseStateMachine:
   import JobStateMachine.*
   private val storage    = SimpleStateMachineStorage()
   private val state      = AtomicReference(MemoryState.empty(keepFinished))
@@ -43,6 +46,23 @@ final class JobStateMachine(keepFinished: Int) extends BaseStateMachine:
   /** Changes skipped because this build could not read them (since this process started). */
   def unreadableEntries: Long = unreadable.get
 
+  // Encrypt what this node writes now: encryption on, and every node can read it.
+  private def sealing: Boolean = cipher.writes && clusterVersion() >= Protocol.encryption
+
+  /** One batch as it goes into the Raft log: JSON, encrypted when that is on. */
+  def encode(entries: List[LogEntry]): String =
+    val text = entries.toJson
+    if sealing then cipher.seal(text) else text
+
+  // The plain text of a log entry or snapshot line, or None (counted, logged) if this node
+  // lacks the key: every node needs the same keys (docs/encryption.md).
+  private def opened(text: String, where: String): Option[String] =
+    cipher.open(text) match
+      case Right(plain) => Some(plain)
+      case Left(problem) =>
+        log.error(s"project $name: $where: ${problem.message}")
+        None
+
   /** True when a leader in `term` may start its engine without waiting out a lease: the last
     * leader released its lease, and nothing from any other term was applied after that. */
   def releasedFor(term: Long): Boolean = release.get.exists(_.cleanFor(term))
@@ -61,7 +81,8 @@ final class JobStateMachine(keepFinished: Int) extends BaseStateMachine:
   // Raft calls this on every node, one entry at a time, in log order.
   override def applyTransaction(trx: TransactionContext): CompletableFuture[Message] =
     val entry          = trx.getLogEntry
-    val (batch, bad)   = decode(entry.getStateMachineLogEntry.getLogData.toStringUtf8)
+    val raw            = entry.getStateMachineLogEntry.getLogData.toStringUtf8
+    val (batch, bad)   = opened(raw, s"log entry ${entry.getIndex}").fold((Nil, 1))(decode)
     if bad > 0 then skipped(bad, s"log entry ${entry.getIndex}")
     state.updateAndGet(s => batch.foldLeft(s)(LogEntry.applyTo))
     release.updateAndGet(r => Release.next(r, entry.getTerm, entry.getIndex, batch))
@@ -83,7 +104,11 @@ final class JobStateMachine(keepFinished: Int) extends BaseStateMachine:
     if last == null then -1L
     else
       val file  = storage.getSnapshotFile(last.getTerm, last.getIndex)
-      val lines = LogEntry.fromState(state.get).map(_.toJson).toList.asJava
+      val seal  = sealing
+      val lines = LogEntry.fromState(state.get).map { e =>
+        val json = e.toJson
+        if seal then cipher.seal(json) else json
+      }.toList.asJava
       Files.write(file.toPath, lines, UTF_8)
       val md5 = MD5FileUtil.computeAndSaveMd5ForFile(file)
       storage.updateLatestSnapshot(SingleFileSnapshotInfo(FileInfo(file.toPath, md5), last))
@@ -97,7 +122,8 @@ final class JobStateMachine(keepFinished: Int) extends BaseStateMachine:
       val empty = MemoryState.empty(keepFinished)
       var bad   = 0
       val next  = lines.iterator.filter(_.nonEmpty).flatMap { line =>
-        val read = line.fromJson[LogEntry].toOption
+        val read =
+          opened(line, s"snapshot ${snapshot.getIndex}").flatMap(_.fromJson[LogEntry].toOption)
         if read.isEmpty then bad += 1
         read
       }.foldLeft(empty)(LogEntry.applyTo)

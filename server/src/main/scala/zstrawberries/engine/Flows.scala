@@ -16,9 +16,9 @@ final class Flows(
 ):
   def start(req: FlowRequest): IO[ApiError, FlowResponse] =
     for
-      first    <- jobs.build(req.parent)
+      first    <- jobs.buildPart(req.parent)
       parent    = first.copy(status = JobStatus.Waiting, runAt = None)
-      built    <- ZIO.foreach(req.children)(jobs.build)
+      built    <- ZIO.foreach(req.children)(jobs.buildPart)
       children  = built.map(_.copy(parentId = Some(parent.id), runAt = None))
       _        <- store.save(parent).orDie
       // Watch the children BEFORE they are enqueued, so no result is missed.

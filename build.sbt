@@ -1,5 +1,5 @@
 // z-strawberries build: `shared` (JVM + JS model), `server` (JVM engine + API), `dashboard` (JS UI).
-ThisBuild / version      := "0.10.0"
+ThisBuild / version      := "0.12.0"
 ThisBuild / scalaVersion := "3.3.7"
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature")
 ThisBuild / licenses     := List("Apache-2.0" -> url("https://www.apache.org/licenses/LICENSE-2.0"))
@@ -8,6 +8,7 @@ ThisBuild / homepage     := Some(url("https://github.com/paymaan73/z-strawberrie
 val zioVersion    = "2.1.23"
 val schemaVersion = "1.7.5"
 val ratisVersion  = "3.2.2"
+val otelVersion   = "1.69.0"
 
 // The model: case classes with JSON codecs and Schemas, compiled for JVM and for JS.
 lazy val shared = crossProject(JVMPlatform, JSPlatform)
@@ -51,6 +52,12 @@ lazy val server = project
       "dev.zio"            %% "zio-logging-slf4j2-bridge"         % "2.3.1", // library logs (Ratis and others)
       // The built-in assistant (docs/ai.md) calls the Claude API with the official SDK.
       "com.anthropic"       % "anthropic-java"                    % "3.19.0",
+      // Tracing and metrics export over OTLP (docs/tracing.md); off unless turned on.
+      "io.opentelemetry"    % "opentelemetry-api"                 % otelVersion,
+      "io.opentelemetry"    % "opentelemetry-sdk"                 % otelVersion,
+      "io.opentelemetry"    % "opentelemetry-exporter-otlp"       % otelVersion,
+      "io.opentelemetry"    % "opentelemetry-sdk-extension-autoconfigure" % otelVersion,
+      "io.opentelemetry"    % "opentelemetry-sdk-testing"         % otelVersion % Test,
       "dev.zio"            %% "zio-test"                          % zioVersion % Test,
       "dev.zio"            %% "zio-test-sbt"                      % zioVersion % Test
     ),

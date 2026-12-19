@@ -10,26 +10,44 @@ All settings are environment variables. The most used:
 | `ZSTRAWBERRIES_DATA_DIR` | `./data` (`/data` in Docker) | log segments and snapshots |
 | `ZSTRAWBERRIES_API_KEYS` | (none: API open) | comma-separated API keys |
 | `ZSTRAWBERRIES_API_KEYS_FILE` | (none) | file with one API key per line, e.g. a mounted secret |
+| `ZSTRAWBERRIES_PUBLIC_URL` | `http://localhost:<port>` | how browsers reach the server; `https://...` makes cookies `Secure` |
+| `ZSTRAWBERRIES_SSO_ISSUER`, `..._CLIENT_ID`, `..._CLIENT_SECRET`, `..._ROLES` | (none: SSO off) | dashboard login with OpenID Connect; see [security.md](security.md) |
+| `ZSTRAWBERRIES_SESSION_SECRET` | generated | session cookie key; the same on every cluster node |
 | `ZSTRAWBERRIES_ORG`, `ZSTRAWBERRIES_ORG_TITLE` | `default` | the organization, fixed at build or start |
 | `ZSTRAWBERRIES_SCRIPTS` | `off` | `on` allows script workers |
 | `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | finished jobs kept (unfinished jobs are always kept) |
 | `ZSTRAWBERRIES_MAX_BODY_MB` | `256` | the largest request body; a backup to restore must fit |
 | `ZSTRAWBERRIES_CLUSTER`, `ZSTRAWBERRIES_NODE_ID` | (none: single node) | cluster members and this node's id |
 | `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal, how long running jobs may take to end |
+| `ZSTRAWBERRIES_ENCRYPTION`, `ZSTRAWBERRIES_ENCRYPTION_KEYS_FILE` | `off` | encryption at rest; see [encryption.md](encryption.md) |
+| `ZSTRAWBERRIES_BACKUP_S3_BUCKET` and the S3 credentials | (none: off) | off-site backups; see [backups.md](backups.md) |
+| `ZSTRAWBERRIES_OTEL`, `OTEL_EXPORTER_OTLP_ENDPOINT` | `off` | OpenTelemetry traces and metrics; see [tracing.md](tracing.md) |
 
 The full list, including group commit and log level settings, is in
 [docs/operations.md](operations.md#configuration).
 
 ## Security
 
-- **API keys.** Without keys the API is open and the server logs a warning at startup. In any
-  shared environment, set `ZSTRAWBERRIES_API_KEYS` (comma separated) or
+- **API keys.** Without keys (and without SSO) the API is open and the server logs a warning
+  at startup. In any shared environment, set `ZSTRAWBERRIES_API_KEYS` (comma separated) or
   `ZSTRAWBERRIES_API_KEYS_FILE`. Every request to the API, `/events` and `/metrics` then needs
   `Authorization: Bearer <key>`; missing or wrong keys get `401`. The dashboard asks for the
   key once and keeps it in a `SameSite=Strict` cookie. The dashboard files, `/docs` and
-  `/openapi.json` hold no job data and stay public. Keys give full access.
-- **Rotation.** Several keys can be active at a time: add the new key, move the clients
-  over, then remove the old one.
+  `/openapi.json` hold no job data and stay public. The server's own keys are admin keys.
+- **Roles and named keys.** Give people and programs their own keys with a role (viewer,
+  operator, admin) for the organization or one project: `z-strawberries key create ci
+  --grants operator:shop`. Keys are shown once, stored hashed, rotated with a grace period
+  and revoked at once. See [security.md](security.md).
+- **SSO.** Set `ZSTRAWBERRIES_SSO_ISSUER`, `ZSTRAWBERRIES_SSO_CLIENT_ID`, the client secret
+  and `ZSTRAWBERRIES_SSO_ROLES` to sign people in to the dashboard with Google, Okta, Azure
+  AD, Keycloak or any OpenID Connect provider. Serve it over https with
+  `ZSTRAWBERRIES_PUBLIC_URL=https://...`. In a cluster every node needs the same server key
+  and `ZSTRAWBERRIES_SESSION_SECRET`.
+- **Audit log.** Every change (and every refused one) is recorded with who, role, what,
+  target, project, result, address, time and request id, in a hash chain: `z-strawberries
+  audit`, `audit verify`, `audit export`.
+- **Rotation.** Named keys rotate without a restart. Several server keys can be active at a
+  time: add the new key, move the clients over, then remove the old one.
 - **Scripts are off by default.** Script workers run code sent over the API, with the
   server's user, files and environment. Turn them on only with API keys, and treat a key as
   a deploy right.
@@ -37,6 +55,10 @@ The full list, including group commit and log level settings, is in
   load balancer).
 - **Cluster.** The Raft port has no authentication or encryption. Keep it on a private
   network.
+- **Encryption at rest.** `ZSTRAWBERRIES_ENCRYPTION=on` encrypts job data in the log,
+  snapshots, Raft logs and off-site backups with AES-256-GCM, with rotatable keys from a
+  file, the environment or a KMS command. What it covers and what not:
+  [encryption.md](encryption.md).
 - **Webhooks.** The `webhook` handler POSTs to URLs given in job payloads. Only let trusted
   clients enqueue jobs.
 
@@ -91,6 +113,26 @@ The list of projects is replicated in its own group, so a project created on any
 on all of them. Call any node: it answers, or forwards to the project's leader. `GET /cluster`
 shows this node's role and the leader of every project. Docker Compose, failover, rolling
 restarts and limits: [docs/cluster.md](cluster.md).
+
+### Kubernetes
+
+The Helm chart in [deploy/helm/z-strawberries](../deploy/helm/z-strawberries/README.md) runs
+a single server or a cluster as a StatefulSet with a volume per pod, the probes below, a
+preStop drain, a grace period that matches the shutdown timeout, a PodDisruptionBudget, a
+non-root read-only container, and optional Ingress, ServiceMonitor, encryption keys, S3
+backups and OpenTelemetry:
+
+```bash
+helm install jobs deploy/helm/z-strawberries -n jobs --create-namespace \
+  --set mode=cluster --set apiKeys.existingSecret=zs-api-keys
+```
+
+### Backups
+
+Copy the data directory off-site with the built-in S3 backups (AWS S3, MinIO, Cloudflare R2):
+scheduled, on demand from the dashboard, the API or `z-strawberries backups now`, checked
+with SHA-256 checksums, and restored with `z-strawberries backups restore`. Setup and
+disaster recovery: [backups.md](backups.md).
 
 ### Restarts and rolling updates
 
@@ -168,9 +210,12 @@ readinessProbe:
 # terminationGracePeriodSeconds: 40 in the pod spec (see the table above)
 ```
 
-For a cluster as a StatefulSet, use `podManagementPolicy: OrderedReady` and the default
-rolling update: Kubernetes restarts one pod at a time and waits for its readiness, which is
-exactly the rolling update above. Any node can answer any request (it forwards to the
+For a cluster as a StatefulSet, use `podManagementPolicy: Parallel` and the default rolling
+update. Parallel only changes how pods are first created (all at once: a new cluster has no
+ready node until a majority runs, so `OrderedReady` would wait for the first pod forever);
+an update still restarts one pod at a time and waits for its readiness, which is exactly the
+rolling update above. Add a preStop hook that runs `z-strawberries node drain $POD --wait`
+and give the pod twice the shutdown timeout plus some seconds, as the Helm chart does. Any node can answer any request (it forwards to the
 project's leader), so a plain Service over all ready pods is enough. With HAProxy or nginx,
 check `/readyz` every 2 s and take a node out after 2 failures.
 

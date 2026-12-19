@@ -46,15 +46,21 @@ QueueConfig("emails", capacity = Some(10000), strategy = BackPressure,
             keyField = Some("app_id"))
 ```
 
-- Each queue has `partitions` **lanes**. A lane is a ZIO `Queue` plus one worker fiber, so
-  jobs in one lane run one at a time, in order.
-- A job with a key goes to lane `hash(key) % partitions`. The same key always lands in the
-  same lane, so jobs for one `app_id` keep their order while other keys run in parallel.
-  Jobs without a key are spread round-robin.
-- `capacity` is split evenly over the lanes. `None` means unbounded.
-- `strategy` decides what happens when a bounded lane is full: `BackPressure` suspends the
-  caller until there is room, `Dropping` rejects the new job (`429`), `Sliding` drops the
-  oldest waiting job (it is marked `Dropped`).
+- Each queue has `partitions` worker fibers that take from one list of waiting jobs
+  (`WaitingJobs`, an immutable value in a `TRef`, so every take and add is one atomic
+  step). A free worker takes the best job whose key no other worker holds: jobs with the
+  same key never run at the same time and start in order, while other keys run in
+  parallel and one slow key never holds up the others.
+- The order is a rank: arrival time minus `priority x agingSeconds`, then arrival number.
+  A higher priority starts first, one priority in arrival order, and a low priority job
+  waits at most `9 x agingSeconds` longer than without priorities. Only the first waiting
+  job of each key is a candidate, so a take looks at a few jobs.
+- `capacity` limits the waiting jobs of the queue. `None` means unbounded.
+- `strategy` decides what happens when a bounded queue is full: `BackPressure` suspends
+  the caller until there is room, `Dropping` rejects the new job (`429`), `Sliding` drops
+  the oldest waiting job (it is marked `Dropped`).
+- A change of the queue's settings swaps them in place (`QueueManager.reconfigure`): more
+  workers start, extra ones end after their job, waiting jobs stay where they are.
 
 ## Running a job
 
@@ -82,10 +88,17 @@ The worker takes a job from its lane and hands it to the `Runner`:
 |---|---|---|
 | `stop` | the fiber is interrupted | undos run newest first; each result is recorded (`Undone` or `UndoFailed`) |
 | `interrupt` | the fiber is interrupted | kept |
+| `kill` | closed `Failed` (code `killed`) at once; the fiber is interrupted and left behind | kept; one it started may still finish |
 | `delete` | refused with `409` | |
 
 A job that fails on its own keeps its side effects; revert happens on stop, on a lost race
 and when a sibling in a flow fails.
+
+A job's fiber is a daemon; the worker races its end against a kill signal. A stop,
+interrupt, timeout or runtime limit that the fiber ignores for `killAfterSeconds` fires the
+kill, so a handler stuck in an uninterruptible call never holds its worker or a stop
+forever. A killed job is not run again (its old fiber could still be working); the
+`zstrawberries_zombie_fibers` gauge counts such fibers until they end.
 
 ## Hub, races, schedules and flows
 

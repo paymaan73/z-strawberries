@@ -23,7 +23,12 @@ final case class BusyJob(
     activityAt: Option[Long] = None,
     cpuMillis: Long = 0,
     allocatedBytes: Long = 0,   // Scala handlers: bytes allocated so far
-    peakRssBytes: Long = 0      // script workers: highest resident memory so far
+    peakRssBytes: Long = 0,     // script workers: highest resident memory so far
+    priority: Int = Priority.normal,
+    idleSeconds: Long = 0,      // since its last activity (a timeline line or a heartbeat)
+    stuck: Boolean = false,     // no activity for longer than its stuck limit
+    stuckAfterSeconds: Option[Long] = None,
+    maxRuntimeSeconds: Option[Long] = None
 ) derives JsonCodec, Schema:
   /** The memory number to show: resident memory for script workers, else allocations. */
   def memoryBytes: Long = if peakRssBytes > 0 then peakRssBytes else allocatedBytes

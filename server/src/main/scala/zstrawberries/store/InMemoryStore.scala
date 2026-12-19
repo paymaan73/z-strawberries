@@ -16,6 +16,8 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
   def byIdempotencyKey(key: String): UIO[Option[Job]] =
     state.get.map(_.jobs.values.find(_.idempotencyKey.contains(key)))
 
+  def byUniqueKey(key: String): UIO[List[Job]] = state.get.map(_.byUniqueKey(key))
+
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]] =
     state.get.map { s =>
       s.jobs.values
@@ -54,6 +56,10 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
   def pausedQueues: UIO[Map[String, Long]] = state.get.map(_.pausedQueues)
   def savePaused(queue: String, paused: Boolean, at: Long): Task[Unit] =
     state.update(s => LogEntry.applyTo(s, LogEntry.QueuePaused(queue, paused, at)))
+
+  def alerts: UIO[zstrawberries.alerts.AlertState] = state.get.map(_.alerts)
+  def saveAlert(change: zstrawberries.alerts.AlertChange): Task[Unit] =
+    state.update(s => LogEntry.applyTo(s, LogEntry.AlertChanged(change)))
 
   def waitingSince: UIO[Map[String, (Int, Long)]] =
     state.get.map { s =>

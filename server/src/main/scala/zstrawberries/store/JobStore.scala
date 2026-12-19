@@ -20,6 +20,8 @@ trait JobStore:
   def get(id: String): UIO[Option[Job]]
   /** The job enqueued with this idempotency key, if it still exists. */
   def byIdempotencyKey(key: String): UIO[Option[Job]]
+  /** The remembered jobs with this unique key (finished ones too, until retention drops them). */
+  def byUniqueKey(key: String): UIO[List[Job]]
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]]
   def children(parentId: String): UIO[List[Job]]
   def timeline(id: String): UIO[List[TimelineEvent]]
@@ -58,6 +60,12 @@ trait JobStore:
 
   /** Pauses or resumes a queue and waits until it is stored. */
   def savePaused(queue: String, paused: Boolean, at: Long): Task[Unit]
+
+  /** The project's alert rules, channels and incidents (docs/alerts.md). */
+  def alerts: UIO[zstrawberries.alerts.AlertState]
+
+  /** Changes them and waits until the change is stored. */
+  def saveAlert(change: zstrawberries.alerts.AlertChange): Task[Unit]
 
   /** For every queue with Enqueued jobs: how many and since when the oldest waits (the time
     * it was last enqueued). One pass over the jobs; used by the saturation metrics. */

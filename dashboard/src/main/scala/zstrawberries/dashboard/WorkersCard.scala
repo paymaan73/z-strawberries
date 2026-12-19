@@ -41,7 +41,9 @@ object WorkersCard:
           )
         })
       ),
-      p(cls := "muted small", "A queue has one worker per lane; each worker runs one job at a time.")
+      p(cls := "muted small",
+        "A queue has one worker per lane; each worker runs one job at a time, the highest " +
+          "priority first.")
     )
 
   private def number(n: Signal[Int], caption: String): HtmlElement =
