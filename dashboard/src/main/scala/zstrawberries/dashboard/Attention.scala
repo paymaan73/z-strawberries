@@ -68,7 +68,8 @@ object Attention:
       Option.when(drifting.nonEmpty)(Concern("drift", Level.Warning,
         if drifting.size == 1 then s"Payload of ${drifting.head.handler} changed"
         else s"Payloads of ${drifting.size} handlers changed",
-        s"${Format.plural(drifting.map(_.drifting).sum, "field")} differ from the learned schema in the newest payloads.",
+        { val n = drifting.map(_.drifting).sum
+          s"${Format.plural(n, "field")} ${if n == 1 then "differs" else "differ"} from the learned schema in the newest payloads." },
         Some(Action.Open(
           if drifting.size == 1 then Page.SchemaDetail(drifting.head.handler) else Page.Schemas,
           "Compare with the schema")))),

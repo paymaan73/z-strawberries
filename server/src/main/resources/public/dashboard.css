@@ -135,7 +135,7 @@ h3 { font-size: 14px; margin: 0 0 6px; }
   padding: 16px 18px; box-shadow: var(--shadow-sm); }
 .card.wide { margin-bottom: 18px; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.card .small, .card p { margin: 6px 0; }
+.card .small:not(button), .card p { margin: 6px 0; }
 .pill { background: var(--cream); color: var(--brown); border-radius: 999px; padding: 2px 10px;
   font-size: 12px; white-space: nowrap; }
 .numbers { display: flex; gap: 28px; margin: 10px 0; }
@@ -981,7 +981,7 @@ td, .num, .tile strong, .numbers strong, .bk-stat strong, .pj-stat strong { font
 
 /* New job: the main action, always in reach. */
 .sidebar .new-job { justify-content: center; width: 100%; padding: 8px 12px; }
-.sidebar .new-job.active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.sidebar .new-job.active { background: var(--ink-btn-hover); }
 
 /* The page links, in groups */
 .nav { display: flex; flex-direction: column; gap: 2px; }
@@ -1354,7 +1354,7 @@ h1 .badge { font-size: 12.5px; letter-spacing: 0; font-weight: 600; }
 .card .data-table { border: 0; margin: 0; }
 .data-table th { background: var(--surface-2); color: var(--text-3); font-weight: 600; font-size: 12px;
   border-top: 1px solid var(--border); padding: 0 12px; height: 34px; white-space: nowrap; }
-.data-table td { padding: 6px 12px; height: 30px; }
+.data-table td { padding: 8px 12px; }
 .data-table th:first-child, .data-table td:first-child { padding-left: 20px; }
 .data-table th:last-child, .data-table td:last-child { padding-right: 14px; }
 .data-table .num { text-align: right; width: 1%; white-space: nowrap; }
