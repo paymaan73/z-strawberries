@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-22
+
+### Fixed
+- A webhook failure the app answered in the failure format (`error_class` and `error` in a
+  JSON body, as the Rails adapter answers) no longer counts against the circuit of the
+  URL's host. One kind of job that keeps failing, or a payload the app refuses with
+  `retry: false`, opened the circuit of the whole app and held every other job of it. Such
+  a failure now counts for the service it names or the job's payload `service`; a plain
+  5xx, a timeout or a refused connection still counts for the host.
+
 ## [0.15.0] - 2026-12-22
 
 ### Added
