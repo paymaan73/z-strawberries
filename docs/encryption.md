@@ -97,7 +97,8 @@ Encrypted (with the active key, when on):
 - Every line of the log segments and snapshots of every project: payloads, results, saved
   steps, errors, timeline events, side-effect records, topics, schedules, script workers'
   code, the AI business context, and alert rules, channels (with their webhook URLs, bot
-  tokens and SMTP passwords) and incidents. A line is encrypted as a whole, so ids, queue
+  tokens and SMTP passwords) and incidents, error groups with their backtraces, and the
+  webhook signing secrets. A line is encrypted as a whole, so ids, queue
   and handler names in the log are hidden too.
 - In a cluster: every change written to the Raft log of a project, and every Raft snapshot.
 - Access control ([security.md](security.md)): on a single server every line of

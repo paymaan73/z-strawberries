@@ -73,6 +73,12 @@ z-strawberries circuit open api.stripe.com  # force open: its jobs are held unti
 z-strawberries circuit reset api.stripe.com # back to automatic, closed
 z-strawberries circuit settings cb.json --host api.stripe.com   # one host's own settings
 z-strawberries queue update payments --hosts api.stripe.com     # its jobs call this host
+z-strawberries errors                       # open error groups (docs/errors.md)
+z-strawberries error 3f9c2a7d1e0b4c55       # one group: counts, message, backtrace, jobs
+z-strawberries error resolve 3f9c2a7d1e0b4c55   # also ignore, reopen; retry runs its failed jobs
+z-strawberries webhook-secrets              # webhook signing secrets, last 4 characters (docs/rails.md)
+z-strawberries webhook-secret add           # a random one, shown once; two at most (rotation)
+z-strawberries webhook-secret remove ID     # remove the old one after a rotation
 z-strawberries schema                       # every handler's payload schema (docs/schemas.md)
 z-strawberries schema show send_email       # fields: stage, presence, types; drift seen
 z-strawberries schema history send_email    # versions, newest first, with what changed

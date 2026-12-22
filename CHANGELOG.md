@@ -6,6 +6,52 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Error groups: every failed attempt is grouped by job kind (the payload's `job_class` or
+  the handler), error class and message with ids, numbers, quoted strings, emails, UUIDs
+  and query strings left out. A group counts failed attempts and distinct jobs, keeps 24
+  hourly counts, its recent jobs and the newest backtrace, and is open, resolved or
+  ignored; a resolved group that fails again opens again as a regression. API
+  `GET /errors`, `GET /errors/{errorId}`, `POST /errors/{errorId}/resolve|ignore|reopen|retry`;
+  `GET /jobs/{id}` has the job's last failed attempts in `failures`; command line
+  `errors` and `error`. See docs/errors.md.
+- Dashboard: an Errors page (groups by status with a 24 hour chart, counts and last seen; a
+  group's page with the message, backtrace, hourly counts, recent jobs and Resolve, Ignore,
+  Reopen and Retry), the number of open groups in the sidebar, failed attempts with their
+  backtraces on the job page, and Webhook signing on the Projects page for admins.
+- Alert kinds `NewError` (a new or regressed group) and `ErrorSpike` (an open group failed
+  `minFailures` times in `windowMinutes`), with the `error` label.
+- Webhook v2: the `webhook` handler sends `Content-Type: application/json; charset=utf-8`,
+  `User-Agent: z-strawberries/<version>`, `X-ZS-Job-Id`, `X-ZS-Attempt`, `X-ZS-Project`,
+  `X-ZS-Timestamp` and, with a signing secret, `X-ZS-Signature: v1=<HMAC-SHA256 of
+  "timestamp.body">`. The body has `attempt` and `queue` next to `job_id`. Signing secrets
+  per project (`GET/POST /webhooks/secrets`, `DELETE /webhooks/secrets/{secretId}`, admins;
+  `webhook-secret add|remove`), at most two at a time so a rotation signs with both;
+  `ZSTRAWBERRIES_WEBHOOK_SECRET` signs the projects without one. docs/rails.md shows how
+  to verify a signature in Rails.
+- Failure answers: a non-2xx webhook answer with a JSON body (`error_class`, `error`,
+  `backtrace`, `retry`, `service`) becomes the attempt's error and error code, keeps the
+  backtrace, and with `retry: false` fails the job without further attempts.
+- Circuit breakers per service: a payload `service`, a failure answer's `service` or an
+  `X-ZS-Service` header count calls for the circuit `service:<name>` instead of the URL's
+  host, so one failing downstream service does not hold every job of the same app.
+  Queues can list `service:<name>` in `hosts`.
+
+### Changed
+- Cluster protocol version 11: failures, error group statuses and webhook secrets are
+  replicated (`AttemptFailed`, `FailureKept`, `ErrorChanged`, `WebhookChanged`). Until
+  every node runs this version nothing is grouped and changes answer 409.
+- A replay runs as the job's last attempt (`ctx.attempt`), so a webhook body with
+  `attempt` matches its recording.
+
+### Fixed
+- The `webhook` handler sent its JSON body without a Content-Type, so Rails parsed it as a
+  form and `params` missed the fields.
+- Secrets in URLs (query parameters such as `token`, `key`, `secret`, `signature`, and user
+  info) appeared in job errors, timelines, side effects, recorded calls, circuit
+  `lastError`, alert messages and the audit log. They are shown as `***` now; recordings
+  made before are matched after the same redaction.
+
 ## [0.14.0] - 2026-12-22
 
 ### Changed

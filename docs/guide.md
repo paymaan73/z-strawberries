@@ -14,6 +14,7 @@ and the quick start; the [HTTP API](api.md) has every endpoint.
 - [Organization and projects](#organization-and-projects)
 - [Backup and restore](#backup-and-restore)
 - [Console in the dashboard](#console-in-the-dashboard)
+- [Failed jobs and error groups](#failed-jobs-and-error-groups)
 
 ## Your first job
 
@@ -323,3 +324,19 @@ curl -X POST localhost:8080/console -H 'Content-Type: application/json' \
   -d '{"line": "jobs --status Failed --limit 5"}'
 # {"output": "ID        QUEUE ...", "exitCode": 0}
 ```
+
+## Failed jobs and error groups
+
+Every failed attempt lands in an error group of its job kind, error class and message
+without ids and numbers ([errors.md](errors.md)). Open the Errors page (or run
+`z-strawberries errors`) to see what fails most and since when, read the backtrace, and
+resolve the group once the fix is deployed: if it fails again it opens again and a
+`NewError` alert says so.
+
+A handler gives its failure a class and a message with `JobError(code, message)`. A Rails
+app behind the `webhook` handler answers a JSON body with `error_class`, `error`,
+`backtrace`, `retry` and `service` ([rails.md](rails.md)); `retry: false` ends the job at
+once, and `service` counts the failure for that service's circuit breaker instead of the
+app's host ([circuit-breaker.md](circuit-breaker.md)). Sign the webhook calls with a
+project secret so the app can check they come from z-strawberries.
+
