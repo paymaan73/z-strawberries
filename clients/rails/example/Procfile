@@ -1,0 +1,3 @@
+web: bundle exec puma -C config/puma.rb
+release: bin/rails z_strawberries:queues:sync && bin/rails z_strawberries:schedules:sync
+worker: bundle exec z_strawberries-worker --queues reports,imports --concurrency 5 --wait-seconds 5 --shutdown-timeout 20

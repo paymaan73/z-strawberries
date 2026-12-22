@@ -1,0 +1,30 @@
+---
+:concurrency: 5
+:queues:
+  - critical
+  - [default, 2]
+  - mailers
+:scheduler:
+  :schedule:
+    nightly_report:
+      cron: "0 3 * * *"
+      class: RecordingJob
+      queue: reports
+      args: ["nightly", 1]
+      description: Nightly report
+    heartbeat:
+      every: "5m"
+      class: LegacyWorker
+      args: [1, 2]
+    berlin_digest:
+      cron: "0 0 9 * * * Europe/Berlin"
+      class: RecordingJob
+      args:
+        kind: digest
+    paused_job:
+      every: 1h
+      class: RecordingJob
+      enabled: false
+    one_off:
+      at: "3001/01/01"
+      class: RecordingJob
