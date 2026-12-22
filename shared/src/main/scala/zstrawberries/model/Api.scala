@@ -304,7 +304,8 @@ final case class BulkEnqueue(
     batchName: Option[String] = None,      // shown with the batch; the file name, for example
     onComplete: Option[BatchCallback] = None, // enqueued once when every job of the batch has ended
     priority: Option[Int] = None,          // of every job
-    unique: Option[UniqueOptions] = None   // each row's key from these fields; taken: `existing`
+    unique: Option[UniqueOptions] = None,  // each row's key from these fields; taken: `existing`
+    idempotencyKeys: List[String] = Nil   // row i's own idempotency key, instead of idempotencyPrefix
 ) derives JsonCodec, Schema
 
 /** `enqueued` new jobs; `existing` rows whose idempotency key already had a job. */
