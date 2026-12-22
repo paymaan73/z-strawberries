@@ -93,7 +93,7 @@ object ApiDocs:
     ("/scripts/{script}/test", "post") -> Op("Scripts", "testScript", "Run a script once with a payload"),
     ("/races", "post")              -> Op("Workflows", "startRace", "Race two jobs"),
     ("/flows", "post")              -> Op("Workflows", "startFlow", "Start a flow (parent and children)")
-  ) ++ alertOps
+  ) ++ alertOps ++ schemaOps
 
   private def alertOps: Map[(String, String), Op] = Map( // a def: used above, before init
     ("/alerts", "get") -> Op("Alerts", "getAlerts", "Alert rules, channels and incidents"),
@@ -111,6 +111,23 @@ object ApiDocs:
       Op("Alerts", "deleteAlertChannel", "Remove a channel"),
     ("/alerts/channels/{channelName}/test", "post") ->
       Op("Alerts", "testAlertChannel", "Send a test message")
+  )
+
+  private def schemaOps: Map[(String, String), Op] = Map( // a def: used above, before init
+    ("/schemas", "get") -> Op("Schemas", "listSchemas", "Learned payload schemas"),
+    ("/schemas/{handler}", "get") -> Op("Schemas", "getSchema", "A handler's payload schema"),
+    ("/schemas/{handler}", "put") -> Op("Schemas", "editSchema", "Write a schema by hand"),
+    ("/schemas/{handler}/history", "get") -> Op("Schemas", "schemaHistory", "Schema versions"),
+    ("/schemas/{handler}/export", "get") ->
+      Op("Schemas", "exportSchema", "Export a schema as JSON Schema"),
+    ("/schemas/{handler}/import", "post") ->
+      Op("Schemas", "importSchema", "Import a JSON Schema"),
+    ("/schemas/{handler}/pin", "post") -> Op("Schemas", "pinSchema", "Freeze a schema"),
+    ("/schemas/{handler}/unpin", "post") -> Op("Schemas", "unpinSchema", "Let a schema learn"),
+    ("/schemas/{handler}/settings", "put") ->
+      Op("Schemas", "saveSchemaSettings", "Mode and learning thresholds"),
+    ("/schemas/{handler}/settings", "delete") ->
+      Op("Schemas", "removeSchemaSettings", "Back to the project's schema settings")
   )
 
   private val parameterText = Map(
@@ -132,7 +149,9 @@ object ApiDocs:
     "incidentId" -> "The incident's id.",
     "ruleId" -> "The alert rule's id.",
     "channelName" -> "The channel's name.",
-    "open" -> "true: only open incidents."
+    "open" -> "true: only open incidents.",
+    "version" -> "A schema version number (default: the current one).",
+    "handler" -> "The handler's name (the job type); * for the project's schema settings."
   )
 
   private val intro =
@@ -156,6 +175,7 @@ object ApiDocs:
       |- `401` the API key is missing or wrong
       |- `404` no such job, queue, handler or topic
       |- `409` the job's state does not allow the action (for example deleting a running job)
+      |- `422` the payload breaks its handler's enforced schema (the answer lists the problems)
       |- `429` the queue is full and drops new jobs
       |- `503` cluster mode only: no leader right now; retry after the `Retry-After` header
       |
@@ -185,6 +205,11 @@ object ApiDocs:
       "messages (Slack, webhook, email, Microsoft Teams) and the incidents they open. One " +
       "incident sends one message and one when it is resolved. Kept in the project's log; " +
       "in a cluster the project's leader alone runs the rules."),
+    tag("Schemas", "Payload schemas learned from the jobs that arrive, per handler: the " +
+      "fields with their types and presence, versions with what changed, and drift (a field " +
+      "missing, a type changed). Pin, edit, import or export a schema as JSON Schema; mode " +
+      "Enforce refuses a payload that breaks it with 422. Only paths, types and counts are " +
+      "kept, never a value."),
     tag("Access", "Roles (viewer, operator, admin) per organization or project, named API " +
       "keys (shown once, stored hashed), SSO users and the hash-chained audit log of every " +
       "change. Only with access control on; see docs/security.md.")
@@ -241,6 +266,7 @@ object ApiDocs:
   lazy val json: Json = // lazy: built after every value below is ready
     val generated = OpenAPIGen.fromEndpoints("z-strawberries API", version,
       Endpoints.all ++ zstrawberries.alerts.AlertEndpoints.all ++
+        zstrawberries.schemas.SchemaEndpoints.all ++
         zstrawberries.security.SecurityEndpoints.all).toJson
     generated.fromJson[Json.Obj].fold(e => sys.error(s"openapi: $e"), enrich)
 

@@ -95,10 +95,12 @@ final class ProjectAlerts(
                     engine.queues.infos
                   else ZIO.succeed(Nil)
       running  <- if kinds(AlertKind.JobStuck) then Busy.rows(engine) else ZIO.succeed(Nil)
+      drift    <- if kinds(AlertKind.SchemaDrift) then engine.schemas.recent
+                  else ZIO.succeed(Map.empty)
       since    <- down.updateAndGet(old =>
                     view.fold(Map.empty[String, Long])(v =>
                       Rules.downKeys(v).map(k => k -> old.getOrElse(k, now)).toMap))
-    yield Snapshot(project, now, failures, ended, queues, running, view, since)
+    yield Snapshot(project, now, failures, ended, queues, running, view, since, drift)
 
   // Failed attempts come from the timeline as they happen; jobs that gave up from the
   // store (so none is missed when the live stream drops events under load).

@@ -922,3 +922,10 @@ td.nowrap, td .kind-tag { white-space: nowrap; overflow-wrap: normal; }
 .node-pill.down, .node-pill.waiting { background: #FCE3E7; color: #8E1F30; }
 .node-pill.draining { background: #FFF6E0; color: #6B4A00; }
 @media (max-width: 900px) { .busy-tiles { grid-template-columns: repeat(2, 1fr); } }
+
+/* Payload schemas (docs/schemas.md): the stage of a field, and the JSON Schema text. */
+.pill.stage-learned { background: #E3F4E8; color: #1E6B3A; }
+.pill.stage-candidate { background: #FFF4D6; color: #8A5A2B; }
+.pill.stage-observed { background: #EEF0F4; color: var(--muted); }
+.pill.stage-deprecated { background: #FCE3E7; color: var(--red-dark); }
+.schema-page pre.code { max-height: 420px; overflow: auto; font-size: 12px; }

@@ -23,8 +23,10 @@ object Protocol:
     *    events in project logs.
     * 5: 0.11.0: AlertChanged (alert rules, channels and incidents) in project logs.
     * 6: 0.12.0: Security (API keys, SSO users, settings, the audit log) in the meta group.
-    * 7: 0.12.0: encrypted batches and snapshot lines ("enc1:...", docs/encryption.md). */
-  val version: Int = 7
+    * 7: 0.12.0: encrypted batches and snapshot lines ("enc1:...", docs/encryption.md).
+    * 9: 0.13.0: SchemaChanged (payload schema settings, pins and versions) in project logs,
+    *    and the SchemaDrift alert rule kind (docs/schemas.md). */
+  val version: Int = 9
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -47,6 +49,10 @@ object Protocol:
 
   /** The version from which batches and snapshots may be encrypted at rest. */
   val encryption: Int = 7
+
+  /** The version that brought payload schemas and the SchemaDrift alert kind. Before it,
+    * schemas are still learned and checked in memory, but nothing about them is written. */
+  val schemas: Int = 9
 
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =

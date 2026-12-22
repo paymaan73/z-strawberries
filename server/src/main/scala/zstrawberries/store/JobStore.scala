@@ -67,6 +67,12 @@ trait JobStore:
   /** Changes them and waits until the change is stored. */
   def saveAlert(change: zstrawberries.alerts.AlertChange): Task[Unit]
 
+  /** The project's payload schema settings, pins and versions (docs/schemas.md). */
+  def schemas: UIO[zstrawberries.schemas.SchemaState]
+
+  /** Changes them and waits until the change is stored. */
+  def saveSchema(change: zstrawberries.schemas.SchemaChange): Task[Unit]
+
   /** For every queue with Enqueued jobs: how many and since when the oldest waits (the time
     * it was last enqueued). One pass over the jobs; used by the saturation metrics. */
   def waitingSince: UIO[Map[String, (Int, Long)]]

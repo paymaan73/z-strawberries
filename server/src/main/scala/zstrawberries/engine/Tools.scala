@@ -34,7 +34,9 @@ final case class Tools(http: HttpCalls, appDb: AppDb, baseUrl: String, scripts: 
     work: WorkSwitch = WorkSwitch(), project: String = "default", node: String = Tools.singleNode,
     clusterVersion: () => Int = () => Int.MaxValue,
     started: Engine => URIO[Scope, Unit] = _ => ZIO.unit,
-    telemetry: Telemetry = Telemetry.off):
+    telemetry: Telemetry = Telemetry.off,
+    schemas: zstrawberries.schemas.SchemaConfig =
+      zstrawberries.schemas.SchemaConfig.fromEnv(sys.env.get)):
   def labels: JobMetrics.Labels = JobMetrics.Labels(project, node)
 
 object Tools:

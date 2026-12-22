@@ -194,7 +194,8 @@ object Cli:
       |gives row i the idempotency key PREFIX-i, so importing the file again adds nothing.
       |--json prints the server's raw answer, for scripts.""".stripMargin
       .replace("\nAssistant (needs",
-        s"\nAlerts (see docs/alerts.md)\n${AlertsCli.usage}\n\nAssistant (needs")
+        s"\nAlerts (see docs/alerts.md)\n${AlertsCli.usage}\n\nPayload schemas (see " +
+          s"docs/schemas.md)\n${SchemaCli.usage}\n\nAssistant (needs")
 
   /** Runs one command and returns the process exit code. */
   def run(args: List[String], defaultUrl: String, serverKey: Option[String] = None): URIO[Client, Int] =
@@ -236,6 +237,8 @@ object Cli:
         else if cmd.headOption.contains("alerts") && cmd.contains("save") then
           ZIO.succeed(
             ConsoleResponse("saving reads a file: use the Alerts page of the dashboard", 2))
+        else if cmd.headOption.contains("schema") && cmd.lift(1).exists(Set("import", "edit")) then
+          ZIO.succeed(ConsoleResponse("this reads a file: use the API or the command line", 2))
         else if options.contains("file") then
           ZIO.succeed(ConsoleResponse("--file reads a file on this computer: use the Workers page of the dashboard", 2))
         else
@@ -332,6 +335,7 @@ object Cli:
         raw(api.get(s"/busy$only"))(t => api.as[BusyReport](t).map(View.busy))
       case "ask" :: question if question.nonEmpty => Ask.run(api, question.mkString(" "), json)
       case "alerts" :: rest => AlertsCli.run(api, rest, o, json, flags, readFile)
+      case "schema" :: rest => SchemaCli.run(api, rest, o, json, flags, readFile)
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>
@@ -769,7 +773,7 @@ object Cli:
     }.map(_.toMap)
 
   // --name value options, --json style flags, and the remaining words.
-  private val flagNames = Set("json", "yes", "running", "wait", "all", "no-check")
+  private val flagNames = Set("json", "yes", "running", "wait", "all", "no-check", "enforce")
   private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
     o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
 

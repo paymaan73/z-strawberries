@@ -183,6 +183,18 @@ object Permissions:
     r("PUT /alerts/channels/{channelName}", A, Project, "alerts.channel-save"),
     r("DELETE /alerts/channels/{channelName}", A, Project, "alerts.channel-delete"),
     r("POST /alerts/channels/{channelName}/test", A, Project, "alerts.channel-test"),
+    // Payload schemas (docs/schemas.md): reading is for viewers; pinning, editing, importing
+    // and the mode (which can refuse enqueues) are for operators. No payload values in them.
+    r("GET /schemas", V, Project, "schemas.list"),
+    r("GET /schemas/{handler}", V, Project, "schemas.read"),
+    r("GET /schemas/{handler}/history", V, Project, "schemas.history"),
+    r("GET /schemas/{handler}/export", V, Project, "schemas.export"),
+    r("PUT /schemas/{handler}", O, Project, "schemas.edit"),
+    r("POST /schemas/{handler}/import", O, Project, "schemas.import"),
+    r("POST /schemas/{handler}/pin", O, Project, "schemas.pin"),
+    r("POST /schemas/{handler}/unpin", O, Project, "schemas.unpin"),
+    r("PUT /schemas/{handler}/settings", O, Project, "schemas.settings"),
+    r("DELETE /schemas/{handler}/settings", O, Project, "schemas.settings-reset"),
     // The console runs commands with the server's own key, so only admins may use it.
     r("POST /console", A, Project, "console.run")
   )

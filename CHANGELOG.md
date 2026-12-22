@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Learned payload schemas: for each handler, the server learns which payload fields come
+  with which JSON type and how often (over the newest 1000 payloads by default), and makes
+  a versioned schema of them. A path goes from observed to candidate to learned (in 80% of
+  the payloads with one type in 95% of its values, after 100 payloads) and to deprecated
+  when it has not been seen for 1000 payloads; it is never removed silently. Every version
+  is kept with what changed. See docs/schemas.md.
+- Drift detection on enqueue: a required field missing, a field of another type or null, an
+  unexpected field (information only). Mode per handler or project: `Off`, `Observe` (the
+  default: record it) or `Enforce`: refuse the enqueue with the new status 422 and the
+  problems, once a schema is learned, pinned or imported. A bulk enqueue with one bad row
+  enqueues nothing.
+- Pin, unpin, edit, and export or import a schema as JSON Schema (draft 2020-12), so a
+  schema can be enforced from the first job: `/schemas` in the API, `z-strawberries schema
+  show|history|pin|unpin|mode|export|import|edit`, and a Schemas page in the dashboard with
+  fields, types, presence, stage, drift and the version history.
+- The `SchemaDrift` alert rule: "Payload for send_email changed: field `to` missing in 37%
+  of the last 200 jobs since 10:42 UTC", resolved when the drift is gone.
+- Permissions: reading schemas needs viewer; pin, edit, import and the mode need operator.
+  Changes are in the audit log.
+
+### Changed
+- Cluster protocol version 9: schema settings, pins and versions are kept in the project's
+  log (a new `SchemaChanged` entry), and `SchemaDrift` is a new alert kind. They are written,
+  and `SchemaDrift` rules accepted, once every node runs this version; until then schemas
+  are learned and checked in memory only and changes answer 409.
+
 ## [0.12.0] - 2026-12-16
 
 ### Added

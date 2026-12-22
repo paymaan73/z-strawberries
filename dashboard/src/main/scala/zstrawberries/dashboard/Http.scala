@@ -54,8 +54,11 @@ object Http:
     }
 
   // The API's errors look like {"message":"job 42 is running; stop or interrupt it first"}.
+  // A 422 also lists the problems; only the message is shown.
   private def messageOf(text: String): String =
-    text.fromJson[Map[String, String]].toOption.flatMap(_.get("message")).getOrElse(text)
+    text.fromJson[zio.json.ast.Json.Obj].toOption.flatMap(_.get("message")).collect {
+      case zio.json.ast.Json.Str(m) => m
+    }.getOrElse(text)
 
   /** The message shown when the server can not be reached at all. */
   val offline = "Can not reach the server. Check that it is running, then try again."

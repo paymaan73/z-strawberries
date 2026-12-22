@@ -24,6 +24,10 @@ object AlertRoutes:
     def saveRule(r: AlertRule): IO[ApiError, AlertRule] =
       for
         _     <- gate
+        _     <- ZIO.when(r.kind == AlertKind.SchemaDrift && !engine.schemas.mayWrite)(
+                   ZIO.fail(Conflict("the cluster is being upgraded: SchemaDrift rules work " +
+                     "once every node runs a build with cluster version " +
+                     s"${zstrawberries.cluster.Protocol.schemas} or newer")))
         state <- store.alerts
         names <- queues
         ok    <- ZIO.fromEither(Validate.rule(r, names, state.channels.keySet))

@@ -22,7 +22,8 @@ final case class Engine(
     handlers: Handlers,
     backups: Backups,
     scripts: ScriptWorkers,
-    batches: Batches
+    batches: Batches,
+    schemas: zstrawberries.schemas.PayloadSchemas
 ):
   def handlerNames: List[String] = handlers.names
   def jobsRetryable: List[zstrawberries.model.JobStatus] = Jobs.retryable
@@ -41,6 +42,8 @@ object Engine:
       recorder    <- Recorder.make(store, running.touch)
       completions <- Completions.make
       jobsLater   <- Promise.make[Nothing, Jobs]
+      schemas     <- zstrawberries.schemas.PayloadSchemas.make(tools.project, store,
+                       handlers.get(_).isDefined, tools.clusterVersion, tools.schemas)
       runner       = Runner(store, recorder, running, completions, handlers, tools, jobsLater)
       queues      <- QueueManager.make(setup.queues, store, recorder, runner, running, completions,
                        tools.work, tools.labels, tools.clusterVersion)
@@ -48,7 +51,7 @@ object Engine:
       scheduler   <- JobScheduler.make(store, recorder, queues, uniques)
       once        <- Semaphore.make(1)
       jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once,
-                       tools.clusterVersion, uniques, tools.telemetry, tools.project)
+                       tools.clusterVersion, uniques, tools.telemetry, tools.project, schemas)
       _           <- jobsLater.succeed(jobs)
       batches     <- Batches.make(store, jobs, completions)
       _           <- ZIO.foreachDiscard(setup.queues)(q =>
@@ -69,8 +72,9 @@ object Engine:
       _           <- queues.sample.repeat(Schedule.spaced(sampleEvery)).forkScoped
       _           <- StuckWatch.check(queues, running, recorder, tools)
                        .repeat(Schedule.spaced(StuckWatch.every)).forkScoped
+      _           <- schemas.run
       engine       = Engine(tools.project, tools.node, jobs, queues, topics, races, flows, recorder,
-                       running, store, handlers, backups, scripts, batches)
+                       running, store, handlers, backups, scripts, batches, schemas)
       _           <- tools.started(engine)
     yield engine
 

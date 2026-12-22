@@ -17,6 +17,7 @@ enum AlertKind derives JsonCodec, Schema:
   case QueuePaused       // a queue has been paused longer than `seconds`
   case NodeNotReady      // cluster: a node is unreachable or not ready longer than `seconds`
   case ProjectLeaderless // cluster: a project has had no leader longer than `seconds`
+  case SchemaDrift       // a handler's payloads break its learned schema (docs/schemas.md)
 
 @simpleEnum
 enum Severity derives JsonCodec, Schema:
@@ -40,7 +41,8 @@ final case class AlertRule(
     lastAttemptOnly: Boolean = false, // JobFailed: only when a job gave up (status Failed)
     percent: Double = 20,            // FailureRate: fire at this failed share or more
     windowMinutes: Int = 15,         // FailureRate: jobs that ended in this window
-    minJobs: Int = 10,               // FailureRate: at least this many jobs in the window
+    minJobs: Int = 10,               // FailureRate, SchemaDrift: at least this many jobs
+    lastJobs: Int = 200,             // SchemaDrift: the share is of this many newest jobs
     seconds: Option[Long] = None,    // the time limit of the duration rules
     saturated: Boolean = false,      // QueueBacklog: also fire on a saturation hint
     idleSeconds: Option[Long] = None, // JobStuck: also fire when its newest line is this old
@@ -99,7 +101,7 @@ final case class Incident(
     group: String,                   // what makes it one incident, like queue=emails
     title: String,
     detail: String,
-    labels: Map[String, String] = Map.empty, // project, queue, handler, errorCode, job, node
+    labels: Map[String, String] = Map.empty, // project, queue, handler, errorCode, job, node, field
     openedAt: Long,
     lastSeenAt: Long,
     count: Int = 1,                  // JobFailed: failures counted
