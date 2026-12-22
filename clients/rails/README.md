@@ -30,6 +30,7 @@ are.
 - [Circuits per service](#circuits-per-service)
 - [Sidekiq workers](#sidekiq-workers)
 - [Recurring jobs](#recurring-jobs)
+- [Stream imports](#stream-imports)
 - [Rake tasks](#rake-tasks)
 - [Migrating from Sidekiq, step by step](#migrating-from-sidekiq-step-by-step)
 - [Security of the perform endpoint](#security-of-the-perform-endpoint)
@@ -331,6 +332,74 @@ bin/rails z_strawberries:schedules:sync SCHEDULE=config/schedule.yml PRUNE=1
 
 Run it on every deploy (after `queues:sync`). Stop the sidekiq-scheduler or sidekiq-cron
 schedules at the same time, or each job runs twice.
+
+## Stream imports
+
+For a large CSV or JSON Lines file, one `stream_import` job on the server reads the file and
+POSTs its rows to an endpoint of the app in chunks (server 0.16, docs/stream-imports.md).
+Each chunk is signed like a perform request, so the gem's verifier checks it. Answer 2xx
+when the chunk is done; list the rows you refuse under `rejected` (they are counted and
+kept, not retried). Any other status fails the attempt, and the retry sends that chunk
+again.
+
+```ruby
+# config/routes.rb
+post "/imports/users", to: "user_imports#create"
+post "/imports/users/undo", to: "user_imports#undo"
+
+# app/controllers/user_imports_controller.rb
+class UserImportsController < ActionController::API
+  before_action :verify_signature
+
+  def create
+    chunk = JSON.parse(request.raw_post)
+    # chunk_key ("<job id>:chunk:<n>") is the same when a chunk is sent again after a
+    # crash: a chunk already imported is answered as done.
+    return head(:ok) if ImportedChunk.exists?(key: chunk["chunk_key"])
+
+    rejected = []
+    User.transaction do
+      chunk["rows"].zip(chunk["row_numbers"]).each do |row, number|
+        user = User.new(email: row["email"], name: row["name"])
+        rejected << { row: number, error: user.errors.full_messages.join(", ") } unless user.save
+      end
+      ImportedChunk.create!(key: chunk["chunk_key"])
+    end
+    render json: { rejected: rejected }
+  end
+
+  # On Stop, every chunk sent is POSTed here again, newest first.
+  def undo
+    chunk = JSON.parse(request.raw_post)
+    User.where(email: chunk["rows"].map { |r| r["email"] }).delete_all
+    ImportedChunk.where(key: chunk["chunk_key"]).delete_all
+    head :ok
+  end
+
+  private
+
+  def verify_signature
+    ZStrawberries::Rails::Signature.verify!(
+      secrets: ZStrawberries::Rails.config.webhook_secrets,
+      header: request.headers["X-ZS-Signature"],
+      timestamp: request.headers["X-ZS-Timestamp"],
+      body: request.raw_post)
+  rescue ZStrawberries::Rails::SignatureError => e
+    render json: { error_class: "SignatureError", error: e.message }, status: :unauthorized
+  end
+end
+```
+
+Start the import from the dashboard's Import page, or from Ruby with the plain client
+(clients/ruby/z_strawberries.rb):
+
+```ruby
+zs = ZStrawberries::Client.new(ENV["ZSTRAWBERRIES_URL"], api_key: ENV["ZSTRAWBERRIES_API_KEY"])
+file = zs.upload("tmp/users.csv")
+zs.stream_import(source: "upload:#{file['id']}", queue: "imports",
+                 url: "https://app.example.com/imports/users",
+                 undo_url: "https://app.example.com/imports/users/undo", chunk_rows: 1000)
+```
 
 ## Rake tasks
 
