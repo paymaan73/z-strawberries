@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Stream imports: the built-in `stream_import` handler reads a CSV (RFC 4180) or JSON Lines
+  file of any size, from an upload or an http(s) URL read with a streaming GET (a presigned
+  S3, R2 or MinIO URL works), and POSTs its rows to the app in chunks (`chunk_rows`,
+  default 500), each signed like a webhook call with `chunk`, `first_row`, `row_numbers`
+  and `chunk_key`. Progress is saved after every chunk, so a retry or a run after a crash
+  goes on with the next chunk; a Stop POSTs every chunk sent to `undo_url`, newest first.
+  Rows the app answers as `rejected`, and rows that can not be read, are counted and the
+  first 1000 (at most about 256 KB) kept. Errors `source_missing` (not retried), `source_unreadable` and
+  `bad_payload`. See docs/stream-imports.md.
+- Uploads: `POST /files` streams a file to disk under `<data dir>/files`
+  (`ZSTRAWBERRIES_UPLOAD_MAX_MB`, default 2048, 413 above it), `GET /files` and
+  `DELETE /files/{id}`; files are deleted after `ZSTRAWBERRIES_UPLOAD_KEEP_DAYS` (7). In a
+  cluster a file stays on the node that received it.
+- `GET /jobs/{id}/rejects`: a stream_import job's rejected rows as CSV.
+- Dashboard: the Import page can start one job that reads the whole file (upload with the
+  bytes sent shown, then app URL, undo URL, queue and chunk rows); the page of a
+  stream_import job shows rows done, chunks, rejected rows and the part of the file read,
+  with a download of the rejected rows.
+- Command line: `z-strawberries tail FILE` follows a file that grows and enqueues one job
+  per new line (JSON Lines) or row (CSV) with `POST /jobs/bulk`, in batches of up to 500
+  lines or one second. The offset is kept in `FILE.zs-offset` and every line's job has an
+  idempotency key with the line's byte offset, so a restart never enqueues a line twice;
+  rotated or truncated files are read again from their start.
+- `POST /jobs/bulk` takes `idempotencyKeys`, one key per payload.
+- Handlers can fail permanently (`ctx.failPermanently`): no further attempt, whatever the
+  retry rules say.
+- Ruby client: `upload`, `stream_import`, `files`, `delete_file` and `rejects`. The Rails
+  README shows a controller that receives chunks.
+
+### Changed
+- Request bodies are streamed by the server: an upload goes to disk as it arrives. Every
+  other request still reads its body whole, up to `ZSTRAWBERRIES_MAX_BODY_MB`, and answers
+  413 above it.
+
 ## [0.15.1] - 2026-12-22
 
 ### Fixed

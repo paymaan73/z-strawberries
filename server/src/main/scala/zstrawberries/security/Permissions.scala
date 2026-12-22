@@ -150,6 +150,12 @@ object Permissions:
     r("GET /jobs/{id}/replays/{replayId}", V, Project, "jobs.replay-read"),
     r("POST /jobs/{id}/replays/{replayId}/promote", O, Project, "jobs.replay-promote"),
     r("GET /jobs/{id}/calls", V, Project, "jobs.calls"),
+    // Uploads for stream_import (docs/stream-imports.md): whoever may enqueue may send, list
+    // and remove them; the rejected rows of a job are read like the job itself.
+    r("POST /files", O, Project, "files.upload", also = Some(W)),
+    r("GET /files", O, Project, "files.list", also = Some(W)),
+    r("DELETE /files/{id}", O, Project, "files.delete", also = Some(W)),
+    r("GET /jobs/{id}/rejects", V, Project, "jobs.rejects"),
     r("GET /usage", V, Project, "usage.read"),
     r("GET /batches", V, Project, "batches.list"),
     r("GET /batches/{id}", V, Project, "batches.read"),

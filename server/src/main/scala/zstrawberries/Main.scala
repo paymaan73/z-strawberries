@@ -36,13 +36,20 @@ object Main extends ZIOAppDefault:
 
   private val setup = DemoSetup.setup(config.baseUrl)
 
-  // What every project serves: its jobs, queues, topics, backup, live events and console.
-  private def projectRoutes(alerting: Alerting, key: Option[String])(name: String,
+  // What every project serves: its jobs, queues, topics, backup, live events, console and
+  // uploaded files.
+  private def projectRoutes(alerting: Alerting, key: Option[String], uploads: Uploads)(name: String,
       engine: Engine): ProjectRoutes.Answer =
     WriteGate.guard(engine.store)(
       ProjectRoutes.answer(ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.events(engine) ++
         LiveRoutes.console(self, key, name) ++
-        AlertRoutes.routes(engine, alerting) ++ SchemaRoutes.routes(engine)))
+        AlertRoutes.routes(engine, alerting) ++ SchemaRoutes.routes(engine) ++
+        FileRoutes.routes(uploads, name)))
+
+  // Request bodies stream, so an upload (POST /files) goes to disk as it arrives; every other
+  // body is read whole first, up to ZSTRAWBERRIES_MAX_BODY_MB, as before.
+  private def bodies[R](routes: Routes[R, Response]): Routes[R, Response] =
+    FileRoutes.limitBodies(config.maxBodyMb.toLong * 1024 * 1024)(routes)
 
   // Access control (docs/security.md): API keys, roles, SSO and the audit log.
   private def security(store: SecurityStore, node: String, cluster: Boolean, ops: Ops) =
@@ -118,7 +125,8 @@ object Main extends ZIOAppDefault:
                     .flatMap(security(_, "single", cluster = false, ops))
       key       = sec.serverKey
       projects <- Projects.make(config.org, config.orgTitle, config.store.copy(cipher = ops.cipher),
-                    setup.handlers, engine, projectRoutes(alerting, key))
+                    setup.handlers, engine, projectRoutes(alerting, key, tools.uploads))
+      _        <- tools.uploads.cleanHourly.forkScoped
       source    = BackupSource.DataDir(java.nio.file.Path.of(config.dataDir))
       offsite  <- ops.offsite(source, config.dataDir, config.org, Tools.singleNode, "files")
       _        <- ZIO.foreachDiscard(offsite)(_.schedule(ZIO.succeed(true)).forkScoped)
@@ -140,8 +148,8 @@ object Main extends ZIOAppDefault:
       ready     = stopping.get.map(s => Readiness("single", zstrawberries.cluster.Protocol.version, !s,
                     if s then "stopping" else "ready", stopping = s))
       // The Slack app's routes are public: Slack signs its requests instead (docs/slack.md).
-      _      <- Server.serve(locked ++ sec.public ++ sec.signed(slack) ++ localRoutes(fake) ++
-                  HealthRoutes.routes(ready))
+      _      <- Server.serve(bodies(locked ++ sec.public ++ sec.signed(slack) ++ localRoutes(fake) ++
+                  HealthRoutes.routes(ready)))
                   .onInterrupt(stopping.set(true) *> stopGently(tools.work))
     yield ()
 
@@ -163,9 +171,11 @@ object Main extends ZIOAppDefault:
                     config.store.batchWait,
                     (name, member) => ClusterRoutes.project(name, member,
                       LiveRoutes.console(self, key, name),
-                      e => AlertRoutes.routes(e, alerting) ++ SchemaRoutes.routes(e)),
+                      e => AlertRoutes.routes(e, alerting) ++ SchemaRoutes.routes(e),
+                      FileRoutes.routes(tools.uploads, name)),
                     ClusterSettings(lease = Duration.fromMillis(config.leaderLeaseMs.toLong),
                       handoverWait = timeout, rebalance = config.rebalance))
+      _        <- tools.uploads.cleanHourly.forkScoped
       client   <- ZIO.service[Client]
       control  <- NodeControl.make(projects, PeerProbe.http(client))
       monitor  <- SystemMonitor.make(
@@ -208,8 +218,8 @@ object Main extends ZIOAppDefault:
       // The stop handler wraps the race, not the server inside it: a race does not wait for
       // its interrupted sides, so a handler in there would still be handing over projects
       // while the Raft server is already being closed.
-      _        <- Server.serve(locked ++ sec.public ++ sec.signed(slack) ++ localRoutes(fake) ++
-                    HealthRoutes.routes(control.readiness))
+      _        <- Server.serve(bodies(locked ++ sec.public ++ sec.signed(slack) ++ localRoutes(fake) ++
+                    HealthRoutes.routes(control.readiness)))
                     .raceFirst(refuseIfTooOld(server))
                     .onInterrupt(stopNode(control, tools.work))
     yield ()
@@ -233,7 +243,7 @@ object Main extends ZIOAppDefault:
       // On stop, open requests get 2 s (not 10) to finish: API calls are short, and the
       // live event streams never end by themselves, so dashboards see the stop at once.
       Server.defaultWith(_.port(config.port).gracefulShutdownTimeout(2.seconds)
-        .disableRequestStreaming(config.maxBodyMb * 1024 * 1024)), // whole bodies, up to the limit
+        .enableRequestStreaming), // bodies stream; `bodies` reads all but uploads whole
       Client.default,
       AppDb.layer,
       // Tools that start alerting on engines, and trace jobs when tracing is on.

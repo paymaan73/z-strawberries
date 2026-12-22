@@ -27,7 +27,10 @@ object PermissionsSpec extends ZIOSpecDefault:
     "circuits.close", "circuits.reset", "jobs.replay", "jobs.replay-promote", "schemas.edit",
     "schemas.import", "schemas.pin", "schemas.unpin", "schemas.settings",
     "schemas.settings-reset", "errors.resolve", "errors.ignore", "errors.reopen",
-    "errors.retry")
+    "errors.retry", "files.upload", "files.list", "files.delete")
+
+  /** Uploads for stream_import: whoever may enqueue (operators, and workers). */
+  val fileActions = Set("files.upload", "files.list", "files.delete")
 
   val adminActions = Set("projects.create", "projects.update", "projects.delete",
     "assistant.context.update", "keys.list", "keys.create", "keys.read", "keys.rotate",
@@ -177,8 +180,9 @@ object PermissionsSpec extends ZIOSpecDefault:
       val enqueue  = rules.find(_.need.action == "jobs.enqueue").get
       val both     = principal(Grant(Viewer, Some("shop")), Grant(Worker, Some("shop")))
       assertTrue(
-        // Enqueue too: a job run by a pull worker often enqueues follow-ups.
-        allowed == workerActions + "workers.list" + "jobs.enqueue",
+        // Enqueue too: a job run by a pull worker often enqueues follow-ups (and may upload
+        // the file of a stream import).
+        allowed == workerActions ++ fileActions + "workers.list" + "jobs.enqueue",
         Access.allowed(worker, decision(enqueue, Some("shop"))),
         !Access.allowed(worker, decision(enqueue, Some("default"))),
         !Access.allowed(viewer, decision(enqueue, Some("shop"))),

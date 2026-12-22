@@ -140,6 +140,10 @@ final class RecordingHttp(inner: HttpCalls, log: CallLog) extends HttpCalls:
   override def send(url: String, body: String, headers: List[(String, String)]): Task[HttpReply] =
     log.around("http", "POST", url, body)(inner.send(url, body, headers))(_.body)
 
+  // A file read is not recorded: it is too large to keep, and a replay can not answer it.
+  override def download[A](url: String)(use: (Option[Long], java.io.InputStream) => Task[A]): Task[A] =
+    inner.download(url)(use)
+
 /** Database calls that are recorded. */
 final class RecordingDb(inner: AppDb, log: CallLog) extends AppDb:
   import CallRecording.*

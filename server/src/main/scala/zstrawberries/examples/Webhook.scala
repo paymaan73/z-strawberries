@@ -20,33 +20,40 @@ import zstrawberries.api.ApiDocs
 import zstrawberries.engine.*
 
 object Webhook:
-  /** The request body: the payload's fields (as strings, as before), job_id, attempt and
-    * queue. */
+  /** The payload's fields (as strings, as before) without `without`, plus job_id, attempt
+    * and queue: what every call to the app carries. */
+  def fields(job: zstrawberries.model.Job, attempt: Int,
+      without: Set[String] = Set("url", "undo_url")): List[(String, Json)] =
+    job.payload.toList.filterNot((k, _) => without(k)).map((k, v) => k -> (Json.Str(v): Json)) ++
+      List(
+        "job_id"  -> Json.Str(job.id),
+        "attempt" -> Json.Num(attempt),
+        "queue"   -> Json.Str(job.queue))
+
+  /** The request body: the payload's fields, job_id, attempt and queue. */
   def body(job: zstrawberries.model.Job, attempt: Int): String =
-    val fields = (job.payload - "url" - "undo_url").toList.map((k, v) => k -> (Json.Str(v): Json))
-    Json.Obj((fields ++ List(
-      "job_id"  -> Json.Str(job.id),
-      "attempt" -> Json.Num(attempt),
-      "queue"   -> Json.Str(job.queue)))*).toJson
+    Json.Obj(fields(job, attempt)*).toJson
+
+  /** One call to the app: the headers signed with the project's secrets at the time of the
+    * call (a fresh timestamp each time, also for an undo). A failure answer becomes an
+    * AppError (AppFailure). */
+  def call(ctx: JobContext, url: String, body: String, attempt: Int): Task[HttpReply] =
+    for
+      secrets <- ctx.webhookSecrets
+      now     <- Clock.currentTime(java.util.concurrent.TimeUnit.SECONDS)
+      headers  = WebhookSigning.headers(ApiDocs.version, ctx.job.id, attempt,
+                   ctx.tools.project, now, body, secrets)
+      reply   <- ctx.tools.http.send(url, body, headers).mapError(AppError.fromCall)
+    yield reply
 
   val handler = JobHandler("webhook", ctx =>
-    val http = ctx.tools.http
-    // One call: headers signed with the project's secrets at the time of the call.
-    def call(url: String, body: String, attempt: Int): Task[HttpReply] =
-      for
-        secrets <- ctx.webhookSecrets
-        now     <- Clock.currentTime(java.util.concurrent.TimeUnit.SECONDS)
-        headers  = WebhookSigning.headers(ApiDocs.version, ctx.job.id, attempt,
-                     ctx.tools.project, now, body, secrets)
-        reply   <- http.send(url, body, headers).mapError(AppError.fromCall)
-      yield reply
     for
       url     <- ctx.param("url")
       attempt <- ctx.attempt
       body     = Webhook.body(ctx.job, attempt.max(1))
-      _       <- ctx.http(s"POST $url")(call(url, body, attempt.max(1))) { _ =>
+      _       <- ctx.http(s"POST $url")(call(ctx, url, body, attempt.max(1))) { _ =>
                    ctx.job.payload.get("undo_url") match
-                     case Some(undoUrl) => call(undoUrl, body, attempt.max(1)).unit
+                     case Some(undoUrl) => call(ctx, undoUrl, body, attempt.max(1)).unit
                      case None          => ZIO.unit
                  }
     yield ()

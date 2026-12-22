@@ -54,6 +54,49 @@ module ZStrawberries
       post("/jobs", request(queue, handler, payload, options))
     end
 
+    # Uploads a file for stream_import (POST /files), streamed, never read into memory: a
+    # path or an IO. Returns { "id", "name", "bytes", "sha256" }; the job's source is then
+    # "upload:#{id}". In a cluster, give stream_import a URL instead (docs/stream-imports.md).
+    def upload(path_or_io, name: nil)
+      given = path_or_io.respond_to?(:read)
+      io = given ? path_or_io : File.open(path_or_io, "rb")
+      name ||= given ? "upload" : File.basename(path_or_io)
+      req = Net::HTTP::Post.new("/files?#{URI.encode_www_form(name: name)}")
+      req["Content-Type"] = "application/octet-stream"
+      req.body_stream = io
+      size = io.respond_to?(:size) ? io.size : nil
+      if size
+        req["Content-Length"] = size.to_s
+      else
+        req["Transfer-Encoding"] = "chunked"
+      end
+      call(req)
+    ensure
+      io.close if io && !given
+    end
+
+    # The files uploaded to the project (on the node called), newest first.
+    def files
+      get("/files")
+    end
+
+    def delete_file(id)
+      call(Net::HTTP::Delete.new("/files/#{id}"))
+    end
+
+    # One job that reads a whole CSV or JSON Lines file and POSTs its rows to `url` in
+    # chunks. source: "upload:<id>" or an http(s) URL. Other payload values: undo_url:,
+    # format: ("csv" or "jsonl"), chunk_rows:, header:, delimiter:, rows_per_second:,
+    # service:, and any of the app's own (they are sent with every chunk).
+    def stream_import(source:, url:, queue:, **payload)
+      enqueue(queue: queue, handler: "stream_import", payload: payload.merge(source: source, url: url))
+    end
+
+    # The rows a stream_import job rejected, as CSV text (row,error,data).
+    def rejects(job_id)
+      call(Net::HTTP::Get.new("/jobs/#{job_id}/rejects"), raw: true)
+    end
+
     # The whole state (or one queue's) as a Hash; keep it with JSON.generate.
     def backup(queue: nil)
       get("/backup#{queue ? "?#{URI.encode_www_form(queue: queue)}" : ""}")
@@ -200,15 +243,17 @@ module ZStrawberries
       call(req)
     end
 
-    def call(req)
-      req["Content-Type"] = "application/json"
-      req["Accept"] = "application/json"
+    def call(req, raw: false)
+      req["Content-Type"] ||= "application/json"
+      req["Accept"] = raw ? "*/*" : "application/json"
       req["Authorization"] = "Bearer #{@api_key}" if @api_key
       req["X-Project"] = @project if @project
       res = Net::HTTP.start(@base.host, @base.port, use_ssl: @base.scheme == "https") do |http|
         http.request(req)
       end
-      data = res.body.to_s.empty? ? nil : JSON.parse(res.body)
+      return res.body.to_s if raw && res.is_a?(Net::HTTPSuccess)
+
+      data = res.body.to_s.empty? ? nil : (JSON.parse(res.body) rescue res.body)
       return data if res.is_a?(Net::HTTPSuccess)
 
       message = data.is_a?(Hash) ? data["message"] : res.body

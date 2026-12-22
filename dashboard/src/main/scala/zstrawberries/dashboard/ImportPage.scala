@@ -1,6 +1,7 @@
 // Import jobs from a file: drop a CSV or JSON file, see what is in it (columns, empty
 // values, repeated rows, a preview), choose the queue, the handler and the timing, and
-// enqueue one job per row with POST /jobs/bulk. The file is read in the browser.
+// enqueue one job per row with POST /jobs/bulk. The file is read in the browser. For large
+// files, one stream_import job reads the uploaded file instead (StreamImportForm).
 package zstrawberries.dashboard
 
 import scala.scalajs.js
@@ -14,25 +15,45 @@ object ImportPage:
   private enum Start:
     case Now, At, After
 
+  /** One job per row (read in the browser), or one job that reads the whole file. */
+  private enum Way:
+    case PerRow, Whole
+
   def view(handlerAtStart: String, queueAtStart: String): HtmlElement =
     val file    = Var(Option.empty[FileRows])
     val problem = Var(Option.empty[String])
     val done    = Var(Option.empty[(BulkResult, String)]) // the result and its queue
+    val way     = Var(Way.PerRow)
     div(
       cls := "import-page",
       p(cls := "crumbs", Router.link(Page.Enqueue, "New job"), " / Import jobs"),
       h1("Import jobs from a file"),
-      p(cls := "lead", "One job per row of a CSV file (with a header row) or per object of a JSON array. ",
-        "Each row's columns become the job's payload."),
-      sectionTag(
-        cls := "card bk-card",
-        dropZone(file, problem, done),
-        child.maybe <-- problem.signal.map(_.map(text =>
-          div(cls := "bk-callout error", role := "alert", strong("The file can not be used. "), span(text))))
-      ),
-      child.maybe <-- file.signal.map(_.map(f => overviewCard(f))),
-      child.maybe <-- file.signal.map(_.map(f => enqueueForm(f, handlerAtStart, queueAtStart, done))),
-      child.maybe <-- done.signal.map(_.map((r, q) => resultCard(r, q)))
+      div(cls := "segmented", role := "group", aria.label := "How the file becomes jobs",
+        List(Way.PerRow -> "One job per row", Way.Whole -> "One job reads the whole file (large files)")
+          .map((w, text) =>
+            button(typ := "button", cls := "seg", cls("on") <-- way.signal.map(_ == w), text,
+              aria.pressed <-- way.signal.map(c => if c == w then "true" else "false"),
+              onClick --> (_ => way.set(w))))),
+      child <-- way.signal.map {
+        case Way.Whole =>
+          div(
+            p(cls := "lead", "One stream_import job reads a CSV or JSON Lines file of any size and hands " +
+              "its rows to your app in chunks; it goes on where it stopped after a failure."),
+            StreamImportForm.view(queueAtStart))
+        case Way.PerRow =>
+          div(
+            p(cls := "lead", "One job per row of a CSV file (with a header row) or per object of a JSON array. ",
+              "Each row's columns become the job's payload."),
+            sectionTag(
+              cls := "card bk-card",
+              dropZone(file, problem, done),
+              child.maybe <-- problem.signal.map(_.map(text =>
+                div(cls := "bk-callout error", role := "alert", strong("The file can not be used. "), span(text))))
+            ),
+            child.maybe <-- file.signal.map(_.map(f => overviewCard(f))),
+            child.maybe <-- file.signal.map(_.map(f => enqueueForm(f, handlerAtStart, queueAtStart, done))),
+            child.maybe <-- done.signal.map(_.map((r, q) => resultCard(r, q))))
+      }
     )
 
   // ---- The file ------------------------------------------------------------------------

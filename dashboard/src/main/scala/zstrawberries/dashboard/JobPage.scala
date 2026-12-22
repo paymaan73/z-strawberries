@@ -63,6 +63,10 @@ object JobPage:
       // A bar only says something for jobs that report progress (as in the jobs table).
       child.maybe <-- d.map(x => x.job.status == JobStatus.Running || x.job.progress > 0).distinct.map(show =>
         Option.when(show)(ProgressBar.view(d.map(_.job.progress).distinct))),
+      // A stream_import job: rows, chunks, rejected rows and how much of the file is read.
+      child.maybe <-- d.map(x => Option.when(x.job.handler == StreamImports.handler)(
+        (x.job.id, x.job.checkpoints))).distinct.map(_.map((id, saved) =>
+        StreamImportForm.summary(id, saved))),
       part(x => (steady(x.job), x.children))((job, kids) => FamilyView.view(job, kids)),
       child <-- d.map(x => (steady(x.job), x.job.queue)).distinct
         .combineWith(queues.map(_.map(_.config)).distinct)

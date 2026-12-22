@@ -105,6 +105,11 @@ final case class FlowResponse(parent: Job, children: List[Job]) derives JsonCode
 
 final case class Ack(message: String) derives JsonCodec, Schema
 
+/** A file sent with POST /files, for stream_import (docs/stream-imports.md). It is kept on
+  * the node that received it. `createdAt` in epoch milliseconds. */
+final case class UploadedFile(id: String, name: String, bytes: Long, sha256: String, createdAt: Long)
+    derives JsonCodec, Schema
+
 /** Whether this server is quiet (starts no new job), how many jobs it still runs, and
   * which queues are paused. */
 final case class QuietState(
@@ -299,7 +304,8 @@ final case class BulkEnqueue(
     batchName: Option[String] = None,      // shown with the batch; the file name, for example
     onComplete: Option[BatchCallback] = None, // enqueued once when every job of the batch has ended
     priority: Option[Int] = None,          // of every job
-    unique: Option[UniqueOptions] = None   // each row's key from these fields; taken: `existing`
+    unique: Option[UniqueOptions] = None,  // each row's key from these fields; taken: `existing`
+    idempotencyKeys: List[String] = Nil   // row i's own idempotency key, instead of idempotencyPrefix
 ) derives JsonCodec, Schema
 
 /** `enqueued` new jobs; `existing` rows whose idempotency key already had a job. */
