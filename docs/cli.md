@@ -58,6 +58,12 @@ z-strawberries alerts channel save ops.json # add or change a channel from a JSO
 z-strawberries alerts rule save rule.json   # add a rule (or change it: the file has its "id")
 z-strawberries alerts test ops-slack        # send a test message to a channel
 z-strawberries alerts ack 9b1c2d3e-...      # acknowledge an incident: no more messages
+z-strawberries circuits                     # every host's circuit breaker (docs/circuit-breaker.md)
+z-strawberries circuit api.stripe.com       # one host: state, window, held jobs, settings
+z-strawberries circuit open api.stripe.com  # force open: its jobs are held until close or reset
+z-strawberries circuit reset api.stripe.com # back to automatic, closed
+z-strawberries circuit settings cb.json --host api.stripe.com   # one host's own settings
+z-strawberries queue update payments --hosts api.stripe.com     # its jobs call this host
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c
@@ -102,6 +108,11 @@ watching all jobs (Ctrl+C to stop)
   files hold the JSON the API takes (see [alerts.md](alerts.md)); secrets come back masked,
   and a masked value saved again keeps the stored secret. `alerts test` exits with 1 when
   the receiver refused the message.
+- `circuits` lists every host's circuit; `circuit HOST` shows one; `circuit open HOST`,
+  `circuit close HOST` and `circuit reset HOST` force or reset it; `circuit settings FILE`
+  saves the project's default settings, with `--host HOST` one host's, and
+  `circuit settings --host HOST --remove` drops a host's own settings (see
+  [circuit-breaker.md](circuit-breaker.md)).
 - A named key (`zsk_...`) works like the server's key, within its role; a command it may
   not run exits with 1 and says which role it needs. Keys, users, audit and access
   settings need an admin; see [security.md](security.md).

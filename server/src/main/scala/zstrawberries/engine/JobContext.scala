@@ -21,7 +21,9 @@ final class JobContext(
     undos: Ref[List[Undo]], // newest first: a stack
     counter: Ref[Int],
     saved: Ref[Map[String, String]], // checkpoints, also stored on the job
-    attemptRef: Ref[Int]
+    attemptRef: Ref[Int],
+    circuits: Option[Circuits],      // learns every HTTP call's host (circuit-breaker.md)
+    inFlight: Ref[Option[String]]    // the host of the HTTP call running now
 ):
   // The saved progress when this run started: a stop goes back to it (see forgetThisRun).
   private val savedBefore: Map[String, String] = job.checkpoints
@@ -75,7 +77,15 @@ final class JobContext(
 
   private[engine] def startAttempt(n: Int): UIO[Unit] = attemptRef.set(n)
 
-  /** An HTTP call with its undo (`undo` gets the call's result, e.g. a charge id). */
+  /** The attempt timed out: an HTTP call it was in counts as a timeout of that host. */
+  private[engine] def callTimedOut(seconds: Long): UIO[Unit] =
+    inFlight.getAndSet(None).flatMap(host => ZIO.foreachDiscard(host.zip(circuits))((h, c) =>
+      c.record(job.id, h, Some(java.util.concurrent.TimeoutException(
+        s"the attempt timed out after $seconds s during the call")))))
+
+  /** An HTTP call with its undo (`undo` gets the call's result, e.g. a charge id). When
+    * `name` holds a URL ("POST https://api.stripe.com/v1/charges"), the call counts for the
+    * circuit breaker of that host (docs/circuit-breaker.md). */
   def http[A](name: String)(call: Task[A])(undo: A => Task[Unit]): Task[A] =
     track("http", name, call, undo)
 
@@ -106,7 +116,12 @@ final class JobContext(
       start  <- Time.now
       _      <- recorder.event(job.id, EventKind.SideEffectStarted, s"#$seq $kind $name")
       attrs   = Telemetry.attrs("zs.side_effect.kind" -> kind, "zs.side_effect.seq" -> seq)
+      host    = if kind == "http" then circuits.flatMap(_ => HostNames.inText(name)) else None
+      _      <- inFlight.set(host)
       result <- tools.telemetry.span(s"$kind $name", SpanKind.CLIENT, attributes = attrs)(call).exit
+      _      <- inFlight.set(None)
+      _      <- ZIO.foreachDiscard(host.zip(circuits))((h, c) =>
+                  c.record(job.id, h, result.causeOption.map(_.squash)))
       end    <- Time.now
       effect  = SideEffect(job.id, seq, kind, name, start, end - start, result.isSuccess,
                   result.causeOption.map(_.squash.getMessage), UndoStatus.NotNeeded)
@@ -157,7 +172,8 @@ final class JobContext(
     }
 
 object JobContext:
-  def make(job: Job, tools: Tools, recorder: Recorder, store: JobStore): UIO[JobContext] =
+  def make(job: Job, tools: Tools, recorder: Recorder, store: JobStore,
+      circuits: Option[Circuits] = None): UIO[JobContext] =
     for
       undos   <- Ref.make(List.empty[Undo])
       // Side effects are numbered per job, not per run: a run again goes on after the
@@ -166,4 +182,5 @@ object JobContext:
       counter <- Ref.make(last)
       saved   <- Ref.make(job.checkpoints)
       attempt <- Ref.make(0)
-    yield JobContext(job, tools, recorder, store, undos, counter, saved, attempt)
+      flying  <- Ref.make(Option.empty[String])
+    yield JobContext(job, tools, recorder, store, undos, counter, saved, attempt, circuits, flying)

@@ -262,7 +262,7 @@ object EncryptionSpec extends ZIOSpecDefault:
         val after    = machine.encode(entries)
         val plainOff = JobStateMachine(100).encode(entries)
         assertTrue(
-          Protocol.version == 7,
+          Protocol.version >= 7,
           before.startsWith("["),
           after.startsWith("enc1:k1:"),
           plainOff.startsWith("["),

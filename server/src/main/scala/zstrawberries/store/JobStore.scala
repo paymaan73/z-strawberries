@@ -67,6 +67,12 @@ trait JobStore:
   /** Changes them and waits until the change is stored. */
   def saveAlert(change: zstrawberries.alerts.AlertChange): Task[Unit]
 
+  /** The project's circuit breaker settings and forced states (docs/circuit-breaker.md). */
+  def circuits: UIO[zstrawberries.engine.CircuitBook]
+
+  /** Changes them and waits until the change is stored. */
+  def saveCircuit(change: zstrawberries.engine.CircuitChange): Task[Unit]
+
   /** For every queue with Enqueued jobs: how many and since when the oldest waits (the time
     * it was last enqueued). One pass over the jobs; used by the saturation metrics. */
   def waitingSince: UIO[Map[String, (Int, Long)]]

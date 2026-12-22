@@ -24,7 +24,8 @@ final case class Snapshot(
     running: List[BusyJob] = Nil,
     cluster: Option[ClusterOverview] = None,
     // cluster rules: since when each node or project has been without (from the runner)
-    downSince: Map[String, Long] = Map.empty
+    downSince: Map[String, Long] = Map.empty,
+    circuits: List[CircuitInfo] = Nil
 )
 
 /** A group of a rule that fires now. `count` and `jobs` add up for JobFailed. */
@@ -37,7 +38,7 @@ final case class Signal(
     jobs: List[String] = Nil)
 
 object Rules:
-  val labelNames = List("project", "queue", "handler", "errorCode", "job", "node")
+  val labelNames = List("project", "queue", "handler", "errorCode", "job", "node", "host")
 
   def defaultGroupBy(kind: AlertKind): List[String] = kind match
     case AlertKind.JobFailed         => List("queue", "errorCode")
@@ -47,12 +48,14 @@ object Rules:
     case AlertKind.QueuePaused       => List("queue")
     case AlertKind.NodeNotReady      => List("node")
     case AlertKind.ProjectLeaderless => List("project")
+    case AlertKind.CircuitOpen       => List("host")
 
   /** The time limit of a duration rule, with the kind's default. */
   def limitSeconds(r: AlertRule): Long = r.seconds.getOrElse(r.kind match
     case AlertKind.JobStuck     => 1800L
     case AlertKind.QueuePaused  => 3600L
     case AlertKind.QueueBacklog => 900L
+    case AlertKind.CircuitOpen  => 0L
     case _                      => 60L)
 
   /** Event rules count occurrences; the others fire while a condition holds. */
@@ -71,6 +74,7 @@ object Rules:
       case AlertKind.QueuePaused       => paused(r, s)
       case AlertKind.NodeNotReady      => nodes(r, s)
       case AlertKind.ProjectLeaderless => leaderless(r, s)
+      case AlertKind.CircuitOpen       => circuitOpen(r, s)
     // One signal per group: several candidates of one group (two stuck jobs grouped by
     // queue) become one, with the counts added.
     signals.groupBy(_.group).values.map { same =>
@@ -213,6 +217,25 @@ object Rules:
         signal(r, Map("project" -> p.project), s"Project ${p.project} has no leader",
           s"For ${duration((s.now - since.get) / 1000)}: none of its jobs runs. Check the " +
             "cluster page and the nodes' logs."))
+    }
+
+  // Open and half-open count: the incident is resolved once the circuit is closed again.
+  private def circuitOpen(r: AlertRule, s: Snapshot): List[Signal] =
+    val limit = limitSeconds(r) * 1000L
+    s.circuits.filter(c => c.state != CircuitState.Closed &&
+        (r.hosts.isEmpty || r.hosts.contains(c.host))).flatMap { c =>
+      val since = c.openSince.getOrElse(c.since)
+      Option.when(s.now - since >= limit) {
+        val how = c.forced.fold(c.lastError.fold("")(e => s"; last error: ${e.take(200)}"))(_ =>
+          "; forced open by hand")
+        val next = c.retryAt.fold("")(at => s"; trial jobs go through in " +
+          duration(((at - s.now) / 1000).max(0)))
+        val state = if c.state == CircuitState.HalfOpen then " (half-open: trial jobs run)" else ""
+        signal(r, Map("project" -> s.project, "host" -> c.host), s"Circuit open for ${c.host}",
+          s"Open for ${duration((s.now - since) / 1000)}$state; ${c.failures} of ${c.calls} " +
+            s"calls failed in the last ${c.settings.windowSeconds} s$how. " +
+            s"${c.held} job(s) held$next.")
+      }
     }
 
   /** What is down in a cluster now, as keys for `downSince`. */

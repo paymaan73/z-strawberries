@@ -5,7 +5,7 @@ package zstrawberries.engine
 
 import zio.*
 import zio.metrics.*
-import zstrawberries.model.JobStatus
+import zstrawberries.model.{CircuitState, JobStatus}
 
 object JobMetrics:
   /** Which engine a series belongs to: the project, and the node that runs it. */
@@ -66,6 +66,30 @@ object JobMetrics:
       _ <- q(finished, l, queue).tagged("status", status.toString).increment
       _ <- q(duration, l, queue).update(millis.toDouble)
     yield ()
+
+  // Circuit breakers per downstream host (see Circuits).
+  private val circuitStateGauge = Metric.gauge("zstrawberries_circuit_state")
+  private val circuitTrips      = Metric.counter("zstrawberries_circuit_trips_total")
+  private val circuitHeldGauge  = Metric.gauge("zstrawberries_circuit_held_jobs")
+
+  private def project[T, In, Out](m: Metric[T, In, Out], l: Labels): Metric[T, In, Out] =
+    m.tagged("project", l.project).tagged("node", l.node)
+
+  /** 0 closed, 1 half-open, 2 open. */
+  def circuitState(l: Labels, host: String, state: CircuitState): UIO[Unit] =
+    val value = state match
+      case CircuitState.Closed   => 0.0
+      case CircuitState.HalfOpen => 1.0
+      case CircuitState.Open     => 2.0
+    project(circuitStateGauge, l).tagged("host", host).set(value)
+
+  def circuitTripped(l: Labels, host: String): UIO[Unit] =
+    project(circuitTrips, l).tagged("host", host).increment
+
+  def circuitHeld(l: Labels, jobs: Int): UIO[Unit] = project(circuitHeldGauge, l).set(jobs.toDouble)
+
+  /** A held job leaves its worker: it no longer runs, and has not finished either. */
+  def jobHeld(l: Labels, queue: String): UIO[Unit] = q(running, l, queue).decrement
 
   /** A queue gauge of one engine. */
   def gauge(m: Metric.Gauge[Double], l: Labels, queue: String, value: Double): UIO[Unit] =

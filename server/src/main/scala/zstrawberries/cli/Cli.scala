@@ -102,10 +102,12 @@ object Cli:
       |  queue add NAME [--partitions N] [--attempts N] [--backoff MS] [--timeout SEC]
       |          [--capacity N] [--strategy BackPressure|Dropping|Sliding] [--key-field F]
       |          [--rate JOBS/SEC] [--max-payload-kb N] [--memory-mb N] [--max-runtime SEC]
-      |          [--stuck-after SEC] [--kill-after SEC] [--aging SEC]
+      |          [--stuck-after SEC] [--kill-after SEC] [--aging SEC] [--hosts H1,H2]
       |                                              add a queue to the project of --project;
       |                                              --rate 100/60 starts at most 100 jobs a
-      |                                              minute, --memory-mb limits its waiting jobs
+      |                                              minute, --memory-mb limits its waiting jobs,
+      |                                              --hosts: its jobs wait while one of these
+      |                                              hosts' circuits is open
       |  queue update NAME [the options of queue add] change only the options given, at once:
       |                                              no restart, running jobs go on ("none"
       |                                              removes a rate, memory or runtime limit)
@@ -194,7 +196,8 @@ object Cli:
       |gives row i the idempotency key PREFIX-i, so importing the file again adds nothing.
       |--json prints the server's raw answer, for scripts.""".stripMargin
       .replace("\nAssistant (needs",
-        s"\nAlerts (see docs/alerts.md)\n${AlertsCli.usage}\n\nAssistant (needs")
+        s"\nAlerts (see docs/alerts.md)\n${AlertsCli.usage}\n\nCircuit breakers per host " +
+          s"(see docs/circuit-breaker.md)\n${CircuitsCli.usage}\n\nAssistant (needs")
 
   /** Runs one command and returns the process exit code. */
   def run(args: List[String], defaultUrl: String, serverKey: Option[String] = None): URIO[Client, Int] =
@@ -233,6 +236,10 @@ object Cli:
           ZIO.succeed(ConsoleResponse("backup and restore work with files: use the Backup page of the dashboard", 2))
         else if cmd.headOption.contains("import") then
           ZIO.succeed(ConsoleResponse("import works with files: use the Import page of the dashboard", 2))
+        else if cmd.headOption.contains("circuit") && cmd.lift(1).contains("settings") &&
+            !flags.contains("remove") then
+          ZIO.succeed(ConsoleResponse(
+            "saving settings reads a file: use the Circuits page of the dashboard", 2))
         else if cmd.headOption.contains("alerts") && cmd.contains("save") then
           ZIO.succeed(
             ConsoleResponse("saving reads a file: use the Alerts page of the dashboard", 2))
@@ -332,6 +339,7 @@ object Cli:
         raw(api.get(s"/busy$only"))(t => api.as[BusyReport](t).map(View.busy))
       case "ask" :: question if question.nonEmpty => Ask.run(api, question.mkString(" "), json)
       case "alerts" :: rest => AlertsCli.run(api, rest, o, json, flags, readFile)
+      case ("circuits" | "circuit") :: _ => CircuitsCli.run(api, words, o, json, flags, readFile)
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>
@@ -769,7 +777,7 @@ object Cli:
     }.map(_.toMap)
 
   // --name value options, --json style flags, and the remaining words.
-  private val flagNames = Set("json", "yes", "running", "wait", "all", "no-check")
+  private val flagNames = Set("json", "yes", "running", "wait", "all", "no-check", "remove")
   private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
     o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
 
@@ -812,7 +820,10 @@ object Cli:
       keyField = o.get("key-field")
         .fold(base.keyField)(k => Option.when(!k.equalsIgnoreCase("none"))(k)),
       rateLimit = rate, maxPayloadKb = payload, memoryMb = memory, maxRuntimeSeconds = runtime,
-      stuckAfterSeconds = stuck, killAfterSeconds = killAt, agingSeconds = aging)
+      stuckAfterSeconds = stuck, killAfterSeconds = killAt, agingSeconds = aging,
+      hosts = o.get("hosts").fold(base.hosts)(h =>
+        if h.equalsIgnoreCase("none") then Nil
+        else h.split(',').map(_.trim.toLowerCase).filter(_.nonEmpty).toList.distinct))
 
   /** "emails:4:3,billing:2" as queues: NAME[:LANES[:ATTEMPTS[:TIMEOUT_SEC]]]. */
   private def queueSpecs(text: String): Either[CliError, List[QueueConfig]] =

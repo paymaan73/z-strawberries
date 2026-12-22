@@ -22,7 +22,8 @@ final class QueueManager(
     clusterVersion: () => Int,
     tracks: Ref[Map[String, (Saturation.Track, QueueSaturation)]],
     workerScope: Ref[Option[Scope]], // the engine's scope: workers run there (set by startWorkers)
-    changing: Semaphore              // one change of the queues at a time
+    changing: Semaphore,             // one change of the queues at a time
+    circuits: Circuits               // jobs whose host's circuit is open are held there
 ):
   private def all: List[JobQueue] = queues.get.values.toList
 
@@ -93,6 +94,7 @@ final class QueueManager(
     for
       lanes  <- queue.laneSizes
       held   <- queue.held // taken from a lane, waiting for the rate limit: still waiting
+      parked <- circuits.heldIn(name) // held while a host's circuit is open: still waiting
       busy   <- running.count(name)
       jobs   <- store.list(Some(name), None, Int.MaxValue)
       bytes  <- queue.waitingBytes
@@ -100,8 +102,8 @@ final class QueueManager(
       seen   <- tracks.get.map(_.get(name).map(_._2))
       stuck  <- StuckWatch.count(running, name)
       counts  = jobs.groupBy(_.status.toString).map((status, list) => status -> list.size)
-    yield QueueInfo(queue.config, lanes.sum + held, busy, lanes, counts, bytes, held,
-      paused.isDefined, paused, seen, stuck)
+    yield QueueInfo(queue.config, lanes.sum + held + parked, busy, lanes, counts, bytes, held,
+      paused.isDefined, paused, seen, stuck, parked)
 
   /** Pauses (no job of the queue starts, running ones go on to their end, new jobs are still
     * accepted) or resumes a queue. Kept in the project's log, so it survives a restart and,
@@ -177,7 +179,7 @@ final class QueueManager(
   /** Empties one queue, or all: the jobs waiting there are not run. */
   def drain(queue: Option[String]): UIO[Unit] =
     ZIO.foreachDiscard(all.filter(q => queue.forall(_ == q.config.name)))(q =>
-      q.takeAll *> bytesGauge(q))
+      q.takeAll *> bytesGauge(q)) *> circuits.drop(queue)
 
   /** Starts the workers of every queue, in the engine's scope. */
   def startWorkers: URIO[Scope, Unit] =
@@ -286,10 +288,23 @@ final class QueueManager(
             case None => ZIO.unit
             case Some(job) =>
               (bytesGauge(queue) *> queue.passGate(work.awake *> queue.unpaused) *>
-                runIfStillWanted(job, queue)).ensuring(queue.release(job)) *> loop
+                admitted(job, queue)).ensuring(queue.release(job) *> circuits.done(job.id)) *> loop
           }
       }
     loop
+
+  // A job whose host's circuit is open is held aside (docs/circuit-breaker.md), so it does
+  // not hold the worker; the circuit sends it back to its queue later.
+  private def admitted(job: Job, queue: JobQueue): UIO[Unit] =
+    circuits.admit(job, queue.config).flatMap { blocked =>
+      if blocked.isEmpty then runIfStillWanted(job, queue)
+      else
+        store.get(job.id).flatMap {
+          case Some(current) if current.status == JobStatus.Enqueued =>
+            circuits.hostsOf(current, queue.config).flatMap(all => circuits.park(current, all))
+          case _ => ZIO.unit
+        }
+    }
 
   // The job may have been deleted or cancelled while it waited in the queue.
   // Its retries wait for the rate limit too (the job is running, so it is not counted held),
@@ -322,8 +337,9 @@ object QueueManager:
       running: RunningJobs,
       completions: Completions,
       work: WorkSwitch,
-      labels: JobMetrics.Labels = JobMetrics.Labels("default", Tools.singleNode),
-      clusterVersion: () => Int = () => Int.MaxValue
+      labels: JobMetrics.Labels,
+      clusterVersion: () => Int,
+      circuits: Circuits
   ): UIO[QueueManager] =
     for
       pairs  <- ZIO.foreach(configs)(c => JobQueue.make(c).map(c.name -> _))
@@ -338,7 +354,7 @@ object QueueManager:
       scope  <- Ref.make(Option.empty[Scope])
       lock   <- Semaphore.make(1)
     yield QueueManager(AtomicReference(pairs.toMap), store, recorder, runner, running, completions,
-      work, labels, clusterVersion, tracks, scope, lock)
+      work, labels, clusterVersion, tracks, scope, lock, circuits)
 
   /** What changed between two settings of a queue, in words, for the log. */
   def differences(a: QueueConfig, b: QueueConfig): String =

@@ -67,6 +67,10 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
   def saveAlert(c: zstrawberries.alerts.AlertChange): Task[Unit] =
     change(memory.saveAlert(c).orDie, AlertChanged(c)).flatMap(_.await)
 
+  def circuits: UIO[zstrawberries.engine.CircuitBook] = memory.circuits
+  def saveCircuit(c: zstrawberries.engine.CircuitChange): Task[Unit] =
+    change(memory.saveCircuit(c).orDie, CircuitChanged(c)).flatMap(_.await)
+
 object LogStore:
   /** Replays the files in the data dir, then starts the batch writer. */
   def make(config: LogStoreConfig): ZIO[Scope, Throwable, LogStore] =

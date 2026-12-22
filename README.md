@@ -49,6 +49,12 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
   cooldown, grouping and quiet hours. One incident sends one message and one when it is
   resolved, to Slack, a signed webhook, email or Microsoft Teams. In a cluster the project's
   leader alone runs them, with no duplicate message across a failover.
+- **Circuit breakers per host.** Hosts are learned from the HTTP calls jobs make. When one
+  keeps failing (a failure rate or failures in a row; 5xx, 429, timeouts and connection
+  errors by default), its circuit opens and the jobs that call it are held instead of
+  burning retries; after a cool-down a trial job goes through, and on success they all
+  resume. Force open, close or reset from the API, CLI or dashboard; `CircuitOpen` alerts
+  and Prometheus gauges.
 - **Slack app.** `/zs status`, `/zs busy`, `/zs retry <job>`, questions answered by the
   assistant, and Acknowledge, Retry and Pause buttons on alert messages. Changes need write
   mode and a click on Confirm.

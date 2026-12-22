@@ -170,6 +170,9 @@ object AlertsPage:
       case AlertKind.NodeNotReady => s"a cluster node is not ready for ${limit.getOrElse("1 min")}"
       case AlertKind.ProjectLeaderless =>
         s"a project has no leader for ${limit.getOrElse("1 min")}"
+      case AlertKind.CircuitOpen =>
+        val hosts = if r.hosts.isEmpty then "a host" else r.hosts.mkString(", ")
+        s"the circuit for $hosts is open" + limit.fold("")(l => s" over $l")
     val quiet = r.quietHours.fold("")(q => s"; quiet ${q.from}-${q.to} ${q.timeZone}")
     s"$what; ${r.cooldownMinutes} min cooldown$quiet"
 
@@ -239,6 +242,7 @@ object AlertsPage:
     val queues = Var(r.queues.mkString(", "))
     val handlers = Var(r.handlers.mkString(", "))
     val codes = Var(r.errorCodes.mkString(", "))
+    val hosts = Var(r.hosts.mkString(", "))
     val lastOnly = Var(r.lastAttemptOnly)
     val percent = Var(r.percent.toString)
     val window = Var(r.windowMinutes.toString)
@@ -260,6 +264,7 @@ object AlertsPage:
       name = name.now().trim, kind = AlertKind.valueOf(kind.now()),
       severity = Severity.valueOf(sev.now()), enabled = on.now(),
       queues = csv(queues.now()), handlers = csv(handlers.now()), errorCodes = csv(codes.now()),
+      hosts = csv(hosts.now()),
       lastAttemptOnly = lastOnly.now(), percent = int(percent, 20),
       windowMinutes = int(window, 15), minJobs = int(minJobs, 10), seconds = long(seconds),
       saturated = saturated.now(), idleSeconds = long(idle), cooldownMinutes = int(cooldown, 30),
@@ -271,7 +276,7 @@ object AlertsPage:
     def when(p: AlertKind => Boolean)(content: HtmlElement*) =
       div(display <-- k.map(x => if p(x) then "contents" else "none"), content)
     val durationKinds = Set(AlertKind.QueueBacklog, AlertKind.JobStuck, AlertKind.QueuePaused,
-      AlertKind.NodeNotReady, AlertKind.ProjectLeaderless)
+      AlertKind.NodeNotReady, AlertKind.ProjectLeaderless, AlertKind.CircuitOpen)
     htmlTag("section")(
       cls := "card wide alert-form",
       h2(if r.id.isEmpty then "New rule" else s"Rule ${r.name}"),
@@ -281,7 +286,11 @@ object AlertsPage:
           Field.choice(kind, Val(AlertKind.values.toList.map(_.toString)), "choose")),
         Field("Severity", "Channels can take only Warning and up, or Critical",
           Field.choice(sev, Val(Severity.values.toList.map(_.toString)), "choose")),
-        when(k => !Set(AlertKind.NodeNotReady, AlertKind.ProjectLeaderless)(k))(
+        when(_ == AlertKind.CircuitOpen)(
+          Field("Hosts", "Comma separated; empty: every host",
+            Field.textBox(hosts, "api.stripe.com"))),
+        when(k => !Set(AlertKind.NodeNotReady, AlertKind.ProjectLeaderless,
+            AlertKind.CircuitOpen)(k))(
           Field("Queues", "Comma separated; empty: every queue",
             Field.textBox(queues, "payments"))),
         when(k => k == AlertKind.JobFailed || k == AlertKind.JobStuck)(

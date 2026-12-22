@@ -183,6 +183,16 @@ object Permissions:
     r("PUT /alerts/channels/{channelName}", A, Project, "alerts.channel-save"),
     r("DELETE /alerts/channels/{channelName}", A, Project, "alerts.channel-delete"),
     r("POST /alerts/channels/{channelName}/test", A, Project, "alerts.channel-test"),
+    // Circuit breakers per downstream host: reading is everyday work; forcing a state and
+    // changing the settings hold or release jobs, so they need an operator.
+    r("GET /circuits", V, Project, "circuits.list"),
+    r("GET /circuits/{host}", V, Project, "circuits.read"),
+    r("PUT /circuits/settings", O, Project, "circuits.settings"),
+    r("PUT /circuits/{host}/settings", O, Project, "circuits.host-settings"),
+    r("DELETE /circuits/{host}/settings", O, Project, "circuits.host-settings-remove"),
+    r("POST /circuits/{host}/open", O, Project, "circuits.open"),
+    r("POST /circuits/{host}/close", O, Project, "circuits.close"),
+    r("POST /circuits/{host}/reset", O, Project, "circuits.reset"),
     // The console runs commands with the server's own key, so only admins may use it.
     r("POST /console", A, Project, "console.run")
   )

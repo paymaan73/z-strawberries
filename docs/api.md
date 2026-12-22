@@ -251,6 +251,27 @@ knows alerts yet).
 | POST | `/alerts/channels/{channelName}/test` | Send a test message now; answers `{"ok":true,"message":"sent to ops"}` or what the receiver answered | 404 |
 | POST | `/slack/commands`, `/slack/events`, `/slack/interactions` | The Slack app ([slack.md](slack.md)). No API key: Slack signs each request with the signing secret | 401 bad signature, 404 Slack not set up |
 
+## Circuit breakers
+
+One circuit breaker per host the project's jobs call; see
+[circuit-breaker.md](circuit-breaker.md). `{host}` is a host name like `api.stripe.com`.
+Changing settings and forcing a state answer 409 while a cluster is being upgraded (not
+every node runs 0.13.0 yet).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/circuits` | `circuits` (every known host: `state` `Closed`, `Open` or `HalfOpen`, `since`, `openSince`, `forced`, `retryAt`, `calls` and `failures` in the window, `consecutiveFailures`, `trips`, `held` jobs, `trials`, `lastError`, `settings`, `custom`), the project's `defaults` and `held` (all held jobs) | |
+| GET | `/circuits/{host}` | One host's circuit | 400 not a host name, 404 no job called it yet |
+| PUT | `/circuits/settings` | The project's default settings (`CircuitSettings`: `enabled`, `failureRatePercent`, `minCalls`, `windowSeconds`, `consecutiveFailures`, `openSeconds`, `maxOpenSeconds`, `trialCalls`, `failOn`) | 400 bad settings, 409 |
+| PUT | `/circuits/{host}/settings` | Settings for one host instead of the defaults; answers the circuit | 400, 409 |
+| DELETE | `/circuits/{host}/settings` | The host uses the project's defaults again | 400, 404 no settings of its own, 409 |
+| POST | `/circuits/{host}/open` | Force it open: jobs that call the host are held until it is closed or reset | 400, 409 |
+| POST | `/circuits/{host}/close` | Force it closed: held jobs go on, failures no longer open it | 400, 409 |
+| POST | `/circuits/{host}/reset` | Back to automatic and closed, with fresh counts; held jobs go on | 400, 409 when a forced state must be removed during an upgrade |
+
+A queue's `hosts` (in `QueueConfig`) names hosts its jobs call: they are held while one of
+those circuits is open. `GET /queues` counts held jobs in `waiting` and `heldByCircuit`.
+
 ## Endpoints
 
 | Method | Path | Description | Errors |

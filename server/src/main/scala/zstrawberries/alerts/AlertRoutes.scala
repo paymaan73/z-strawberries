@@ -22,8 +22,14 @@ object AlertRoutes:
     def queues = engine.queues.infos.map(_.map(_.config.name).toSet)
 
     def saveRule(r: AlertRule): IO[ApiError, AlertRule] =
+      val circuits = zstrawberries.cluster.Protocol.circuits
       for
         _     <- gate
+        // A new alert kind is a new value in the log: only once every node knows it.
+        _     <- ZIO.when(r.kind == AlertKind.CircuitOpen)(
+                   ZIO.unlessZIO(alerting.reached(circuits))(ZIO.fail(Conflict(
+                     "the cluster is being upgraded: CircuitOpen rules can be saved once every " +
+                       s"node runs a build with cluster version $circuits or newer"))))
         state <- store.alerts
         names <- queues
         ok    <- ZIO.fromEither(Validate.rule(r, names, state.channels.keySet))
