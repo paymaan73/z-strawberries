@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-22
+
 ### Changed
 - The dashboard is redesigned. The 18 links of the top bar, which overflowed and wrapped,
   are a sidebar in groups (Monitor, Reliability, Operate, Assistant, Admin) with icons,
