@@ -14,7 +14,7 @@ All notable changes to this project are documented here. The format follows
   and `chunk_key`. Progress is saved after every chunk, so a retry or a run after a crash
   goes on with the next chunk; a Stop POSTs every chunk sent to `undo_url`, newest first.
   Rows the app answers as `rejected`, and rows that can not be read, are counted and the
-  first 1000 kept. Errors `source_missing` (not retried), `source_unreadable` and
+  first 1000 (at most about 256 KB) kept. Errors `source_missing` (not retried), `source_unreadable` and
   `bad_payload`. See docs/stream-imports.md.
 - Uploads: `POST /files` streams a file to disk under `<data dir>/files`
   (`ZSTRAWBERRIES_UPLOAD_MAX_MB`, default 2048, 413 above it), `GET /files` and

@@ -149,7 +149,8 @@ A row is rejected, not failed, when your app lists it under `rejected`, or when 
 be read: a CSV row with a different number of fields than the header, a quoted field that
 is not closed before the end of the file, a JSON Lines line that is not a JSON object.
 
-All of them are counted in `rows_rejected`. The first 1000 are kept in the checkpoint
+All of them are counted in `rows_rejected`. The first 1000 (or fewer, once they hold about
+256 KB of text) are kept in the checkpoint
 `rejects` with their row number, the error (at most 300 characters) and the row as it was
 in the file (at most 2000 characters). Checkpoints are part of the job, so in a cluster they
 are on every node. Download them as CSV:

@@ -283,6 +283,18 @@ object StreamImportSpec extends ZIOSpecDefault:
         count <- file.body.asString
       yield assertTrue(text == "hello", large.status == Status.RequestEntityTooLarge, count == "500")
     },
+    test("kept rejected rows stop at 1000 rows or about 256 KB of text, all still counted") {
+      import zstrawberries.model.RejectedRow
+      import zstrawberries.examples.StreamImport
+      val small = Vector.tabulate(1500)(i => RejectedRow(i + 1L, "bad", "x"))
+      val big   = Vector.tabulate(200)(i => RejectedRow(i + 1L, "e" * 300, "d" * 2000))
+      val byRows  = StreamImport.keep(Vector.empty, small)
+      val bySize  = StreamImport.keep(Vector.empty, big)
+      val topped  = StreamImport.keep(bySize, big)
+      assertTrue(byRows.size == 1000, byRows.last.row == 1000L,
+        bySize.size < 200, bySize.map(r => r.error.length + r.data.length).sum <= 256 * 1024,
+        topped == bySize)
+    },
     test("the CSV reader: no header, semicolons, a byte order mark, CRLF, blank lines") {
       val text = "\uFEFFa;\"b;c\"\r\n\r\nd;e\r\n"
       val in   = java.io.ByteArrayInputStream(text.getBytes("UTF-8"))

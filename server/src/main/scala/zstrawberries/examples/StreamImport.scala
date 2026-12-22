@@ -24,8 +24,11 @@ import zstrawberries.model.{RejectedRow, StreamImports}
 object StreamImport:
   val name = StreamImports.handler
 
-  /** Rejected rows kept with the job, and the characters kept of each error and row. */
+  /** Rejected rows kept with the job, and the characters kept of each error and row. The
+    * kept rows are saved with the job's progress (replicated in a cluster), so they also
+    * stop at about `maxRejectBytes` of text, whichever comes first. */
   val maxRejects  = 1000
+  val maxRejectBytes = 256 * 1024
   val maxError    = 300
   val maxRows     = 10000
   val defaultRows = 500
@@ -175,7 +178,7 @@ object StreamImport:
                     }.map(reply => rejectedBy(reply.body, good.map((no, _, raw) => no -> raw).toMap))
       rejected  = (malformed ++ answered).sortBy(_.row)
       next      = Done(done.rows + rows.size, n, done.rejected + rejected.size,
-                    (done.kept ++ rejected.map(cut)).take(maxRejects))
+                    keep(done.kept, rejected.map(cut)))
       _        <- ctx.checkpointAll(Map(
                     StreamImports.rowsDone     -> next.rows.toString,
                     StreamImports.chunksDone   -> next.chunks.toString,
@@ -197,6 +200,15 @@ object StreamImport:
       "rows"        -> Json.Arr(rows.map((_, values, _) => Json.Obj(values*))*),
       "row_numbers" -> Json.Arr(rows.map((no, _, _) => Json.Num(no))*))
     Json.Obj((Webhook.fields(ctx.job, attempt, Set("url", "undo_url", "source")) ++ chunk)*).toJson
+
+  /** Adds rejected rows to the kept ones while both limits allow it. */
+  def keep(kept: Vector[RejectedRow], more: Seq[RejectedRow]): Vector[RejectedRow] =
+    def size(r: RejectedRow) = r.error.length + r.data.length + 32
+    var used = kept.map(size).sum
+    kept ++ more.iterator.takeWhile { r =>
+      used += size(r)
+      used <= maxRejectBytes
+    }.take((maxRejects - kept.size).max(0)).toVector
 
   /** The rows a 2xx answer rejects: {"rejected": [{"row": n, "error": "..."}]}. Rows not in
     * the chunk are ignored. */
