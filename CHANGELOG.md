@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-22
+
 ### Added
 - Circuit breakers per downstream host (docs/circuit-breaker.md). Every `ctx.http` side
   effect with a URL in its name (and every `webhook` job) counts for its host. A circuit
