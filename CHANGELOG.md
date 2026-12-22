@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-22
+
 ### Added
 - Stream imports: the built-in `stream_import` handler reads a CSV (RFC 4180) or JSON Lines
   file of any size, from an upload or an http(s) URL read with a streaming GET (a presigned
