@@ -28,6 +28,8 @@ object Validate:
       _ <- check(r.percent > 0 && r.percent <= 100, "percent must be above 0 and at most 100")
       _ <- check(r.windowMinutes >= 1 && r.windowMinutes <= 1440, "windowMinutes must be 1 to 1440")
       _ <- check(r.minJobs >= 1, "minJobs must be at least 1")
+      _ <- check(r.lastJobs >= 1 && r.lastJobs <= zstrawberries.schemas.Learner.driftKeep,
+             s"lastJobs must be 1 to ${zstrawberries.schemas.Learner.driftKeep}")
       _ <- check(r.seconds.forall(_ >= 1), "seconds must be at least 1")
       _ <- check(r.idleSeconds.forall(_ >= 1), "idleSeconds must be at least 1")
       _ <- check(r.cooldownMinutes >= 0 && r.cooldownMinutes <= 10080,
@@ -38,11 +40,14 @@ object Validate:
              "remindEveryMinutes must be 5 to 10080")
       _ <- check(r.kind != AlertKind.QueueBacklog || r.seconds.isDefined || r.saturated,
              "a QueueBacklog rule needs seconds (the longest wait) or saturated: true")
+      _ <- check(r.hosts.forall(h => zstrawberries.engine.HostNames.normal(h).isDefined),
+             s"hosts are host names like api.stripe.com, not ${r.hosts.mkString(", ")}")
       _ <- r.quietHours.fold(Right(()))(quiet)
     yield r.copy(name = name, queues = r.queues.distinct, handlers = r.handlers.map(_.trim)
       .filter(_.nonEmpty).distinct,
       errorCodes = r.errorCodes.map(_.trim).filter(_.nonEmpty).distinct,
-      channels = r.channels.distinct, groupBy = r.groupBy.distinct)
+      channels = r.channels.distinct, groupBy = r.groupBy.distinct,
+      hosts = r.hosts.flatMap(zstrawberries.engine.HostNames.normal).distinct)
 
   def quiet(q: QuietHours): Either[String, Unit] =
     val times = List(q.from, q.to).forall(t => t.matches("\\d\\d:\\d\\d") &&

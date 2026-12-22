@@ -73,6 +73,11 @@ The worker takes a job from its lane and hands it to the `Runner`:
 4. The final status (`Succeeded`, `Failed`, `Stopped`, `Interrupted`, ...) and every step
    in between are written to the job's timeline.
 
+Before a job starts, and before each retry, the engine's `Circuits` check the hosts the job
+is known to call: while one of their circuit breakers is open the job is held aside, still
+`Enqueued`, and goes back to its queue when the circuit lets it through
+([circuit-breaker.md](circuit-breaker.md)).
+
 ### Side effects and undo
 
 `ctx.http(name)(call)(undo)` and `ctx.sql(name)(query)(undo)`:

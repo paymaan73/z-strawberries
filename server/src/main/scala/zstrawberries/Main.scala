@@ -9,6 +9,7 @@ import zio.metrics.connectors.MetricsConfig
 import zio.metrics.connectors.prometheus
 import zstrawberries.ai.{AiConfig, AiSetup, ContextStore}
 import zstrawberries.alerts.{AlertRoutes, Alerting}
+import zstrawberries.schemas.SchemaRoutes
 import zstrawberries.api.*
 import zstrawberries.cli.Cli
 import zstrawberries.cluster.*
@@ -41,7 +42,7 @@ object Main extends ZIOAppDefault:
     WriteGate.guard(engine.store)(
       ProjectRoutes.answer(ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++ LiveRoutes.events(engine) ++
         LiveRoutes.console(self, key, name) ++
-        AlertRoutes.routes(engine, alerting)))
+        AlertRoutes.routes(engine, alerting) ++ SchemaRoutes.routes(engine)))
 
   // Access control (docs/security.md): API keys, roles, SSO and the audit log.
   private def security(store: SecurityStore, node: String, cluster: Boolean, ops: Ops) =
@@ -162,7 +163,7 @@ object Main extends ZIOAppDefault:
                     config.store.batchWait,
                     (name, member) => ClusterRoutes.project(name, member,
                       LiveRoutes.console(self, key, name),
-                      AlertRoutes.routes(_, alerting)),
+                      e => AlertRoutes.routes(e, alerting) ++ SchemaRoutes.routes(e)),
                     ClusterSettings(lease = Duration.fromMillis(config.leaderLeaseMs.toLong),
                       handoverWait = timeout, rebalance = config.rebalance))
       client   <- ZIO.service[Client]

@@ -17,6 +17,8 @@ object Header:
     Page.Console   -> "Console",
     Page.Backups   -> "Backup",
     Page.Alerts    -> "Alerts",
+    Page.Circuits  -> "Circuits",
+    Page.Schemas   -> "Schemas",
     Page.Ask       -> "Ask"
   )
 
@@ -86,6 +88,7 @@ object Header:
       case Page.JobDetail(_) | Page.Jobs(_, _, _) => Page.Jobs()
       case Page.Batch(_)                       => Page.Batches
       case Page.TopicDetail(_)                 => Page.Topics
+      case Page.SchemaDetail(_)                => Page.Schemas
       case Page.Worker(_)                      => Page.Workers
       case Page.Import(_, _) | Page.Migrate    => Page.Enqueue
       case other                               => other

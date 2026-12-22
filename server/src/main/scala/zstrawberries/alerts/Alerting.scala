@@ -43,8 +43,10 @@ final class Alerting(
   def isCluster: UIO[Boolean] = view.get.map(_.isDefined)
 
   /** Alert changes are written only once every cluster node knows them (Protocol). */
-  def mayWrite: UIO[Boolean] =
-    version.get.map(_() >= zstrawberries.cluster.Protocol.alerts)
+  def mayWrite: UIO[Boolean] = reached(zstrawberries.cluster.Protocol.alerts)
+
+  /** Has every cluster node reached this protocol version? (A single server has.) */
+  def reached(needed: Int): UIO[Boolean] = version.get.map(_() >= needed)
 
 object Alerting:
   def make(config: AlertConfig, client: Client): UIO[Alerting] =
@@ -69,4 +71,4 @@ object Alerting:
                        else "off (no ZSTRAWBERRIES_SMTP_HOST)"))
       yield ZEnvironment[Tools, Alerting](
         Tools(ZioHttpCalls(client), db, baseUrl, scripts, WorkSwitch(), started = a.attach,
-          telemetry = telemetry), a))
+          telemetry = telemetry, recordCalls = Tools.recordCallsFromEnv(sys.env)), a))

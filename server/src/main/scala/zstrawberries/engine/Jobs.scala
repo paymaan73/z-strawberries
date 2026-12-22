@@ -21,10 +21,12 @@ final class Jobs(
     clusterVersion: () => Int,
     uniques: UniqueKeys,
     telemetry: Telemetry = Telemetry.off,
-    project: String = "default"
+    project: String = "default",
+    schemas: zstrawberries.schemas.PayloadSchemas
 ):
-  /** Checks the request and builds the job (not stored yet). */
-  def build(req: EnqueueRequest): IO[ApiError, Job] =
+  /** Checks the request and builds the job (not stored yet). The payload is checked against
+    * its handler's schema last (docs/schemas.md); `record`: learn from it and count it. */
+  def build(req: EnqueueRequest, record: Boolean = true): IO[ApiError, Job] =
     for
       _   <- ZIO.when(queues.config(req.queue).isEmpty)(
                ZIO.fail(NotFound(s"no queue named '${req.queue}'"))
@@ -41,6 +43,7 @@ final class Jobs(
                ZIO.fail(Conflict("the cluster is being upgraded: unique jobs work once every " +
                  "node runs a version that knows them (cluster version " +
                  s"${Protocol.uniqueAndStuck}, now ${clusterVersion()})")))
+      _   <- schemas.admit(req.handler, req.payload, record)
     yield job
 
   /** A job of a flow or a race: like `build`, but without a unique key (those are only
@@ -156,7 +159,13 @@ final class Jobs(
                    // A row whose key another job holds is counted as existing, not an error.
                    unique = req.unique.map(_.copy(onConflict = OnConflict.ReturnExisting)))
                }
-      _     <- build(reqs.head) // the queue, handler and retry rules are the same for all
+      _     <- build(reqs.head, record = false) // queue, handler, retry rules: the same for all
+      // A row that breaks an enforced schema refuses the whole request, before any is enqueued.
+      _     <- ZIO.foreachDiscard(req.payloads.zipWithIndex)((p, i) =>
+                 schemas.admit(req.handler, p, record = false).mapError {
+                   case Invalid(m, problems) => Invalid(s"row ${i + 1}: $m", problems)
+                   case other                => other
+                 })
       made  <- ZIO.foreachPar(reqs)(r => enqueueAs(r, _.copy(batch = Some(tag)))).withParallelism(64)
       jobs   = made.map(_._1)
       old    = made.count(!_._2)
@@ -166,11 +175,30 @@ final class Jobs(
   /** Runs an ended job again (Failed, Stopped, Interrupted, Cancelled or Dropped), from its
     * first attempt; the steps it saved are kept, so it goes on where it stopped. */
   def retry(id: String): IO[ApiError, Job] =
+    retryAs(id, identity, job => s"run again by hand after it ended ${job.status}")
+
+  /** Runs an ended job again with another payload (and handler): the promote of a replay
+    * (docs/replay.md). `fresh` forgets the steps it saved, as the replay did. The payload is
+    * checked against the handler's schema like an enqueue (422 in mode Enforce), but not
+    * learned from (docs/schemas.md). */
+  def retryWith(id: String, payload: Map[String, String], handler: String, fresh: Boolean,
+      why: String): IO[ApiError, Job] =
+    for
+      job <- find(id)
+      _   <- ZIO.when(handlers.get(handler).isEmpty)(
+               ZIO.fail(BadRequest(s"no handler named '$handler'")))
+      _   <- ZIO.fromEither(fits(job.queue, payload)).mapError(BadRequest(_))
+      _   <- schemas.admit(handler, payload, record = false)
+      out <- retryAs(id, j => j.copy(payload = payload, handler = handler,
+               checkpoints = if fresh then Map.empty else j.checkpoints), _ => why)
+    yield out
+
+  private def retryAs(id: String, change: Job => Job, note: Job => String): IO[ApiError, Job] =
     find(id).flatMap { job =>
       Jobs.whyNotRetried(job) match
         case Some(why) => ZIO.fail(Conflict(s"job $id $why"))
         case None      =>
-          val again = queues.requeue(job, s"run again by hand after it ended ${job.status}")
+          val again = queues.requeue(change(job), note(job))
           // Run again, it would hold its unique key again: not while another job holds it.
           job.unique.fold(again)(u =>
             uniques.locked(u.key)(holder(u.key, job.id).flatMap {

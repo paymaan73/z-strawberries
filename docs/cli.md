@@ -25,6 +25,15 @@ z-strawberries jobs --priority 9            # only critical jobs
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
 z-strawberries retry 1cf0d6ef               # run an ended job again
 z-strawberries retry --queue emails --code smtp_down --yes   # many at once (without --yes: count)
+z-strawberries replay 1cf0d6ef              # run an ended job again in a sandbox: calls are
+                                            # answered from its recording; shows each call
+                                            # next to the recorded one (docs/replay.md)
+z-strawberries replay 1cf0d6ef --payload fixed.json [--handler H] [--fresh] [--allow-live]
+                                            # with an edited payload (a JSON object), another
+                                            # handler, without saved steps, or live calls
+z-strawberries replay promote 1cf0d6ef 9b1c2d3e-...   # run it for real with that payload
+z-strawberries replays 1cf0d6ef             # the replays kept (an hour); replay show ID R
+z-strawberries calls 1cf0d6ef               # the calls the job recorded, with their answers
 z-strawberries batches                      # imports and bulk enqueues with their progress
 z-strawberries top [--by cpu|memory|allocated] [--running] [--queue Q] [--limit N]
                                             # most CPU; peak memory (scripts); allocated (Scala)
@@ -58,6 +67,20 @@ z-strawberries alerts channel save ops.json # add or change a channel from a JSO
 z-strawberries alerts rule save rule.json   # add a rule (or change it: the file has its "id")
 z-strawberries alerts test ops-slack        # send a test message to a channel
 z-strawberries alerts ack 9b1c2d3e-...      # acknowledge an incident: no more messages
+z-strawberries circuits                     # every host's circuit breaker (docs/circuit-breaker.md)
+z-strawberries circuit api.stripe.com       # one host: state, window, held jobs, settings
+z-strawberries circuit open api.stripe.com  # force open: its jobs are held until close or reset
+z-strawberries circuit reset api.stripe.com # back to automatic, closed
+z-strawberries circuit settings cb.json --host api.stripe.com   # one host's own settings
+z-strawberries queue update payments --hosts api.stripe.com     # its jobs call this host
+z-strawberries schema                       # every handler's payload schema (docs/schemas.md)
+z-strawberries schema show send_email       # fields: stage, presence, types; drift seen
+z-strawberries schema history send_email    # versions, newest first, with what changed
+z-strawberries schema pin send_email --note "after release 4.2"   # freeze it
+z-strawberries schema mode send_email enforce   # refuse (422) payloads that break it
+z-strawberries schema export send_email > send_email.schema.json  # JSON Schema 2020-12
+z-strawberries schema import send_email send_email.schema.json --enforce
+                                            # enforce a schema from the first job
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c
@@ -102,6 +125,16 @@ watching all jobs (Ctrl+C to stop)
   files hold the JSON the API takes (see [alerts.md](alerts.md)); secrets come back masked,
   and a masked value saved again keeps the stored secret. `alerts test` exits with 1 when
   the receiver refused the message.
+- `circuits` lists every host's circuit; `circuit HOST` shows one; `circuit open HOST`,
+  `circuit close HOST` and `circuit reset HOST` force or reset it; `circuit settings FILE`
+  saves the project's default settings, with `--host HOST` one host's, and
+  `circuit settings --host HOST --remove` drops a host's own settings (see
+  [circuit-breaker.md](circuit-breaker.md)).
+- `schema` has `show`, `history`, `pin [--note TEXT]`, `unpin`, `mode HANDLER
+  off|observe|enforce` (`*` for the whole project), `export [--version N]` (prints the JSON
+  Schema), `import FILE [--enforce]` and `edit FILE` (`{"fields":[...]}`, as
+  `PUT /schemas/{handler}` takes). Import and edit read a file, so the dashboard's console
+  does not offer them.
 - A named key (`zsk_...`) works like the server's key, within its role; a command it may
   not run exits with 1 and says which role it needs. Keys, users, audit and access
   settings need an admin; see [security.md](security.md).
@@ -111,5 +144,10 @@ watching all jobs (Ctrl+C to stop)
   node's backups in a cluster, `--org O` another org, `--no-check` skips the replay (the
   checksums are always checked). Restore needs an absent or empty `--to` directory. They are
   not offered in the dashboard's console.
+- `replay ID` exits with 0 when the replay ran, also when the replayed job failed: read
+  `result` (or `status` with `--json`). `--payload FILE` reads a JSON object on this
+  computer (values that are not text are kept as their JSON), so the dashboard's console
+  does not offer it; use the Replay section of the job page there. See
+  [replay.md](replay.md).
 - `z-strawberries help` prints the full reference, including projects, script workers,
   import, migrate, backup and topics.

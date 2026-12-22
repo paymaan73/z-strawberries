@@ -170,6 +170,12 @@ object AlertsPage:
       case AlertKind.NodeNotReady => s"a cluster node is not ready for ${limit.getOrElse("1 min")}"
       case AlertKind.ProjectLeaderless =>
         s"a project has no leader for ${limit.getOrElse("1 min")}"
+      case AlertKind.CircuitOpen =>
+        val hosts = if r.hosts.isEmpty then "a host" else r.hosts.mkString(", ")
+        s"the circuit for $hosts is open" + limit.fold("")(l => s" over $l")
+      case AlertKind.SchemaDrift =>
+        val who = if r.handlers.isEmpty then "a handler" else r.handlers.mkString(", ")
+        s"payloads of $who break the schema in ${r.percent}% of the last ${r.lastJobs} jobs"
     val quiet = r.quietHours.fold("")(q => s"; quiet ${q.from}-${q.to} ${q.timeZone}")
     s"$what; ${r.cooldownMinutes} min cooldown$quiet"
 
@@ -239,10 +245,12 @@ object AlertsPage:
     val queues = Var(r.queues.mkString(", "))
     val handlers = Var(r.handlers.mkString(", "))
     val codes = Var(r.errorCodes.mkString(", "))
+    val hosts = Var(r.hosts.mkString(", "))
     val lastOnly = Var(r.lastAttemptOnly)
     val percent = Var(r.percent.toString)
     val window = Var(r.windowMinutes.toString)
     val minJobs = Var(r.minJobs.toString)
+    val lastJobs = Var(r.lastJobs.toString)
     val seconds = Var(r.seconds.fold("")(_.toString))
     val saturated = Var(r.saturated)
     val idle = Var(r.idleSeconds.fold("")(_.toString))
@@ -260,8 +268,10 @@ object AlertsPage:
       name = name.now().trim, kind = AlertKind.valueOf(kind.now()),
       severity = Severity.valueOf(sev.now()), enabled = on.now(),
       queues = csv(queues.now()), handlers = csv(handlers.now()), errorCodes = csv(codes.now()),
+      hosts = csv(hosts.now()),
       lastAttemptOnly = lastOnly.now(), percent = int(percent, 20),
-      windowMinutes = int(window, 15), minJobs = int(minJobs, 10), seconds = long(seconds),
+      windowMinutes = int(window, 15), minJobs = int(minJobs, 10), lastJobs = int(lastJobs, 200),
+      seconds = long(seconds),
       saturated = saturated.now(), idleSeconds = long(idle), cooldownMinutes = int(cooldown, 30),
       resolveAfterMinutes = int(resolve, 5), remindEveryMinutes = remind.now().trim.toIntOption,
       channels = csv(chans.now()),
@@ -271,7 +281,7 @@ object AlertsPage:
     def when(p: AlertKind => Boolean)(content: HtmlElement*) =
       div(display <-- k.map(x => if p(x) then "contents" else "none"), content)
     val durationKinds = Set(AlertKind.QueueBacklog, AlertKind.JobStuck, AlertKind.QueuePaused,
-      AlertKind.NodeNotReady, AlertKind.ProjectLeaderless)
+      AlertKind.NodeNotReady, AlertKind.ProjectLeaderless, AlertKind.CircuitOpen)
     htmlTag("section")(
       cls := "card wide alert-form",
       h2(if r.id.isEmpty then "New rule" else s"Rule ${r.name}"),
@@ -281,10 +291,15 @@ object AlertsPage:
           Field.choice(kind, Val(AlertKind.values.toList.map(_.toString)), "choose")),
         Field("Severity", "Channels can take only Warning and up, or Critical",
           Field.choice(sev, Val(Severity.values.toList.map(_.toString)), "choose")),
-        when(k => !Set(AlertKind.NodeNotReady, AlertKind.ProjectLeaderless)(k))(
+        when(_ == AlertKind.CircuitOpen)(
+          Field("Hosts", "Comma separated; empty: every host",
+            Field.textBox(hosts, "api.stripe.com"))),
+        when(k => !Set(AlertKind.NodeNotReady, AlertKind.ProjectLeaderless,
+            AlertKind.CircuitOpen, AlertKind.SchemaDrift)(k))(
           Field("Queues", "Comma separated; empty: every queue",
             Field.textBox(queues, "payments"))),
-        when(k => k == AlertKind.JobFailed || k == AlertKind.JobStuck)(
+        when(k => k == AlertKind.JobFailed || k == AlertKind.JobStuck ||
+            k == AlertKind.SchemaDrift)(
           Field("Handlers", "Comma separated; empty: every handler",
             Field.textBox(handlers, "charge_card"))),
         when(_ == AlertKind.JobFailed)(
@@ -295,6 +310,12 @@ object AlertsPage:
           Field("Percent", "Fires at this share of failed jobs", Field.number(percent, "20")),
           Field("Window (minutes)", "Jobs that ended in this time", Field.number(window, "15")),
           Field("At least (jobs)", "Fewer ended jobs never fire", Field.number(minJobs, "10"))),
+        when(_ == AlertKind.SchemaDrift)(
+          Field("Percent", "Fires when a field breaks the schema in this share of the jobs",
+            Field.number(percent, "20")),
+          Field("Of the last (jobs)", "The share is of this many newest jobs of the handler",
+            Field.number(lastJobs, "200")),
+          Field("At least (jobs)", "Fewer checked jobs never fire", Field.number(minJobs, "10"))),
         when(durationKinds)(
           Field("Limit (seconds)", "Oldest wait, run time, pause or outage; empty: default",
             Field.number(seconds, "900"))),

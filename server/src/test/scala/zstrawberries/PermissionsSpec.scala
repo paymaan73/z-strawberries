@@ -22,7 +22,11 @@ object PermissionsSpec extends ZIOSpecDefault:
     "assistant.confirm", "jobs.enqueue", "jobs.enqueue-bulk", "jobs.retry-many", "jobs.delete",
     "jobs.stop", "jobs.interrupt", "jobs.reschedule", "jobs.run-now", "jobs.retry",
     "batches.retry", "queues.pause", "queues.resume", "topics.publish", "races.start",
-    "flows.start", "jobs.kill", "alerts.ack", "backups.now")
+    "flows.start", "jobs.kill", "alerts.ack", "backups.now", "circuits.settings",
+    "circuits.host-settings", "circuits.host-settings-remove", "circuits.open",
+    "circuits.close", "circuits.reset", "jobs.replay", "jobs.replay-promote", "schemas.edit",
+    "schemas.import", "schemas.pin", "schemas.unpin", "schemas.settings",
+    "schemas.settings-reset")
 
   val adminActions = Set("projects.create", "projects.update", "projects.delete",
     "assistant.context.update", "keys.list", "keys.create", "keys.read", "keys.rotate",
@@ -65,7 +69,8 @@ object PermissionsSpec extends ZIOSpecDefault:
       project  = ApiRoutes.routes(engine) ++ ApiRoutes.backups(engine) ++
                    LiveRoutes.events(engine) ++
                    LiveRoutes.console("http://127.0.0.1:1", None, "default") ++
-                   AlertRoutes.routes(engine, alerting)
+                   AlertRoutes.routes(engine, alerting) ++
+                   zstrawberries.schemas.SchemaRoutes.routes(engine)
     yield (org, project, slack)
 
   def principal(grants: Grant*): Principal = Principal("p", "p", "key", grants.toList)
@@ -95,7 +100,10 @@ object PermissionsSpec extends ZIOSpecDefault:
     },
     test("every documented endpoint has a permission entry") {
       val missing = (Endpoints.all.map(_.route.render) ++ SecurityEndpoints.all.map(_.route.render)
-        ++ AlertEndpoints.all.map(_.route.render)).filterNot(r => Permissions.covered(r, rules))
+        ++ AlertEndpoints.all.map(_.route.render) ++ ReplayEndpoints.all.map(_.route.render)
+        ++ zstrawberries.schemas.SchemaEndpoints.all.map(_.route.render)
+        ++ zstrawberries.api.CircuitEndpoints.all.map(_.route.render))
+        .filterNot(r => Permissions.covered(r, rules))
       assertTrue(missing.isEmpty)
     },
     test("a route without an entry is refused at start") {

@@ -54,6 +54,16 @@ object ServerApi:
     Http.post(s"${inProject(project)}/queues/${encodeURIComponent(name)}/${pauseVerb(on)}", "")
   private def pauseVerb(on: Boolean) = if on then "pause" else "resume"
 
+  /** Circuit breakers per host (docs/circuit-breaker.md). */
+  def circuits: EventStream[Reply[CircuitOverview]] = Http.get("/circuits")
+
+  /** Force a host's circuit open or closed ("open", "close"), or reset it ("reset"). */
+  def circuitAction(host: String, action: String): EventStream[Reply[CircuitInfo]] =
+    Http.post(s"/circuits/${encodeURIComponent(host)}/$action", "")
+
+  def saveCircuitDefaults(s: CircuitSettings): EventStream[Reply[CircuitSettings]] =
+    Http.put("/circuits/settings", s.toJson)
+
   /** Every cluster node as it reports itself (404 on a single server). */
   def clusterOverview: EventStream[Reply[ClusterOverview]] = Http.get("/cluster/overview")
 
@@ -106,6 +116,20 @@ object ServerApi:
 
   /** Runs an ended job (Failed, Stopped, Interrupted, Cancelled, Dropped) again. */
   def retryJob(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/retry", "")
+
+  /** Replays an ended job in a sandbox (docs/replay.md) and answers the comparison. */
+  def replay(id: String, req: RehearsalRequest): EventStream[Reply[Rehearsal]] =
+    Http.post(s"/jobs/$id/replays", req.toJson)
+
+  def replays(id: String): EventStream[Reply[List[RehearsalSummary]]] =
+    Http.get(s"/jobs/$id/replays")
+
+  def replayOf(id: String, replay: String): EventStream[Reply[Rehearsal]] =
+    Http.get(s"/jobs/$id/replays/${encodeURIComponent(replay)}")
+
+  /** Runs the job again for real with the payload of a replay that worked. */
+  def promoteReplay(id: String, replay: String): EventStream[Reply[Job]] =
+    Http.post(s"/jobs/$id/replays/${encodeURIComponent(replay)}/promote", "")
 
   /** Runs the ended jobs that match the filters again; with dryRun only counts them. */
   def retryJobs(req: RetryJobs): EventStream[Reply[RetryResult]] = Http.post("/jobs/retry", req.toJson)

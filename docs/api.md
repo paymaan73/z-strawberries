@@ -251,11 +251,68 @@ knows alerts yet).
 | POST | `/alerts/channels/{channelName}/test` | Send a test message now; answers `{"ok":true,"message":"sent to ops"}` or what the receiver answered | 404 |
 | POST | `/slack/commands`, `/slack/events`, `/slack/interactions` | The Slack app ([slack.md](slack.md)). No API key: Slack signs each request with the signing secret | 401 bad signature, 404 Slack not set up |
 
+## Circuit breakers
+
+One circuit breaker per host the project's jobs call; see
+[circuit-breaker.md](circuit-breaker.md). `{host}` is a host name like `api.stripe.com`.
+Changing settings and forcing a state answer 409 while a cluster is being upgraded (not
+every node runs 0.13.0 yet).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/circuits` | `circuits` (every known host: `state` `Closed`, `Open` or `HalfOpen`, `since`, `openSince`, `forced`, `retryAt`, `calls` and `failures` in the window, `consecutiveFailures`, `trips`, `held` jobs, `trials`, `lastError`, `settings`, `custom`), the project's `defaults` and `held` (all held jobs) | |
+| GET | `/circuits/{host}` | One host's circuit | 400 not a host name, 404 no job called it yet |
+| PUT | `/circuits/settings` | The project's default settings (`CircuitSettings`: `enabled`, `failureRatePercent`, `minCalls`, `windowSeconds`, `consecutiveFailures`, `openSeconds`, `maxOpenSeconds`, `trialCalls`, `failOn`) | 400 bad settings, 409 |
+| PUT | `/circuits/{host}/settings` | Settings for one host instead of the defaults; answers the circuit | 400, 409 |
+| DELETE | `/circuits/{host}/settings` | The host uses the project's defaults again | 400, 404 no settings of its own, 409 |
+| POST | `/circuits/{host}/open` | Force it open: jobs that call the host are held until it is closed or reset | 400, 409 |
+| POST | `/circuits/{host}/close` | Force it closed: held jobs go on, failures no longer open it | 400, 409 |
+| POST | `/circuits/{host}/reset` | Back to automatic and closed, with fresh counts; held jobs go on | 400, 409 when a forced state must be removed during an upgrade |
+
+A queue's `hosts` (in `QueueConfig`) names hosts its jobs call: they are held while one of
+those circuits is open. `GET /queues` counts held jobs in `waiting` and `heldByCircuit`.
+
+## Replays
+
+Replay an ended job in a sandbox: its HTTP calls and SQL queries are answered from the
+calls it recorded, nothing reaches your services or database and the job does not change;
+see [replay.md](replay.md) for the matching rules and the result. Replaying and promoting
+need operator, the rest viewer.
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| POST | `/jobs/{id}/replays` | Replay the job and wait for the result (`RehearsalRequest`: `payload`, `handler`, `allowLive`, `fresh`, all optional). Answers a `Rehearsal`: `status`, `error`, `errorCode`, `steps` (each call with its `outcome` `InOrder`, `OutOfOrder`, `EarlierAttempt`, `Blocked` or `Live`, the `recorded` call that answered it or the `nearest` one, request, answer and timing), `missing`, `original`, `timeline`, `editedKeys`. A call nothing answers fails with code `replay_blocked` unless `allowLive` | 400 unknown handler or bad body, 404, 409 job not ended, a script worker without `allowLive` |
+| GET | `/jobs/{id}/replays` | The replays of the job kept on this node (an hour, at most 200 per project), newest first | 404 |
+| GET | `/jobs/{id}/replays/{replayId}` | One replay | 404 unknown or expired |
+| POST | `/jobs/{id}/replays/{replayId}/promote` | Run the job again for real with the payload (and handler) of a replay that succeeded with an edited payload or another handler, like a retry; answers the job | 400 payload too big for the queue, 404, 409 replay failed, not edited, promoted already, or the job can not run again, 422 the payload breaks the handler's enforced schema |
+| GET | `/jobs/{id}/calls` | The calls the job made through `ctx.tools`, in order: `n`, `attempt`, `kind`, `method`, `target`, `body`, `response`, `ok`, `error`, `durationMs`, `effect`, `undo`, `truncated` | 404 |
+
+## Payload schemas
+
+The shape each handler's payload has, learned from the jobs that arrive, its versions, and
+the drift seen; see [schemas.md](schemas.md). Only paths, types and counts, never a value.
+Changes answer 409 while a cluster is being upgraded (not every node knows schemas yet).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/schemas` | One line per handler: `mode`, `pinned`, current `version`, `fields`, `payloads` learned from, `drifting` fields in the newest 200 payloads, `lastDriftAt` | |
+| GET | `/schemas/{handler}` | `settings`, `current` version, `fields` (path, `stage`, `presence`, types seen, the schema's field), `drift` events, `enforcing`, `note` | 404 unknown handler |
+| GET | `/schemas/{handler}/history` | Versions, newest first, each with `changes` (`+ phone (string)`, `~ age: type integer to string`, `- old`) | 404 |
+| GET | `/schemas/{handler}/export?version=N` | The version (default: current) as JSON Schema, draft 2020-12 | 400 bad version, 404 none yet |
+| POST | `/schemas/{handler}/import` | A JSON Schema document becomes the new, pinned version (so `Enforce` works from the first job) | 400 unsupported (`$ref`, `allOf`, ...), 404, 409 |
+| PUT | `/schemas/{handler}` | `{"fields":[{"path":"to","types":["string"]},{"path":"phone","types":["string"],"required":false}],"note":"..."}`: a new, pinned version written by hand | 400 unknown type or a path twice, 404, 409 |
+| POST | `/schemas/{handler}/pin` | `{"note":"..."}`: freeze the schema. With nothing learned yet the candidates become version 1 | 404, 409 nothing to pin |
+| POST | `/schemas/{handler}/unpin` | Let the schema follow the payloads again | 404, 409 |
+| PUT | `/schemas/{handler}/settings` | `{"mode":"Enforce","minPresence":0.8,"requiredPresence":0.99,"typeStability":0.95,"window":1000,"minPayloads":100,"deprecateAfter":1000}`; handler `*` sets the project's default | 400 out of range, 404, 409 |
+| DELETE | `/schemas/{handler}/settings` | Forget the handler's own settings; answers the ones that apply now | 409 |
+
+Pin, edit, import and settings need the operator role; reading needs viewer.
+
 ## Endpoints
 
 | Method | Path | Description | Errors |
 |---|---|---|---|
-| POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler, bad cron, a time in the past, a priority outside 0 to 9 or bad unique options, 409 a unique key another job holds (with its `jobId`), 429 rejected by a full `Dropping` queue |
+| POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler, bad cron, a time in the past, a priority outside 0 to 9 or bad unique options, 409 a unique key another job holds (with its `jobId`), 429 rejected by a full `Dropping` queue, 422 the payload breaks its handler's enforced schema |
 | GET | `/jobs?queue=&status=&batch=&q=&priority=&limit=&offset=` | Newest jobs first, optionally filtered. `q` searches id, handler, key, payload values, error and unique key (any case); `priority` (0 to 9) matches exactly; `offset` skips that many for the next page | 400 unknown status or bad number, 404 unknown queue |
 | GET | `/jobs/{id}` | One job with its timeline, side effects and children | 404 |
 | DELETE | `/jobs/{id}` | Delete a job and cancel its schedule | 404, 409 if running |
@@ -264,6 +321,7 @@ knows alerts yet).
 | POST | `/jobs/{id}/kill` | Force kill a running job that does not respond: `Failed` with code `killed` at once, not run again; a side effect it started may still finish | 404, 409 if not running |
 | POST | `/jobs/{id}/reschedule` | Give a scheduled job a new time (`RescheduleRequest`) | 400, 404, 409 if not scheduled |
 | POST | `/jobs/{id}/run-now` | Run a scheduled job now; a recurring one gets one extra run and keeps its schedule | 404, 409 if not scheduled |
+| POST | `/jobs/{id}/replays` | Replay an ended job in a sandbox; see [Replays](#replays) | 400, 404, 409 |
 | GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status, `paused` and `pausedSince`, `stuck` (running jobs marked stuck), and `saturation` (`workers`, `busy`, `waiting`, `oldestWaitSeconds`, `saturatedSeconds`, `hint`) | |
 | POST | `/queues/{name}/pause` | Pause one queue: none of its jobs (and no new attempt of a running one) starts, running jobs go on to their end, new jobs are accepted and wait. Kept in the project's log: it stays after a restart and on a new cluster leader. Answers the queue | 404 unknown queue, 409 while a cluster is being upgraded (not every node runs 0.10.0 yet) |
 | POST | `/queues/{name}/resume` | Resume a paused queue: its jobs start again. Answers the queue | 404, 409 as above |
@@ -402,6 +460,7 @@ application/json"}` (for `curl -d` without `-H 'Content-Type: application/json'`
 | 401 | missing or invalid API key |
 | 404 | unknown job, queue or topic |
 | 409 | the action conflicts with the job's state; a unique key another job holds (the answer has its `jobId`) |
+| 422 | the payload breaks its handler's schema in mode `Enforce` ([schemas.md](schemas.md)); the answer has `problems`, each with `kind`, `path`, `expected`, `got` and `message` |
 | 429 | a full `Dropping` queue rejected the job |
 | 503 | the disk is behind: the store's write queue is full. Sent only to requests that add jobs, with `Retry-After` (seconds); try again then |
 

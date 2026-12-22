@@ -16,6 +16,10 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 
 - **Stop and revert.** HTTP calls and SQL queries a job makes are recorded with their undo.
   Stopping a running job undoes them in reverse order; interrupting keeps them.
+- **Replay a failed job.** Run it again in a sandbox where its recorded HTTP calls and SQL
+  queries answer from the recording: nothing reaches your services, the job does not
+  change. Edit the payload (or try a new handler version), compare every call and the
+  result with the original run, then run it for real with the fix in one click.
 - **Resumable jobs.** Finished steps are saved, so a retry or a run after a crash continues
   from the step that failed.
 - **Durable by default.** A job is on disk before the API answers, with many jobs per fsync.
@@ -49,6 +53,17 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
   cooldown, grouping and quiet hours. One incident sends one message and one when it is
   resolved, to Slack, a signed webhook, email or Microsoft Teams. In a cluster the project's
   leader alone runs them, with no duplicate message across a failover.
+- **Circuit breakers per host.** Hosts are learned from the HTTP calls jobs make. When one
+  keeps failing (a failure rate or failures in a row; 5xx, 429, timeouts and connection
+  errors by default), its circuit opens and the jobs that call it are held instead of
+  burning retries; after a cool-down a trial job goes through, and on success they all
+  resume. Force open, close or reset from the API, CLI or dashboard; `CircuitOpen` alerts
+  and Prometheus gauges.
+- **Learned payload schemas.** The shape of each handler's payload is learned from the jobs
+  that arrive (fields, types, how often), versioned, and watched for drift: a bad deploy
+  that drops a field or turns a number into a string raises a SchemaDrift alert, and mode
+  Enforce refuses such jobs with 422. Pin, edit, import or export as JSON Schema. Only
+  paths, types and counts are kept, never a value.
 - **Slack app.** `/zs status`, `/zs busy`, `/zs retry <job>`, questions answered by the
   assistant, and Acknowledge, Retry and Pause buttons on alert messages. Changes need write
   mode and a click on Confirm.
@@ -147,6 +162,8 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
   [Encryption at rest](docs/encryption.md)
 - [Asking in plain language (MCP and assistant)](docs/ai.md)
 - [Alerts and notifications](docs/alerts.md) and [Slack](docs/slack.md)
+- [Circuit breakers per host](docs/circuit-breaker.md),
+  [Replaying a job](docs/replay.md) and [Payload schemas and drift](docs/schemas.md)
 - [Architecture](docs/architecture.md)
 - [Migrating from Sidekiq, Bull or Resque](docs/migration.md)
 

@@ -13,6 +13,7 @@ object Endpoints:
   private val badRequest = HttpCodec.error[BadRequest](Status.BadRequest)
   private val conflict   = HttpCodec.error[Conflict](Status.Conflict)
   private val rejected   = HttpCodec.error[Rejected](Status.TooManyRequests)
+  private val invalid    = HttpCodec.error[Invalid](Status.UnprocessableEntity)
 
   // A request the API can not read (bad JSON, a missing field, a number where text goes, a
   // query value of the wrong type) gets the same JSON error as any other mistake, 400
@@ -29,8 +30,10 @@ object Endpoints:
     endpoint(Method.POST / "jobs")
       .in[EnqueueRequest]
       .out[Job]
-      .outErrors[ApiError](notFound, badRequest, conflict, rejected)
+      .outErrors[ApiError](notFound, badRequest, conflict, rejected, invalid)
       ?? Doc.p("Enqueue a job (or schedule it with delaySeconds, runAt, everySeconds, cron). " +
+        "422 with the problems when the payload breaks its handler's enforced schema " +
+        "(docs/schemas.md). " +
         "priority 0 to 9 (default 5): higher starts first in its queue. uniqueKey (or " +
         "unique.fields) with unique.scope Queued, Active or Window: while another job holds " +
         "the key, 409 with its jobId, or (unique.onConflict ReturnExisting) that job. 409 also " +
@@ -293,14 +296,14 @@ object Endpoints:
     endpoint(Method.POST / "races")
       .in[RaceRequest]
       .out[RaceResponse]
-      .outErrors[ApiError](notFound, badRequest)
+      .outErrors[ApiError](notFound, badRequest, invalid)
       ?? Doc.p("Race two jobs: the first to succeed wins, the loser is cancelled and reverted.")
 
   val flow =
     endpoint(Method.POST / "flows")
       .in[FlowRequest]
       .out[FlowResponse]
-      .outErrors[ApiError](notFound, badRequest)
+      .outErrors[ApiError](notFound, badRequest, invalid)
       ?? Doc.p("A parent job that runs after all its children succeeded.")
 
   // The organization and its projects. These calls are not sent to a project: they manage them.
@@ -353,7 +356,7 @@ object Endpoints:
     endpoint(Method.POST / "jobs" / "bulk")
       .in[BulkEnqueue]
       .out[BulkResult]
-      .outErrors[ApiError](notFound, badRequest, conflict, rejected)
+      .outErrors[ApiError](notFound, badRequest, conflict, rejected, invalid)
       ?? Doc.p("Enqueue one job per payload (for example the rows of a CSV file), now, at a time, or spread over a period. Everything is checked first: a bad request enqueues nothing.")
 
   val listScripts =

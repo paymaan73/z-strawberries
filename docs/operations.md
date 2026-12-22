@@ -14,6 +14,7 @@ All settings are environment variables.
 | `ZSTRAWBERRIES_PORT` | `8080` | HTTP port |
 | `ZSTRAWBERRIES_DATA_DIR` | `./data` (`/data` in Docker) | directory for log segments and snapshots; every project keeps its log in `projects/<name>` inside it, and the list of projects in `projects.json` |
 | `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | how many finished jobs are kept (unfinished jobs are always kept) |
+| `ZSTRAWBERRIES_RECORD_CALLS` | `on` | record every call a job makes through `ctx.tools`, with its answer, for replays ([replay.md](replay.md)); `off` to stop |
 | `ZSTRAWBERRIES_MAX_BODY_MB` | `256` | the largest request body; a backup to restore must fit |
 | `ZSTRAWBERRIES_BATCH_SIZE` | `2000` | group commit: maximum changes written per fsync |
 | `ZSTRAWBERRIES_BATCH_WAIT_MS` | `5` | group commit: maximum wait to fill a batch |
@@ -193,6 +194,8 @@ data/
     a stop, `timeout`, `runtime_limit`); `zstrawberries_zombie_fibers`: fibers of killed jobs
     that have not ended yet (they hold threads or connections; alert when it keeps growing)
   - `zstrawberries_project_leader{project,node}`: 1 on the node that runs the project
+  - `zstrawberries_replays_total{...,status}`: replays of jobs ([replay.md](replay.md));
+    they are never counted in the job metrics above
   - `zstrawberries_store_fsync_ms` (histogram): time to write and fsync one batch; alert on
     its high quantiles to see a slow disk before memory or `503`s do
   - `zstrawberries_store_batch_size` (histogram): changes per fsync

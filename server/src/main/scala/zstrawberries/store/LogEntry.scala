@@ -24,6 +24,14 @@ enum LogEntry derives JsonCodec:
   case QueuePaused(queue: String, paused: Boolean, at: Long)
   // Alert rules, channels and incidents (docs/alerts.md). From cluster version 5.
   case AlertChanged(change: zstrawberries.alerts.AlertChange)
+  // Circuit breaker settings and states set by hand (docs/circuit-breaker.md). From cluster
+  // version 8.
+  case CircuitChanged(change: zstrawberries.engine.CircuitChange)
+  // An outside call a job made, with its answer, for replays (docs/replay.md). From cluster
+  // version 9 (see cluster/Protocol).
+  case CallRecorded(call: RecordedCall)
+  // Payload schema settings, pins and versions (docs/schemas.md). From cluster version 10.
+  case SchemaChanged(change: zstrawberries.schemas.SchemaChange)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -43,15 +51,22 @@ object LogEntry:
       val paused = if on then state.pausedQueues.updated(q, at) else state.pausedQueues - q
       state.copy(pausedQueues = paused)
     case AlertChanged(c) => state.copy(alerts = state.alerts.applied(c))
+    case CircuitChanged(c) => state.copy(circuits = state.circuits.applied(c))
+    case CallRecorded(c) => state.recordCall(c)
+    case SchemaChanged(c) => state.copy(schemas = state.schemas.applied(c))
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
     val jobs    = state.jobs.values.toVector.sortBy(_.updatedAt).iterator.map(JobSaved(_))
     val events  = state.timelines.valuesIterator.flatten.map(EventAdded(_))
     val effects = state.effects.valuesIterator.flatten.map(EffectSaved(_))
+    val calls   = state.calls.valuesIterator.flatten.map(CallRecorded(_))
     val topics  = state.topics.iterator.flatMap(all => Iterator(TopicsSeeded(0L)) ++ all.values.map(TopicSaved(_)))
     val scripts = state.scripts.valuesIterator.map(ScriptSaved(_))
     val context = state.aiContext.iterator.map(AiContextSaved(_))
     val paused  = state.pausedQueues.iterator.map((q, at) => QueuePaused(q, paused = true, at))
     val alerts  = state.alerts.changes.map(AlertChanged(_))
-    topics ++ scripts ++ context ++ paused ++ alerts ++ jobs ++ events ++ effects
+    val circuits = state.circuits.changes.map(CircuitChanged(_))
+    val schemas  = state.schemas.changes.map(SchemaChanged(_))
+    topics ++ scripts ++ context ++ paused ++ alerts ++ circuits ++ schemas ++ jobs ++ events ++
+      effects ++ calls

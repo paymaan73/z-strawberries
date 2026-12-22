@@ -25,7 +25,7 @@ A job names its handler (`"handler": "charge_card"`) and the worker looks it up 
 | `ctx.checkpoint(key, value)` / `ctx.checkpointed(key)` | save and read any value with the job (rows imported so far) |
 | `ctx.idempotencyKey(name)` | `<job id>:<name>`, the same in every attempt; send it to outside APIs |
 | `ctx.attempt` | the number of this attempt, from 1 |
-| `ctx.tools` | `http` (an HTTP client for POST calls), `appDb` (the application database) and `baseUrl` |
+| `ctx.tools` | `http` (an HTTP client for POST calls), `appDb` (the application database) and `baseUrl`. Every call made through them is recorded with its answer, so the job can be replayed ([replay.md](replay.md)); a call made with a client of your own is not |
 
 ## Side effects with undo
 

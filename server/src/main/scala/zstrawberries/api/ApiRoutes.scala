@@ -6,6 +6,7 @@ import zio.*
 import zio.http.*
 import zstrawberries.engine.{Engine, JobFilter, Migration, ResourceUse}
 import zstrawberries.model.*
+import zstrawberries.security.Access
 
 object ApiRoutes:
   /** Backup and restore: single-server mode (a cluster keeps its state on every node). */
@@ -77,6 +78,46 @@ object ApiRoutes:
       Endpoints.publish.implement((name, req) => engine.topics.publish(name, req.payload)),
       Endpoints.race.implement(req => engine.races.start(req)),
       Endpoints.flow.implement(req => engine.flows.start(req))
+    ) ++ circuits(engine) ++ replays(engine)
+
+  /** Circuit breakers per downstream host (docs/circuit-breaker.md). */
+  def circuits(engine: Engine): Routes[Any, Response] =
+    val c = engine.circuits
+    val E = CircuitEndpoints
+    Routes(
+      E.list.implement(_ => c.overview),
+      E.get.implement(host => c.view(host)),
+      E.saveDefaults.implement(s => c.saveDefaults(s)),
+      E.saveHost.implement((host, s) => c.saveHost(host, Some(s))),
+      E.removeHost.implement(host =>
+        for
+          h    <- zstrawberries.engine.Circuits.hostName(host)
+          book <- engine.store.circuits
+          _    <- ZIO.when(!book.hosts.contains(h))(
+                    ZIO.fail(ApiError.NotFound(s"$h has no settings of its own")))
+          out  <- c.saveHost(h, None)
+        yield out),
+      E.open.implement(host => c.force(host, CircuitForce.Open)),
+      E.close.implement(host => c.force(host, CircuitForce.Closed)),
+      E.reset.implement(host => c.reset(host))
+    )
+
+  // Replays (docs/replay.md). The audit record names the replay and says when live calls
+  // were allowed.
+  private def replays(engine: Engine): Routes[Any, Response] =
+    val r = engine.rehearsals
+    Routes(
+      ReplayEndpoints.replay.implement { (id, req) =>
+        for
+          who <- Access.caller
+          out <- r.run(id, req, who.name)
+          _   <- Access.note(s"$id/replays/${out.id}" + (if req.allowLive then " allow-live" else ""))
+        yield out
+      },
+      ReplayEndpoints.list.implement(id => r.list(id)),
+      ReplayEndpoints.get.implement((id, replayId) => r.get(id, replayId)),
+      ReplayEndpoints.promote.implement((id, replayId) => r.promote(id, replayId)),
+      ReplayEndpoints.calls.implement(id => r.calls(id))
     )
 
   // GET /openapi.json (the API description) and GET /docs (its reference page)

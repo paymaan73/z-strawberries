@@ -23,8 +23,14 @@ object Protocol:
     *    events in project logs.
     * 5: 0.11.0: AlertChanged (alert rules, channels and incidents) in project logs.
     * 6: 0.12.0: Security (API keys, SSO users, settings, the audit log) in the meta group.
-    * 7: 0.12.0: encrypted batches and snapshot lines ("enc1:...", docs/encryption.md). */
-  val version: Int = 7
+    * 7: 0.12.0: encrypted batches and snapshot lines ("enc1:...", docs/encryption.md).
+    * 8: 0.13.0: CircuitChanged (circuit breaker settings and forced states) in project logs,
+    *    and the CircuitOpen alert kind (docs/circuit-breaker.md).
+    * 9: 0.13.0: CallRecorded (a job's outside calls, for replays, docs/replay.md) in project
+    *    logs.
+    * 10: 0.13.0: SchemaChanged (payload schema settings, pins and versions) in project logs,
+    *    and the SchemaDrift alert rule kind (docs/schemas.md). */
+  val version: Int = 10
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -48,6 +54,17 @@ object Protocol:
   /** The version from which batches and snapshots may be encrypted at rest. */
   val encryption: Int = 7
 
+  /** The version that brought circuit breaker settings and forced states into project logs,
+    * and the CircuitOpen alert kind. */
+  val circuits: Int = 8
+
+  /** The version that brought recorded calls (replays) into project logs. Before it, calls
+    * are not recorded and a replay finds nothing to answer from. */
+  val replay: Int = 9
+
+  /** The version that brought payload schemas and the SchemaDrift alert kind. Before it,
+    * schemas are still learned and checked in memory, but nothing about them is written. */
+  val schemas: Int = 10
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =
     Option.when(clusterVersion > version)(

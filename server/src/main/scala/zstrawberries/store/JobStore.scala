@@ -17,6 +17,9 @@ trait JobStore:
   def addEvent(event: TimelineEvent): UIO[Unit]
   def saveSideEffect(effect: SideEffect): UIO[Unit]
 
+  /** Keeps an outside call of a job for replays (in the background, like an event). */
+  def recordCall(call: RecordedCall): UIO[Unit]
+
   def get(id: String): UIO[Option[Job]]
   /** The job enqueued with this idempotency key, if it still exists. */
   def byIdempotencyKey(key: String): UIO[Option[Job]]
@@ -26,6 +29,8 @@ trait JobStore:
   def children(parentId: String): UIO[List[Job]]
   def timeline(id: String): UIO[List[TimelineEvent]]
   def sideEffects(id: String): UIO[List[SideEffect]]
+  /** The recorded outside calls of a job, in the order it made them. */
+  def recordedCalls(id: String): UIO[List[RecordedCall]]
 
   /** Jobs that still have work to do: used for crash recovery on start. */
   def unfinished: UIO[List[Job]]
@@ -66,6 +71,18 @@ trait JobStore:
 
   /** Changes them and waits until the change is stored. */
   def saveAlert(change: zstrawberries.alerts.AlertChange): Task[Unit]
+
+  /** The project's circuit breaker settings and forced states (docs/circuit-breaker.md). */
+  def circuits: UIO[zstrawberries.engine.CircuitBook]
+
+  /** Changes them and waits until the change is stored. */
+  def saveCircuit(change: zstrawberries.engine.CircuitChange): Task[Unit]
+
+  /** The project's payload schema settings, pins and versions (docs/schemas.md). */
+  def schemas: UIO[zstrawberries.schemas.SchemaState]
+
+  /** Changes them and waits until the change is stored. */
+  def saveSchema(change: zstrawberries.schemas.SchemaChange): Task[Unit]
 
   /** For every queue with Enqueued jobs: how many and since when the oldest waits (the time
     * it was last enqueued). One pass over the jobs; used by the saturation metrics. */

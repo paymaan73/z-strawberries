@@ -13,6 +13,10 @@ import io.opentelemetry.api.trace.SpanKind
 
 final class JobTimedOut(seconds: Long) extends Exception(s"timed out after $seconds s")
 
+/** A retry may not start: the circuits of these hosts are open. The job is held. */
+final class CircuitHeld(val hosts: Set[String])
+    extends Exception(s"held: the circuit for ${hosts.toList.sorted.mkString(", ")} is open")
+
 final class Runner(
     store: JobStore,
     recorder: Recorder,
@@ -20,7 +24,8 @@ final class Runner(
     completions: Completions,
     handlers: Handlers,
     tools: Tools,
-    jobsLater: Promise[Nothing, Jobs] // Jobs is built after the runner; used for follow-ups
+    jobsLater: Promise[Nothing, Jobs], // Jobs is built after the runner; used for follow-ups
+    circuits: Circuits
 ):
   /**
    * Runs the job until it has a final status. Succeeds only if the job Succeeded.
@@ -76,7 +81,7 @@ final class Runner(
       start    <- Time.now
       _        <- store.update(started)
       _        <- JobMetrics.jobStarted(tools.labels, job.queue)
-      ctx      <- JobContext.make(started, tools, recorder, store)
+      ctx      <- JobContext.make(started, tools, recorder, store, Some(circuits))
       tries    <- Ref.make(job.attempts)
       code     <- Ref.make(Option.empty[String])
       mode     <- Ref.make(Option.empty[StopMode])
@@ -104,9 +109,34 @@ final class Runner(
       result   <- outcome match
                     case Right(why) => killed(started, fiber, why, n, end - start, finished)
                     case Left(exit) =>
-                      ended(started, exit, chosen, when, limit, ctx, code, n, end - start)
-                        .ensuring(running.remove(job.id) *> finished.succeed(()))
+                      heldBy(exit, chosen) match
+                        case Some(hosts) =>
+                          held(started, hosts, n, config)
+                            .ensuring(running.remove(job.id) *> finished.succeed(()))
+                        case None =>
+                          ended(started, exit, chosen, when, limit, ctx, code, n, end - start)
+                            .ensuring(running.remove(job.id) *> finished.succeed(()))
     yield result
+
+  // A retry found a circuit open and no stop was asked for: the job is held, not ended.
+  private def heldBy(exit: Exit[Throwable, Unit], chosen: Option[StopMode]): Option[Set[String]] =
+    if chosen.isDefined then None
+    else exit.causeOption.flatMap(_.failureOption).collect { case h: CircuitHeld => h.hosts }
+
+  // Back to Enqueued with its attempts as they were, held by the circuits until they let it
+  // through (docs/circuit-breaker.md). Its saved steps stay; the next run goes on counting.
+  private def held(job: Job, hosts: Set[String], tries: Int, config: QueueConfig) =
+    for
+      _      <- JobMetrics.jobHeld(tools.labels, job.queue)
+      _      <- ResourceUse.finish(job.id)
+      now    <- Time.now
+      latest <- store.get(job.id).map(_.getOrElse(job))
+      back    = latest.copy(status = Enqueued, attempts = tries, updatedAt = now)
+      _      <- store.update(back)
+      all    <- circuits.hostsOf(back, config)
+      _      <- circuits.park(back, all ++ hosts)
+      _      <- ZIO.fail(s"${job.id} is held by a circuit")
+    yield ()
 
   // The fiber ended: the status, the error and its code, a revert after a stop.
   private def ended(job: Job, exit: Exit[Throwable, Unit], chosen: Option[StopMode],
@@ -176,7 +206,12 @@ final class Runner(
   private def attempts(job: Job, h: JobHandler, ctx: JobContext, c: QueueConfig, tries: Ref[Int],
       code: Ref[Option[String]], beforeRetry: UIO[Unit], kill: Promise[Nothing, Kill],
       killAfter: Duration): Task[Unit] =
-    def again: Task[Unit] = beforeRetry *> attempt
+    def again: Task[Unit] = beforeRetry *> admitted *> attempt
+
+    // A retry of a job whose host's circuit is open does not start: the job is held.
+    def admitted: Task[Unit] =
+      circuits.admit(job, c).flatMap(hosts =>
+        if hosts.isEmpty then ZIO.unit else ZIO.fail(CircuitHeld(hosts)))
 
     def attempt: Task[Unit] =
       for
@@ -193,7 +228,7 @@ final class Runner(
         watch <- (ZIO.sleep(c.timeoutSeconds.seconds + killAfter) *> kill.succeed(late)).forkDaemon
         exit  <- telemetry.span(s"attempt $n", attributes = Telemetry.attrs("zs.attempt" -> n))(
                    h.run(ctx).timeoutFail(JobTimedOut(c.timeoutSeconds))(c.timeoutSeconds.seconds)
-                 ).exit.ensuring(watch.interrupt)
+                 ).exit.ensuring(watch.interrupt *> circuits.done(job.id))
         _    <- exit match
                   case Exit.Success(_) => ZIO.unit
                   case Exit.Failure(cause) =>
@@ -210,7 +245,9 @@ final class Runner(
       val why       = s"attempt $n of $max failed with $errorCode: $message" +
                         rule.fold("")(r => s" (rule: ${RetryPolicy.describe(r)})")
       code.set(Some(errorCode)) *>
-        ZIO.when(error.isInstanceOf[JobTimedOut])(recorder.event(job.id, EventKind.TimedOut, message)) *> {
+        ZIO.when(error.isInstanceOf[JobTimedOut])(
+          recorder.event(job.id, EventKind.TimedOut, message) *>
+            ctx.callTimedOut(c.timeoutSeconds)) *> {
           RetryPolicy.decide(rule, c, n) match
             case RetryPolicy.Decision.RetryAfter(wait) =>
               recorder.event(job.id, EventKind.Retrying, s"$why; next attempt in ${wait.render}") *>
@@ -260,6 +297,7 @@ final class Runner(
       now    <- Time.now
       latest <- store.get(job.id).map(_.getOrElse(job))
       usage  <- ResourceUse.finish(job.id)
+      _      <- circuits.forget(job.id)
       done    = latest.copy(status = status, error = error, attempts = tries, updatedAt = now, errorCode = code,
                   usage = usage.orElse(latest.usage))
       _      <- store.update(done)

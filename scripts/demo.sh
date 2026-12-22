@@ -124,3 +124,13 @@ done
 
 step "14. Queues"
 curl -s "$BASE/queues" | jq -r '.[] | "  \(.config.name): waiting=\(.waiting) running=\(.running) partitions=\(.config.partitions) capacity=\(.config.capacity // "unbounded") \(.config.strategy)"'
+
+step "15. Replay: a failed charge_card again in a sandbox, then with a fixed payload, then for real"
+ID5=$(post /jobs '{"queue":"payments","handler":"charge_card","payload":{"amount":"7.00","fail":"true"}}' | jq -r .id)
+for i in $(seq 1 50); do
+  [ "$(curl -s "$BASE/jobs/$ID5" | jq -r .job.status)" = "Failed" ] && break; sleep 0.2
+done
+post "/jobs/$ID5/replays" '{}' | jq -c '{status, error, steps: [.steps[] | {target, outcome}]}'
+FIX=$(post "/jobs/$ID5/replays" '{"payload":{"amount":"7.00"}}')
+echo "$FIX" | jq -c '{status, editedKeys, steps: [.steps[] | {target, outcome}]}'
+post "/jobs/$ID5/replays/$(echo "$FIX" | jq -r .id)/promote" '' | jq -c '{id, status, payload}'

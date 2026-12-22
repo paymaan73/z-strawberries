@@ -55,7 +55,8 @@ final case class QueueInfo(
     paused: Boolean = false,            // paused: accepts jobs, starts none
     pausedSince: Option[Long] = None,
     saturation: Option[QueueSaturation] = None, // how busy its workers are, with a scaling hint
-    stuck: Int = 0                      // running jobs without activity for too long
+    stuck: Int = 0,                     // running jobs without activity for too long
+    heldByCircuit: Int = 0              // of `waiting`: held while a host's circuit is open
 ) derives JsonCodec, Schema
 
 /** A subscriber turns every event of its topic into a job in its own queue. `extra` is

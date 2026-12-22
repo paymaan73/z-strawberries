@@ -74,6 +74,10 @@ object QueueCard:
       // Jobs a worker took from a lane and holds until the rate limit lets them start.
       Option.when(info.heldByRate > 0)(p(cls := "muted small",
         s"${info.heldByRate} of the waiting held by the rate limit")),
+      // Jobs held aside while a host they call has an open circuit.
+      Option.when(info.heldByCircuit > 0)(p(cls := "notice warn small",
+        strong(s"${info.heldByCircuit} of the waiting held by an open circuit"), ": see ",
+        Router.link(Page.Circuits, "Circuits"), ".")),
       config.memoryMb.map(mb => memory(info.waitingBytes, mb)),
       Option.when(config.partitions > 1 && info.waiting > 0)(lanes(info.lanes)),
       Option.when(config.retry.nonEmpty)(
@@ -100,7 +104,8 @@ object QueueCard:
       config.rateLimit.map(r => s"at most ${r.describe}"),
       config.maxPayloadKb.map(kb => s"payloads up to $kb KB"),
       config.maxRuntimeSeconds.map(s => s"runs at most ${Format.seconds(s)} in all"),
-      config.stuckAfterSeconds.map(s => s"stuck after ${Format.seconds(s)} idle")
+      config.stuckAfterSeconds.map(s => s"stuck after ${Format.seconds(s)} idle"),
+      Option.when(config.hosts.nonEmpty)(s"calls ${config.hosts.mkString(", ")}")
     ).flatten.mkString(", ")
 
   // The payloads of the waiting jobs, against the queue's memory limit.

@@ -137,6 +137,14 @@ object Permissions:
     r("POST /jobs/{id}/run-now", O, Project, "jobs.run-now"),
     r("POST /jobs/{id}/retry", O, Project, "jobs.retry"),
     r("POST /jobs/{id}/kill", O, Project, "jobs.kill"),
+    // Replays (docs/replay.md): replaying runs the handler (in a sandbox), so it needs
+    // operator, as does allowLive in its body (operators may run jobs for real anyway);
+    // results and recorded calls show what the job read and sent, like its payload.
+    r("POST /jobs/{id}/replays", O, Project, "jobs.replay"),
+    r("GET /jobs/{id}/replays", V, Project, "jobs.replays"),
+    r("GET /jobs/{id}/replays/{replayId}", V, Project, "jobs.replay-read"),
+    r("POST /jobs/{id}/replays/{replayId}/promote", O, Project, "jobs.replay-promote"),
+    r("GET /jobs/{id}/calls", V, Project, "jobs.calls"),
     r("GET /usage", V, Project, "usage.read"),
     r("GET /batches", V, Project, "batches.list"),
     r("GET /batches/{id}", V, Project, "batches.read"),
@@ -183,6 +191,28 @@ object Permissions:
     r("PUT /alerts/channels/{channelName}", A, Project, "alerts.channel-save"),
     r("DELETE /alerts/channels/{channelName}", A, Project, "alerts.channel-delete"),
     r("POST /alerts/channels/{channelName}/test", A, Project, "alerts.channel-test"),
+    // Circuit breakers per downstream host: reading is everyday work; forcing a state and
+    // changing the settings hold or release jobs, so they need an operator.
+    r("GET /circuits", V, Project, "circuits.list"),
+    r("GET /circuits/{host}", V, Project, "circuits.read"),
+    r("PUT /circuits/settings", O, Project, "circuits.settings"),
+    r("PUT /circuits/{host}/settings", O, Project, "circuits.host-settings"),
+    r("DELETE /circuits/{host}/settings", O, Project, "circuits.host-settings-remove"),
+    r("POST /circuits/{host}/open", O, Project, "circuits.open"),
+    r("POST /circuits/{host}/close", O, Project, "circuits.close"),
+    r("POST /circuits/{host}/reset", O, Project, "circuits.reset"),
+    // Payload schemas (docs/schemas.md): reading is for viewers; pinning, editing, importing
+    // and the mode (which can refuse enqueues) are for operators. No payload values in them.
+    r("GET /schemas", V, Project, "schemas.list"),
+    r("GET /schemas/{handler}", V, Project, "schemas.read"),
+    r("GET /schemas/{handler}/history", V, Project, "schemas.history"),
+    r("GET /schemas/{handler}/export", V, Project, "schemas.export"),
+    r("PUT /schemas/{handler}", O, Project, "schemas.edit"),
+    r("POST /schemas/{handler}/import", O, Project, "schemas.import"),
+    r("POST /schemas/{handler}/pin", O, Project, "schemas.pin"),
+    r("POST /schemas/{handler}/unpin", O, Project, "schemas.unpin"),
+    r("PUT /schemas/{handler}/settings", O, Project, "schemas.settings"),
+    r("DELETE /schemas/{handler}/settings", O, Project, "schemas.settings-reset"),
     // The console runs commands with the server's own key, so only admins may use it.
     r("POST /console", A, Project, "console.run")
   )

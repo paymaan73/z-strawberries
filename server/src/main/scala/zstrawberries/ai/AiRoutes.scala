@@ -100,3 +100,4 @@ object AiRoutes:
       case ApiError.Conflict(m, _) => error(Status.Conflict, m)
       case ApiError.BadRequest(m) => error(Status.BadRequest, m)
       case ApiError.Rejected(m)   => error(Status.TooManyRequests, m)
+      case ApiError.Invalid(m, _) => error(Status.UnprocessableEntity, m)

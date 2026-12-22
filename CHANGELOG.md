@@ -6,6 +6,83 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-22
+
+### Added
+- Circuit breakers per downstream host (docs/circuit-breaker.md). Every `ctx.http` side
+  effect with a URL in its name (and every `webhook` job) counts for its host. A circuit
+  opens on a failure rate over a sliding window with a minimum of calls, or on failures in
+  a row; by default 5xx, 429, timeouts and connection errors count, other 4xx do not. While
+  it is open, the jobs that call the host (their queue lists it in the new `hosts` setting,
+  a webhook's `url` is on it, or an earlier attempt failed on it) are held: they stay
+  `Enqueued`, no attempt is counted, and they hold no worker. After `openSeconds` (doubled
+  on every open in a row, up to `maxOpenSeconds`) up to `trialCalls` held jobs go through
+  as trials; when they work the circuit closes and every held job goes back to its queue.
+  Settings per project and per host.
+- `GET /circuits`, `GET /circuits/{host}`, `PUT /circuits/settings`,
+  `PUT|DELETE /circuits/{host}/settings` and `POST /circuits/{host}/open|close|reset`
+  (viewer reads, operator changes, audited), `z-strawberries circuits` and
+  `circuit open|close|reset|settings`, `queue add|update --hosts`, and a Circuits page in
+  the dashboard. `GET /queues` counts held jobs in `heldByCircuit`.
+- A `CircuitOpen` alert rule kind (with a `hosts` filter): a message when a host's circuit
+  opens and one when it closes.
+- Metrics `zstrawberries_circuit_state` (0 closed, 1 half-open, 2 open),
+  `zstrawberries_circuit_trips_total` and `zstrawberries_circuit_held_jobs`.
+- Replay a job for debugging (docs/replay.md). Every HTTP call and SQL query a handler makes
+  through `ctx.tools` is now recorded with its answer (per attempt, with limits; in the log,
+  so encrypted at rest when that is on; `ZSTRAWBERRIES_RECORD_CALLS=off` turns it off).
+  `POST /jobs/{id}/replays` (`z-strawberries replay ID`, the Replay section of the job page)
+  runs an ended job's handler once in a sandbox: calls that match a recorded call (kind,
+  method, target and body; in order, then out of order, then from an earlier attempt) get
+  the recorded answer, others fail with `replay_blocked` or, with `allowLive`, really run.
+  Nothing is written to the job, its log or the app database, it is no attempt, fires no
+  alert, and is counted in `zstrawberries_replays_total` and traced as `replay <handler>`
+  with `zs.replay=true`. Replay with an edited payload (`--payload FILE`), another handler
+  (`--handler`) or without saved steps (`--fresh`); the result compares every call with the
+  recorded one and the result with the original run, and is kept for an hour on the node
+  that ran it (`GET /jobs/{id}/replays[/{replayId}]`, `replays ID`). A replay that worked
+  with an edited payload can be promoted: `POST /jobs/{id}/replays/{replayId}/promote`
+  (`replay promote ID REPLAY`) runs the job again for real with it. `GET /jobs/{id}/calls`
+  (`calls ID`) lists the recorded calls. Replay and promote need operator (also for
+  `allowLive`), reading viewer; both are audited.
+- Learned payload schemas: for each handler, the server learns which payload fields come
+  with which JSON type and how often (over the newest 1000 payloads by default), and makes
+  a versioned schema of them. A path goes from observed to candidate to learned (in 80% of
+  the payloads with one type in 95% of its values, after 100 payloads) and to deprecated
+  when it has not been seen for 1000 payloads; it is never removed silently. Every version
+  is kept with what changed. See docs/schemas.md.
+- Drift detection on enqueue: a required field missing, a field of another type or null, an
+  unexpected field (information only). Mode per handler or project: `Off`, `Observe` (the
+  default: record it) or `Enforce`: refuse the enqueue with the new status 422 and the
+  problems, once a schema is learned, pinned or imported. A bulk enqueue with one bad row
+  enqueues nothing.
+- Pin, unpin, edit, and export or import a schema as JSON Schema (draft 2020-12), so a
+  schema can be enforced from the first job: `/schemas` in the API, `z-strawberries schema
+  show|history|pin|unpin|mode|export|import|edit`, and a Schemas page in the dashboard with
+  fields, types, presence, stage, drift and the version history.
+- The `SchemaDrift` alert rule: "Payload for send_email changed: field `to` missing in 37%
+  of the last 200 jobs since 10:42 UTC", resolved when the drift is gone.
+- Permissions: reading schemas needs viewer; pin, edit, import and the mode need operator.
+  Changes are in the audit log.
+- Replays, circuit breakers and schemas together: a replay (also its live calls) never
+  counts for a circuit and is never held by one; a recorded non-2xx answer replays with
+  its status. Promoting a replay checks the payload against the handler's schema like an
+  enqueue (422 in mode `Enforce`); neither a replay nor a promote is learned from.
+
+### Changed
+- Cluster protocol version 8: circuit settings and forced states (`CircuitChanged`) in
+  project logs and the `CircuitOpen` alert kind, written only once every node runs 0.13.0.
+- The built-in HTTP client fails a non-2xx answer with `HttpStatusError` (same message as
+  before), so the circuit breakers see the status.
+- Cluster protocol version 9: the new `CallRecorded` log entry. Calls are recorded only
+  once every node runs a version that knows it.
+- `AppDb` is now a trait (`JdbcAppDb` is the JDBC one), so handlers' database calls can be
+  recorded and answered by a replay.
+- Cluster protocol version 10: schema settings, pins and versions are kept in the project's
+  log (a new `SchemaChanged` entry), and `SchemaDrift` is a new alert kind. They are written,
+  and `SchemaDrift` rules accepted, once every node runs this version; until then schemas
+  are learned and checked in memory only and changes answer 409.
+
 ## [0.12.0] - 2026-12-16
 
 ### Added

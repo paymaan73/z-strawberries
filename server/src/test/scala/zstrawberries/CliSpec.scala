@@ -99,6 +99,38 @@ object CliSpec extends ZIOSpecDefault:
         listed._1 == 0
       )
     },
+    test("replay a job, with an edited payload from a file, show, list, promote and calls") {
+      val pay = JobHandler("pay", ctx =>
+        ctx.http("charge")(ctx.tools.http.post("http://pay", ctx.paramOr("amount", "1")))(_ =>
+          ZIO.unit) *> ZIO.when(ctx.paramOr("fail", "") == "yes")(ctx.fail("declined", "no")).unit)
+      for
+        engine <- TestKit.engine(Setup(List(queue("q")), List(pay), Nil))
+        port   <- Server.install(ApiRoutes.routes(engine))
+        url     = s"http://localhost:$port"
+        job    <- enqueue(engine, request("q", "pay", "amount" -> "5", "fail" -> "yes"))
+        _      <- waitForStatus(engine, job.id, JobStatus.Failed)
+        same   <- cli(url, "replay", job.id.take(8))
+        file   <- ZIO.attempt(java.nio.file.Files.createTempFile("zs-payload", ".json"))
+        _      <- ZIO.attempt(java.nio.file.Files.writeString(file, "{\"amount\": 6}"))
+        edited <- cli(url, "replay", job.id.take(8), "--payload", file.toString)
+        _      <- ZIO.attempt(java.nio.file.Files.writeString(file, "{\"amount\": \"5\"}"))
+        good   <- cli(url, "replay", job.id.take(8), "--payload", file.toString, "--json")
+        r      <- ZIO.fromEither(zio.json.DecoderOps(good._2).fromJson[Rehearsal])
+                    .mapError(RuntimeException(_))
+        shown  <- cli(url, "replay", "show", job.id.take(8), r.id)
+        listed <- cli(url, "replays", job.id.take(8))
+        calls  <- cli(url, "calls", job.id.take(8))
+        moved  <- cli(url, "replay", "promote", job.id.take(8), r.id)
+        done   <- waitForStatus(engine, job.id, JobStatus.Succeeded)
+        notes  <- Cli.console("replay x --payload f.json", url, None)
+      yield assertTrue(
+        same._1 == 0, same._2.contains("declined"), same._2.contains("recorded #1"),
+        edited._2.contains("BLOCKED"), edited._2.contains("edited: amount"),
+        edited._2.contains("recorded 5 (recorded #1)"),
+        r.status == RehearsalStatus.Succeeded, shown._2.contains("replay promote"),
+        listed._2.split("\n").length == 4, calls._2.contains("http POST http://pay"),
+        moved._1 == 0, done.payload == Map("amount" -> "5"), notes.exitCode == 2)
+    },
     test("the job view: '-' without progress, kept side effects, saved steps in number order") {
       val job = Job("j1", "q", "h", Map.empty, None, JobStatus.Interrupted, 1, 0, None, None, None, None, None, 1, 1,
         checkpoints = Map("step:row 10" -> "10", "step:row 2" -> "2", "step:row 1" -> "1"))
@@ -112,5 +144,56 @@ object CliSpec extends ZIOSpecDefault:
         text.indexOf("row 2 ") < text.indexOf("row 10"),
         zstrawberries.cli.View.published(PublishResponse("t", Nil)).contains("no subscribers")
       )
+    }
+    ,
+    test("circuits: list, force open, show, reset, remove own settings, and bad usage") {
+      for
+        engine <- TestKit.engine(setup)
+        port   <- Server.install(ApiRoutes.routes(engine))
+        url     = s"http://localhost:$port"
+        empty  <- cli(url, "circuits")
+        opened <- cli(url, "circuit", "open", "api.stripe.com")
+        listed <- cli(url, "circuits")
+        shown  <- cli(url, "circuit", "api.stripe.com")
+        reset  <- cli(url, "circuit", "reset", "api.stripe.com")
+        nohost <- cli(url, "circuit", "settings", "--host", "api.stripe.com", "--remove")
+        bad    <- cli(url, "circuit", "open")
+        json   <- cli(url, "circuits", "--json")
+      yield assertTrue(
+        empty._1 == 0, empty._2.contains("No circuits yet"),
+        opened._1 == 0, opened._2.contains("OPEN (forced)"),
+        listed._2.contains("api.stripe.com"), listed._2.contains("OPEN"),
+        shown._2.contains("settings (project defaults)"),
+        reset._1 == 0, reset._2.contains("closed since"),
+        nohost._1 == 1, nohost._2.contains("no settings of its own"),
+        bad._1 == 2, json._2.contains("\"defaults\""))
+    }
+    ,
+    test("schema: list, show, mode, export, import with --enforce, history") {
+      for
+        engine <- SchemaEngineSpec.learned()
+        port   <- Server.install(ApiRoutes.routes(engine) ++
+                    zstrawberries.schemas.SchemaRoutes.routes(engine))
+        url     = s"http://localhost:$port"
+        list   <- cli(url, "schema")
+        show   <- cli(url, "schema", "show", "send_email")
+        mode   <- cli(url, "schema", "mode", "send_email", "enforce")
+        wrong  <- cli(url, "schema", "mode", "send_email", "strict")
+        out    <- cli(url, "schema", "export", "send_email")
+        file   <- ZIO.attempt(java.nio.file.Files.createTempFile("zs-schema", ".json"))
+        _      <- ZIO.attempt(java.nio.file.Files.writeString(file,
+                    """{"type":"object","required":["to"],""" +
+                      """"properties":{"to":{"type":"string"}}}"""))
+        in     <- cli(url, "schema", "import", "send_email", file.toString, "--enforce")
+        hist   <- cli(url, "schema", "history", "send_email")
+        view   <- engine.schemas.view("send_email")
+      yield assertTrue(
+        list._1 == 0, list._2.contains("send_email"), list._2.contains("v1"),
+        show._1 == 0, show._2.contains("count"), show._2.contains("Learned"),
+        mode._1 == 0, mode._2.contains("Enforce"), wrong._1 == 2,
+        out._1 == 0, out._2.contains("2020-12"),
+        in._1 == 0, in._2.contains("imported as version 2"), in._2.contains("mode Enforce"),
+        hist._2.contains("v2"), hist._2.contains("- count"),
+        view.enforcing, view.pinned)
     }
   ).provide(Server.defaultWith(_.onAnyOpenPort), Client.default, Scope.default) @@ TestKit.aspects

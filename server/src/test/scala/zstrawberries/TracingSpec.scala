@@ -78,6 +78,29 @@ object TracingSpec extends ZIOSpecDefault:
     )
 
   def spec = suite("tracing")(
+    test("a replay is its own span, tagged zs.replay, as are its side effects") {
+      val (telemetry, exporter) = tracing
+      val pay = JobHandler("charge", ctx =>
+        ctx.http("charge card")(ctx.tools.http.post("http://pay", "1"))(_ => ZIO.unit).unit)
+      for
+        e     <- engine(Setup(List(TestKit.queue("payments")), List(pay), Nil), telemetry)
+        job   <- e.jobs.enqueue(TestKit.request("payments", "charge"))
+                   .mapError(err => RuntimeException(err.message))
+        _     <- TestKit.waitForStatus(e, job.id, JobStatus.Succeeded)
+        _     <- ZIO.succeed(exporter.reset())
+        r     <- e.rehearsals.run(job.id, RehearsalRequest(), "t")
+                   .mapError(err => RuntimeException(err.message))
+        all    = spans(exporter)
+        replay = named(all, "replay charge")
+        http   = named(all, "http charge card")
+        flag   = AttributeKey.booleanKey("zs.replay")
+      yield assertTrue(
+        r.status == RehearsalStatus.Succeeded,
+        replay.getAttributes.get(flag) == true, attr(replay, "zs.job.id") == job.id,
+        http.getAttributes.get(flag) == true,
+        http.getParentSpanId == replay.getSpanId,
+        !all.exists(_.getName.startsWith("job ")))
+    },
     test("a job joins the caller's trace: enqueue, job, wait, attempts, side effects and steps") {
       val (telemetry, exporter) = tracing
       for
