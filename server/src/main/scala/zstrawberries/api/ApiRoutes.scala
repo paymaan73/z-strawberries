@@ -79,7 +79,7 @@ object ApiRoutes:
       Endpoints.race.implement(req => engine.races.start(req)),
       Endpoints.flow.implement(req => engine.flows.start(req))
     ) ++ circuits(engine) ++ replays(engine) ++ errors(engine) ++
-      WorkerRoutes.routes(engine)
+      WorkerRoutes.routes(engine) ++ FileRoutes.rejects(engine)
 
   /** Error groups (docs/errors.md) and webhook signing secrets (docs/rails.md). */
   def errors(engine: Engine): Routes[Any, Response] =
