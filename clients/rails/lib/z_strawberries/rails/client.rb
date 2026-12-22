@@ -95,6 +95,11 @@ module ZStrawberries
         request(:post, "/jobs/#{escape(id)}/fail", failure.merge("leaseToken" => lease_token))
       end
 
+      # Hands a leased job back to its queue without counting an attempt (server 0.15+).
+      def release(id, lease_token:)
+        request(:post, "/jobs/#{escape(id)}/release", { leaseToken: lease_token })
+      end
+
       def request(method, path, body = nil, idempotent: method == :get, project_header: true)
         req = build_request(method, path, body, project_header: project_header)
         attempts = 0

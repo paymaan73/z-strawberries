@@ -167,8 +167,9 @@ reports `complete` or `fail` with the same failure body as push mode.
   `ZStrawberries::Rails::LeaseLost` and reports nothing: the server has given the job to
   another attempt.
 - **TERM or INT**: no new leases. Running jobs get `--shutdown-timeout` seconds to end;
-  jobs still running then are reported failed with `retry: true` (so the queue's retry
-  policy runs them again) and interrupted with `ZStrawberries::Rails::WorkerShutdown`. A
+  jobs still running then are released (`POST /jobs/{id}/release`: back in the queue, no
+  attempt counted; a server older than 0.15 gets a failure with `retry: true` instead) and
+  interrupted with `ZStrawberries::Rails::WorkerShutdown`. A
   long poll in flight is let finish, and jobs it brings are handed back unstarted. A
   second TERM or INT stops at once. Set your process manager's kill timeout above
   `shutdown-timeout + wait-seconds` (the defaults need 45 s; Heroku allows 30, so use

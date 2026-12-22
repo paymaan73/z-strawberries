@@ -9,8 +9,9 @@ module ZStrawberries
     # heartbeats and reports complete or fail.
     #
     # Stop (TERM, INT, #stop): no new leases; running jobs get `shutdown_timeout` seconds to
-    # end. Jobs still running then are released (reported failed with retry: true, so the
-    # server's retry policy runs them again) and interrupted with WorkerShutdown. A long poll
+    # end. Jobs still running then are released (handed back to their queue with
+    # POST /jobs/{id}/release, which does not count an attempt; on a server without it they
+    # are reported failed with retry: true) and interrupted with WorkerShutdown. A long poll
     # in flight is let finish (it ends within wait_seconds), and jobs it brings are released
     # unstarted, so no lease is left with a closed connection. A second TERM or INT
     # (#stop(now: true)) closes the poll and releases running jobs at once. A heartbeat
@@ -298,12 +299,24 @@ module ZStrawberries
         return unless interrupt(execution, WorkerShutdown, :released)
 
         logger.warn("[z-strawberries] job #{execution.id}: still running after #{@shutdown_timeout} s; released")
-        fail_job(execution, shutdown_failure("did not end within the shutdown timeout of #{name}"))
+        hand_back(execution, shutdown_failure("did not end within the shutdown timeout of #{name}"))
       end
 
       def release_unstarted(job)
         execution = Execution.new(job)
-        fail_job(execution, shutdown_failure("leased while #{name} shut down; not started"))
+        hand_back(execution, shutdown_failure("leased while #{name} shut down; not started"))
+      end
+
+      # Gives a job back without using an attempt. A server older than 0.15 has no release
+      # route (404): the job is then reported failed with retry: true instead.
+      def hand_back(execution, failure)
+        client.release(execution.id, lease_token: execution.lease_token)
+      rescue NotFound
+        fail_job(execution, failure)
+      rescue Conflict
+        logger.warn("[z-strawberries] job #{execution.id}: lease lost before it was released")
+      rescue HTTPError, ConnectionError => e
+        logger.error("[z-strawberries] job #{execution.id}: could not release it: #{e.message}")
       end
 
       def shutdown_failure(message)

@@ -143,12 +143,25 @@ class WorkerTest < ActiveSupport::TestCase
     worker.stop
     @threads.last.join(5)
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+    assert_equal [job["id"]], server.releases
+    assert_empty server.failures
+    assert_equal "Released", server.jobs[job["id"]]["status"]
+    assert_equal(["started"], JobLog.entries.map { |e| e[:phase] })
+  end
+
+  test "on a server without release a job still running at shutdown is failed for a retry" do
+    server.release_supported = false
+    worker = start_worker(shutdown_timeout: 0.3)
+    job = add_active_job(SlowJob.new(10))
+    wait_until(message: "start") { JobLog.entries.any? }
+
+    worker.stop
+    @threads.last.join(5)
     failure = server.failures.sole
     assert_equal job["id"], failure["id"]
     assert_equal "ZStrawberries::Rails::WorkerShutdown", failure["error_class"]
     assert_equal true, failure["retry"]
     assert_equal "RetryWaiting", server.jobs[job["id"]]["status"]
-    assert_equal(["started"], JobLog.entries.map { |e| e[:phase] })
   end
 
   test "stop(now: true) does not wait for a long poll" do
@@ -173,8 +186,8 @@ class WorkerTest < ActiveSupport::TestCase
     worker.stop(now: true)
     @threads.last.join(5)
     refute @threads.last.alive?
-    assert_equal([job["id"]], server.failures.map { |f| f["id"] })
-    assert_equal "ZStrawberries::Rails::WorkerShutdown", server.failures.sole["error_class"]
+    assert_equal [job["id"]], server.releases
+    assert_empty server.failures
   end
 
   test "a job leased by the poll in flight at stop is released unstarted" do
@@ -185,10 +198,8 @@ class WorkerTest < ActiveSupport::TestCase
 
     @threads.last.join(5)
     refute @threads.last.alive?
-    failure = server.failures.sole
-    assert_equal job["id"], failure["id"]
-    assert_equal true, failure["retry"]
-    assert_match(/not started/, failure["error"])
+    assert_equal [job["id"]], server.releases
+    assert_empty server.failures
     assert_empty JobLog.entries
   end
 

@@ -10,8 +10,8 @@ require "webrick"
 # stop and lease_lost, complete, fail). It also builds the signed webhook requests the
 # server sends in push mode.
 class FakeServer
-  attr_reader :requests, :jobs, :projects, :completions, :failures, :heartbeats, :url
-  attr_accessor :api_key
+  attr_reader :requests, :jobs, :projects, :completions, :failures, :heartbeats, :releases, :url
+  attr_accessor :release_supported, :api_key
 
   def initialize(api_key: "test-key")
     @api_key = api_key
@@ -36,6 +36,8 @@ class FakeServer
                                 "queues" => [{ "name" => "default", "partitions" => 2, "maxAttempts" => 5 }] } }
       @completions = []
       @failures = []
+      @releases = []
+      @release_supported = true
       @heartbeats = []
       @stop_requested = {}
       @lost = {}
@@ -107,6 +109,7 @@ class FakeServer
     in ["POST", "jobs", id, "heartbeat"] then heartbeat(id, data)
     in ["POST", "jobs", id, "complete"] then complete(id, data)
     in ["POST", "jobs", id, "fail"] then fail_job(id, data)
+    in ["POST", "jobs", id, "release"] then release(id, data)
     in ["GET", "projects", name] then project(name)
     in ["PUT", "projects", name] then update_project(name, data)
     else [404, { "message" => "no route #{method} #{path}" }]
@@ -248,6 +251,19 @@ class FakeServer
       @failures << data.merge("id" => id)
       @changed.broadcast
       [200, @jobs[id]]
+    end
+  end
+
+  # Hands the job back: Enqueued again, the attempt not counted.
+  def release(id, data)
+    synchronize do
+      return [404, { "message" => "no route" }] unless @release_supported
+      return [409, { "error" => "lease_lost" }] unless leased?(id, data["leaseToken"])
+
+      @jobs[id]["status"] = "Released"
+      @releases << id
+      @changed.broadcast
+      [200, { "ok" => true, "stopped" => false }]
     end
   end
 

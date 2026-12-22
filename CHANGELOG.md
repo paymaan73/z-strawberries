@@ -93,6 +93,7 @@ All notable changes to this project are documented here. The format follows
   as recurring jobs with the key `schedule:<name>`, rescheduled or replaced when they
   change, dry run and prune), `z_strawberries:sidekiq:migrate` (copies the jobs waiting in
   Sidekiq's queues, scheduled and retry sets) and `z_strawberries:check`.
+
 ### Changed
 - Cluster protocol version 11: failures, error group statuses and webhook secrets are
   replicated (`AttemptFailed`, `FailureKept`, `ErrorChanged`, `WebhookChanged`). Until
