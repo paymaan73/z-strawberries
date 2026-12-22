@@ -262,7 +262,10 @@ object StreamImportSpec extends ZIOSpecDefault:
           .digest("a,b\n1,2\n".getBytes("UTF-8")).map(b => f"${b & 0xff}%02x").mkString,
         onDisk == "a,b\n1,2\n", listed.contains(info.id), other == "[]",
         big.status == Status.RequestEntityTooLarge, left == 2,
-        gone.status == Status.Ok, again.status == Status.NotFound, found.isEmpty)
+        gone.status == Status.Ok, again.status == Status.NotFound, found.isEmpty,
+        zstrawberries.security.Permissions.uncovered(routes, projectRoutes = true).isEmpty,
+        zstrawberries.security.Permissions.uncovered(FileRoutes.rejects(w.engine), projectRoutes = true)
+          .isEmpty)
     },
     test("bodies of other routes are read whole up to the limit; uploads stream past it") {
       val echo = Routes(
