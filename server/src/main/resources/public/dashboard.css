@@ -694,6 +694,9 @@ h1 .lang-badge { font-size: 13px; font-family: -apple-system, BlinkMacSystemFont
 
 /* Import jobs from a file */
 .import-page > section, .import-page > form, .import-page > div { margin-bottom: 18px; }
+.import-page > div > section, .import-page > div > form, .import-page > div > div { margin-bottom: 18px; }
+.stream-import h2 { margin: 0 0 10px; }
+.stream-import .actions { margin-top: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .enqueue-alt { margin: -6px 0 16px; }
 .import-overview h2, .import-form h2 { margin: 0 0 10px; }
 .import-overview h3 { margin: 18px 0 6px; }

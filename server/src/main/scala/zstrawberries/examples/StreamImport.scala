@@ -110,6 +110,8 @@ object StreamImport:
       saved   <- ctx.checkpoints
       start    = Done(long(saved, StreamImports.rowsDone), long(saved, StreamImports.chunksDone),
                    long(saved, StreamImports.rowsRejected), StreamImports.rejected(saved).toVector)
+      _       <- ZIO.foreachDiscard(size)(n => ZIO.when(!saved.contains(StreamImports.bytesTotal))(
+                   ctx.checkpoint(StreamImports.bytesTotal, n.toString)))
       reader  <- blocking(RowReader.open(in, s.format, s.header, s.delimiter))
       _       <- blocking(reader.columns)
       _       <- ZIO.when(start.rows > 0)(skip(ctx, reader, start.rows) *>
