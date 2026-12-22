@@ -15,6 +15,8 @@ A failed attempt is recorded when:
   attempts, `jobs` the distinct jobs);
 - a webhook answered non-2xx: its JSON failure body gives the class, the message, the
   backtrace, the service and `retry` ([rails.md](rails.md), "Failure answers");
+- a pull worker called `fail` (the same fields, [workers.md](workers.md)), or its lease
+  expired (error class `LeaseExpired`);
 - a job's handler is unknown, its runtime limit ended it, or it was killed.
 
 A job stopped or cancelled by hand is not a failure. Failed attempts of replays

@@ -162,17 +162,19 @@ final class Leases(
         }
     }
 
-  /** The worker reports a failed attempt: the job's retry rules decide what follows. */
+  /** The worker reports a failed attempt: it fails with the same AppError as a webhook's
+    * failure answer (AppFailure), so it is grouped, kept with its backtrace, honours
+    * `retry: false` and counts for the circuit of the service it names; the job's retry
+    * rules decide what follows. */
   def fail(jobId: String, req: FailRequest): IO[Problem, WorkerAck] =
-    val report = FailureReport.of(req.error_class, req.error, req.backtrace, req.retry,
-      req.service)
+    val failure = Leases.failureOf(req)
     release(jobId, req.leaseToken).flatMap {
-      case Some(l) => l.outcome.succeed(Outcome.Failed(report)).as(WorkerAck(ok = true))
+      case Some(l) => l.outcome.succeed(Outcome.Failed(failure)).as(WorkerAck(ok = true))
       case None =>
         stoppedLease(jobId, req.leaseToken).flatMap {
           case Some(e) =>
             recorder.note(jobId, EventKind.Log, s"pull worker ${e.worker} reported " +
-              s"${report.text.take(300)} after the job was stopped").as(WorkerAck(ok = true, stopped = true))
+              s"${failure.text(Leases.defaultClass).take(300)} after the job was stopped").as(WorkerAck(ok = true, stopped = true))
           case None => ZIO.fail(lost(jobId))
         }
     }
@@ -233,13 +235,17 @@ final class Leases(
                      JobMetrics.leased(labels, job.queue, on = false))
       _       <- result match
                    case Outcome.Completed(value) =>
-                     ZIO.foreachDiscard(value)(v => ctx.checkpoint("result", v.toJson))
-                   case Outcome.Failed(report) => ZIO.fail(ReportedFailure(report))
+                     ctx.ranOutside(None) *>
+                       ZIO.foreachDiscard(value)(v => ctx.checkpoint("result", v.toJson))
+                   case Outcome.Failed(failure) =>
+                     val error = AppError(failure)
+                     ctx.ranOutside(Some(error)) *> ZIO.fail(error)
                    case Outcome.Expired(worker, seconds) =>
+                     // Grouped like any failure, under the class LeaseExpired.
                      JobMetrics.leaseExpired(labels, job.queue) *>
-                       ZIO.fail(ReportedFailure(FailureReport(expiredClass,
-                         s"the lease of pull worker $worker expired: no heartbeat, complete " +
-                           s"or fail within $seconds s")))
+                       ZIO.fail(JobError(expiredClass,
+                         s"$expiredClass: the lease of pull worker $worker expired: no " +
+                           s"heartbeat, complete or fail within $seconds s"))
     yield ()
 
   // The lease ends when its time is up without a heartbeat; a heartbeat moves the time on.
@@ -298,6 +304,14 @@ object Leases:
   /** The error class of an attempt whose lease expired. */
   val expiredClass = "LeaseExpired"
 
+  /** The error class of a fail call that names none. */
+  val defaultClass = "RuntimeError"
+
+  /** What a fail call says, as the AppFailure a webhook's failure answer makes. */
+  def failureOf(req: FailRequest): AppFailure =
+    AppFailure.of(req.error_class.filter(_.trim.nonEmpty).orElse(Some(defaultClass)),
+      req.error, req.backtrace, req.service, req.retry.getOrElse(true))
+
   /** Limits of a lease call: the longest wait, and lease lengths and job counts. */
   val maxWaitSeconds  = 30L
   val maxLeaseSeconds = 3600L
@@ -323,7 +337,7 @@ object Leases:
 
   enum Outcome:
     case Completed(result: Option[Json])
-    case Failed(report: FailureReport)
+    case Failed(failure: AppFailure)
     case Expired(worker: String, seconds: Long)
 
   /** Why a worker call is refused: a bad request (400, 404) or a lost lease (409). */

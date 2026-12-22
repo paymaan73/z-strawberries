@@ -193,9 +193,11 @@ object PullWorkersSpec extends ZIOSpecDefault:
           _      <- fail(e, second, "ArgumentError", "bad amount", retry = false)
           done   <- waitForStatus(e, job.id, JobStatus.Failed)
           lines  <- timeline(e, job.id)
+          tries  <- e.store.failures(job.id)
         yield assertTrue(second.attempt == 2, done.attempts == 2,
           done.errorCode.contains("ArgumentError"), done.error.contains("ArgumentError: bad amount"),
-          lines.exists(l => l.contains("app/jobs/charge.rb:12") && l.contains("service urmcore")),
+          tries.exists(f => f.attempt == 1 && f.backtrace == List("app/jobs/charge.rb:12:in `perform'") &&
+            f.service.contains("urmcore")),
           lines.exists(_.contains("failed with Net::ReadTimeout: upstream slow")),
           !lines.exists(_.contains("ArgumentError: ArgumentError")))
       }

@@ -86,8 +86,17 @@ checkpoint `result`. The call answers once the job is `Succeeded`.
 error code that retry rules match (default `RuntimeError`). The queue's (or job's) retry
 policy decides what follows, as for an internal job. `retry: false` fails the job now,
 without further attempts (for errors the application knows are permanent); a follow-up job
-of a matching `Fail` or `Retry` rule is still enqueued. `backtrace` (at most 50 lines are
-kept) goes on the job's timeline. `service` names the upstream the failure belongs to.
+of a matching `Fail` or `Retry` rule is still enqueued. A fail call takes the same path as a
+webhook's failure answer ([rails.md](rails.md)): the failure is grouped by job kind (the
+payload's `job_class`, else the handler), error class and message on the Errors page
+([errors.md](errors.md)), and its `backtrace` (at most 50 lines of 500 characters) is kept
+with the attempt in the job's `failures` and shown on the job page. `service` names the
+upstream the failure belongs to: the failure counts for the circuit `service:<name>`
+([circuit-breaker.md](circuit-breaker.md#circuits-per-service)), as a server error, or as a
+client error (which does not count by default) with `retry: false`. Without `service` a
+job whose payload names one counts for that service, and so does each `complete` (as a
+success), so a half-open circuit can close again. An attempt whose lease expired fails with
+the error class `LeaseExpired` and is grouped like any failure.
 
 **Errors.** As in the rest of the API, `{"message": ...}` with 400, 401, 403 or 404; and
 `409 {"error":"lease_lost","message":...}` from heartbeat, complete and fail when the lease

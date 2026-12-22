@@ -252,27 +252,23 @@ final class Runner(
       val message   = Redact.text(Option(error.getMessage).getOrElse(error.toString))
       val rule      = RetryPolicy.ruleFor(job, c, error)
       val max       = RetryPolicy.maxAttempts(rule, c)
-      val reported  = error match
-        case r: ReportedFailure => Some(r.report)
-        case _                  => None
       val why       = s"attempt $n of $max failed with ${Runner.withCode(errorCode, message)}" +
                         rule.fold("")(r => s" (rule: ${RetryPolicy.describe(r)})")
-      // The app said the failure is permanent (a webhook's failure answer or a worker's
-      // report with retry false): no further attempt. A matching rule's follow-up job is
+      // The app said the failure is permanent (retry: false in a webhook's failure answer or
+      // a pull worker's fail call): no further attempt. A matching rule's follow-up job is
       // still enqueued (not a fix job: nothing is retried).
-      val permanent = RetryPolicy.permanent(error) || reported.exists(!_.retry)
+      val permanent = RetryPolicy.permanent(error)
       val decision  =
         if permanent then
           RetryPolicy.Decision.GiveUp(rule.filter(_.action != OnError.FixThenRetry).flatMap(_.followUp))
         else RetryPolicy.decide(rule, c, n)
       code.set(Some(errorCode)) *>
         errors.attemptFailed(job, n, error) *>
-        ZIO.foreachDiscard(reported)(r => FailureReport.observe(job, n, r, recorder)) *>
         ZIO.when(error.isInstanceOf[JobTimedOut])(
           recorder.event(job.id, EventKind.TimedOut, message) *>
             ctx.callTimedOut(c.timeoutSeconds)) *>
         ZIO.when(permanent)(recorder.event(job.id, EventKind.Log,
-          s"attempt $n failed with $errorCode and the app answered retry: false; no further " +
+          s"attempt $n failed with $errorCode and the app said retry: false; no further " +
             "attempt")) *> {
           decision match
             case RetryPolicy.Decision.RetryAfter(wait) =>

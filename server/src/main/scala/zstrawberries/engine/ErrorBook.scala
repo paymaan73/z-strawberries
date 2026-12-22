@@ -177,7 +177,10 @@ object ErrorGrouping:
     error match
       case a: AppError => (a.errorClass, a.bareMessage)
       case other =>
-        (RetryPolicy.codeOf(other), Option(other.getMessage).getOrElse(other.toString))
+        val code    = RetryPolicy.codeOf(other)
+        val message = Option(other.getMessage).getOrElse(other.toString)
+        // "LeaseExpired: the lease ...": the class is not part of the message.
+        (code, if message.startsWith(s"$code: ") then message.drop(code.length + 2) else message)
 
   /** A failed attempt as it is stored and grouped. */
   def failure(job: Job, project: String, attempt: Int, at: Long, errorClass: String,

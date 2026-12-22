@@ -54,6 +54,10 @@ object HostNames:
   private def kindOf(e: Throwable): Option[FailureKind] =
     val cls = e.getClass.getName
     e match
+      // What an app said without an HTTP status (a pull worker's fail call): a permanent
+      // failure (retry: false) is the caller's, like a 4xx; any other is the service's.
+      case a: AppError if a.getCause == null =>
+        Some(if a.failure.retry then FailureKind.ServerError else FailureKind.ClientError)
       case h: HttpStatusError =>
         Some(
           if h.status == 429 then FailureKind.TooManyRequests

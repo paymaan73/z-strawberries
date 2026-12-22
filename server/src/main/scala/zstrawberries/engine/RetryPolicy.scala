@@ -19,7 +19,6 @@ object RetryPolicy:
   def codeOf(error: Throwable): String =
     error match
       case e: JobError        => e.code
-      case r: ReportedFailure => r.report.errorClass
       case _: JobTimedOut     => "timeout"
       case other              => other.getClass.getSimpleName
 

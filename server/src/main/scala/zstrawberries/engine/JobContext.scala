@@ -108,6 +108,13 @@ final class JobContext(
       else ZIO.succeed(Nil)
     own.map(list => if list.nonEmpty then list else tools.webhookSecret.toList)
 
+  /** The attempt ran outside the server (a pull worker, docs/workers.md) and ended: `failure`
+    * None when it worked. It counts like one call for the circuit of the service the failure
+    * names, else of the service the job's payload names, as a webhook's answer would. */
+  def ranOutside(failure: Option[AppError]): UIO[Unit] =
+    val key = failure.flatMap(JobContext.serviceOf).orElse(JobContext.circuitOf(job, ""))
+    ZIO.foreachDiscard(key.zip(circuits))((k, c) => c.record(job.id, k, failure))
+
   /** Says the job is alive without writing a timeline line: a long step that writes nothing
     * calls it now and then, so the job is not marked stuck (see stuckAfterSeconds). */
   def heartbeat: UIO[Unit] = recorder.heartbeat(job.id)

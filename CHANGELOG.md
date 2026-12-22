@@ -48,9 +48,11 @@ All notable changes to this project are documented here. The format follows
   limit apply, and it is on the Busy page with its worker. A lease that is not renewed in
   time fails the attempt with `LeaseExpired`; a stop, interrupt, kill or timeout answers the
   worker's next heartbeat with `stop: true`; a lease that is no longer the caller's answers
-  `409 {"error":"lease_lost"}`. `fail` with `retry: false` fails the job without further
-  attempts; the error class is the error code retry rules match, and the job's error reads
-  `ErrorClass: message`. A job of an external queue may name any handler (the worker's job
+  `409 {"error":"lease_lost"}`. `fail` takes the same path as a webhook's failure answer:
+  it is grouped on the Errors page, its backtrace is kept with the attempt (job page),
+  `retry: false` fails the job without further attempts, `service` counts for the circuit
+  `service:<name>`, the error class is the error code retry rules match, and the job's
+  error reads `ErrorClass: message`. An expired lease is grouped as `LeaseExpired`. A job of an external queue may name any handler (the worker's job
   class).
 - `GET /workers`, `z-strawberries workers` and a Pull workers card on the dashboard's
   Workers page: the workers that called lately, their queues, whether they wait in a lease

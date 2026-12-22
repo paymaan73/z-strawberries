@@ -44,7 +44,8 @@ therefore be keyed by a service name instead of a host, written `service:<name>`
   `service:crm` instead of the URL's host;
 - a failure that names a service counts for that service instead: a webhook answer with
   `"service":"crm"` in its JSON body or an `X-ZS-Service: crm` header ([rails.md](rails.md)),
-  or an `AppError` with a `service` from a handler;
+  an `AppError` with a `service` from a handler, or a pull worker's `fail` call with a
+  `service` ([workers.md](workers.md));
 - a queue can list services in `hosts` (`"hosts":["service:crm"]`).
 
 Service circuits work like host circuits in every other way: the same settings, the same
