@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The dashboard is redesigned. The 18 links of the top bar, which overflowed and wrapped,
+  are a sidebar in groups (Monitor, Reliability, Operate, Assistant, Admin) with icons,
+  the project picker, New job, API docs and the live state; it folds to its icons and is a
+  drawer behind a menu button on narrow screens. One design system (color, spacing, type,
+  focus rings, a dark scheme that follows the system, reduced motion) replaces the E Ink
+  stylesheet on every page.
+- The Overview page: number tiles with a sparkline and the change while the page is open,
+  each opening its jobs; a Needs attention list (firing alerts, open circuits, a nearly
+  full disk or heap, failed and stuck jobs, payload drift, paused queues with Resume,
+  queues that can not keep up); one sortable queue table with load bars next to the
+  workers' capacity and a short server card; resource charts of one height with a scale,
+  a time axis and a value per reading; recent jobs with an empty state. It fits from 390
+  px to wide screens without scrolling sideways.
+
 ## [0.13.0] - 2026-12-22
 
 ### Added
