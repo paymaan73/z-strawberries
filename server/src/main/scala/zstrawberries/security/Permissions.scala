@@ -128,7 +128,9 @@ object Permissions:
 
   /** Routes of one project, matched against the path inside the project. */
   val project: List[Rule] = List(
-    r("POST /jobs", O, Project, "jobs.enqueue"),
+    // A pull worker's job often enqueues follow-ups (ActiveJob perform_later inside a job):
+    // the worker role may enqueue in its project too (docs/security.md).
+    r("POST /jobs", O, Project, "jobs.enqueue", also = Some(W)),
     r("GET /jobs", V, Project, "jobs.list"),
     r("POST /jobs/bulk", O, Project, "jobs.enqueue-bulk"),
     r("POST /jobs/retry", O, Project, "jobs.retry-many"),
@@ -232,12 +234,13 @@ object Permissions:
     r("POST /console", A, Project, "console.run"),
     // Pull workers (docs/workers.md): the worker role (and operators and admins) lease and
     // run the jobs of external queues. A lease call waits up to 30 s and runs all the time,
-    // and complete and fail come once per job, like a job the server runs itself: none of
+    // and complete, fail and release come once per job, like a job the server runs itself: none of
     // them is audited. The job's own timeline records every lease, report and expiry.
     r("POST /workers/lease", W, Project, "workers.lease", Some(false)),
     r("POST /jobs/{id}/heartbeat", W, Project, "jobs.heartbeat", Some(false)),
     r("POST /jobs/{id}/complete", W, Project, "jobs.complete", Some(false)),
     r("POST /jobs/{id}/fail", W, Project, "jobs.fail", Some(false)),
+    r("POST /jobs/{id}/release", W, Project, "jobs.release", Some(false)),
     r("GET /workers", V, Project, "workers.list", also = Some(W))
   )
 

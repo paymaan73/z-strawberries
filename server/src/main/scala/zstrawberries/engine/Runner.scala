@@ -17,6 +17,11 @@ final class JobTimedOut(seconds: Long) extends Exception(s"timed out after $seco
 final class CircuitHeld(val hosts: Set[String])
     extends Exception(s"held: the circuit for ${hosts.toList.sorted.mkString(", ")} is open")
 
+/** A pull worker handed its leased job back (POST /jobs/{id}/release, docs/workers.md): the
+  * attempt does not count and the job goes back to its queue. */
+final class LeaseReleased(val worker: String)
+    extends Exception(s"handed back by pull worker $worker")
+
 final class Runner(
     store: JobStore,
     recorder: Recorder,
@@ -120,6 +125,9 @@ final class Runner(
                         case Some(hosts) =>
                           held(started, hosts, n, config)
                             .ensuring(running.remove(job.id) *> finished.succeed(()))
+                        case None if releasedBy(exit, chosen).isDefined =>
+                          handedBack(started, n, releasedBy(exit, chosen).getOrElse(""))
+                            .ensuring(running.remove(job.id) *> finished.succeed(()))
                         case None =>
                           ended(started, exit, chosen, when, limit, ctx, code, n, end - start)
                             .ensuring(running.remove(job.id) *> finished.succeed(()))
@@ -129,6 +137,25 @@ final class Runner(
   private def heldBy(exit: Exit[Throwable, Unit], chosen: Option[StopMode]): Option[Set[String]] =
     if chosen.isDefined then None
     else exit.causeOption.flatMap(_.failureOption).collect { case h: CircuitHeld => h.hosts }
+
+  // A pull worker handed the job back and no stop was asked for: the worker's name.
+  private def releasedBy(exit: Exit[Throwable, Unit], chosen: Option[StopMode]): Option[String] =
+    if chosen.isDefined then None
+    else exit.causeOption.flatMap(_.failureOption).collect { case r: LeaseReleased => r.worker }
+
+  // Back to Enqueued with the attempts before the released one; the caller (QueueManager)
+  // puts it back in its queue once its lane is free.
+  private def handedBack(job: Job, tries: Int, worker: String) =
+    for
+      _      <- JobMetrics.jobHeld(tools.labels, job.queue)
+      _      <- ResourceUse.finish(job.id)
+      now    <- Time.now
+      latest <- store.get(job.id).map(_.getOrElse(job))
+      _      <- store.update(latest.copy(status = Enqueued, attempts = tries, updatedAt = now))
+      _      <- recorder.event(job.id, EventKind.Log, s"pull worker $worker handed the job back " +
+                  "before it finished: back in its queue, the attempt does not count")
+      _      <- ZIO.fail(Runner.handedBack(job.id))
+    yield ()
 
   // Back to Enqueued with its attempts as they were, held by the circuits until they let it
   // through (docs/circuit-breaker.md). Its saved steps stay; the next run goes on counting.
@@ -243,6 +270,9 @@ final class Runner(
                   case Exit.Success(_) => ZIO.unit
                   case Exit.Failure(cause) =>
                     cause.failureOption match
+                      // Handed back by its pull worker: not a failure, and not counted.
+                      case Some(r: LeaseReleased) if !cause.isInterrupted =>
+                        tries.set(n - 1) *> ZIO.fail(r)
                       case Some(error) if !cause.isInterrupted => afterFailure(error, n)
                       case _                                   => ZIO.failCause(cause)
       yield ()
@@ -357,6 +387,9 @@ final class Runner(
     case _           => EventKind.Failed
 
 object Runner:
+  /** What `run` fails with when a pull worker handed the job back (it is Enqueued again). */
+  def handedBack(jobId: String): String = s"$jobId was handed back to its queue"
+
   /** The error code of a job that ran longer than its total runtime limit. */
   val limitCode = "runtime_limit"
 

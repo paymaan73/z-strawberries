@@ -58,7 +58,7 @@ The Ruby client also speaks the pull worker protocol ([workers.md](workers.md)):
 `lease(worker:, queues:, max:, lease_seconds:, wait_seconds:)` returns the leased jobs,
 `heartbeat(id, token, progress:)`, `complete(id, token, result:)` and
 `fail_job(id, token, error_class:, error:, backtrace:, retryable:, service:)` report on one,
-and `workers` lists the pull workers. A lost lease raises `LeaseLost` (a `Conflict`).
+`release(id, token)` hands one back on shutdown, and `workers` lists the pull workers. A lost lease raises `LeaseLost` (a `Conflict`).
 
 ```python
 try:

@@ -55,6 +55,7 @@ admin) when access control is on.
 | POST | `/jobs/{id}/heartbeat` | `{"leaseToken":"...","leaseSeconds":60,"progress":42}` | `{"ok":true,"stop":false,"leaseExpiresAt":1797930208443}` |
 | POST | `/jobs/{id}/complete` | `{"leaseToken":"...","result":{...}}` | `{"ok":true,"stopped":false}` |
 | POST | `/jobs/{id}/fail` | `{"leaseToken":"...","error_class":"RuntimeError","error":"boom","backtrace":["..."],"retry":true,"service":"urmcore"}` | `{"ok":true,"stopped":false}` |
+| POST | `/jobs/{id}/release` | `{"leaseToken":"..."}` | `{"ok":true,"stopped":false}` |
 | GET | `/workers` | | `[{"name","queues","firstSeenAt","lastSeenAt","polling","jobs":[...]}]` |
 
 A leased job:
@@ -70,7 +71,13 @@ choice). `queues` are checked in the order given: all leasable jobs of the first
 the next. `max` is 1 to 100 (default 1), `leaseSeconds` 1 to 3600 (default 60),
 `waitSeconds` 0 to 30 (default 20; more is taken as 30). The call answers as soon as at
 least one job is leased, with up to `max` jobs, or after `waitSeconds` with `{"jobs":[]}`.
-A queue that is not external is `400`, an unknown queue `404`.
+A queue that is not external is `400`, an unknown queue `404`. When the worker closes the
+connection before the answer is sent (it is shutting down, or its HTTP client gave up
+first), the server stops the call and hands the jobs it had leased back to their queues at
+once, as `release` does, so they do not wait for their leases to expire. Through a node
+that forwards the call to the project's leader this works as far as that node passes the
+closed connection on; a job whose answer was already sent and lost is leased again after
+its lease expires. Give the HTTP client a read timeout above `waitSeconds`.
 
 **Heartbeat.** Extends the lease to now plus `leaseSeconds` (default: the lease's own length),
 records `progress` (0 to 100) on the job, and counts as activity for
@@ -98,8 +105,15 @@ job whose payload names one counts for that service, and so does each `complete`
 success), so a half-open circuit can close again. An attempt whose lease expired fails with
 the error class `LeaseExpired` and is grouped like any failure.
 
+**Release.** The worker hands the job back without finishing it, for example when it shuts
+down: the attempt does not count (the job's `attempts` go back to what they were before
+this lease), the job is `Enqueued` again in its queue and the next lease call gets it,
+from the start (its saved checkpoints stay). The job's timeline says it was handed back.
+After a stop the call answers `stopped: true` and changes nothing. A worker that dies
+without calling it is covered by the lease expiry instead (that attempt counts).
+
 **Errors.** As in the rest of the API, `{"message": ...}` with 400, 401, 403 or 404; and
-`409 {"error":"lease_lost","message":...}` from heartbeat, complete and fail when the lease
+`409 {"error":"lease_lost","message":...}` from heartbeat, complete, fail and release when the lease
 is no longer the caller's: it expired, the token is wrong, the job's project has a new
 leader, or (for `complete`) the job was stopped meanwhile. On `lease_lost` the worker stops
 working on the job and reports nothing more; the server has already decided what happens to
@@ -163,15 +177,18 @@ done
 
 A real worker runs several jobs at once (`max` above 1, a thread or process per job), keeps
 one heartbeat loop for all the jobs it holds, aborts a job when its heartbeat answers
-`stop: true` or `409`, and on shutdown stops leasing, finishes (or fails) what it holds, then
-exits. The Ruby client has `lease`, `heartbeat`, `complete`, `fail_job` and `workers`
+`stop: true` or `409`, and on shutdown stops leasing, finishes what it can and releases
+(`POST /jobs/{id}/release`) what it holds, then exits. The Ruby client has `lease`,
+`heartbeat`, `complete`, `fail_job`, `release` and `workers`
 ([clients.md](clients.md)).
 
 ## Access
 
 The `worker` role allows exactly the calls above in its project (or in every project, for an
-organization grant): lease, heartbeat, complete, fail and `GET /workers`. It reads no job,
-queue or setting and changes nothing else. Operators and admins may make these calls too;
+organization grant): lease, heartbeat, complete, fail, release and `GET /workers`, and
+enqueue (`POST /jobs`), because a job often enqueues follow-up jobs (ActiveJob's
+`perform_later` inside a job). It reads no other job, queue or setting and changes nothing
+else. Operators and admins may make these calls too;
 viewers may only read `GET /workers`. A worker's API key:
 
 ```sh

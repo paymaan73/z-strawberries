@@ -41,7 +41,8 @@ object PermissionsSpec extends ZIOSpecDefault:
     "webhooks.secrets-list", "webhooks.secret-add", "webhooks.secret-remove")
 
   /** Pull workers (docs/workers.md): the worker role, which operators and admins cover. */
-  val workerActions = Set("workers.lease", "jobs.heartbeat", "jobs.complete", "jobs.fail")
+  val workerActions = Set("workers.lease", "jobs.heartbeat", "jobs.complete", "jobs.fail",
+    "jobs.release")
 
   val rules = Permissions.org ++ Permissions.project
 
@@ -173,9 +174,15 @@ object PermissionsSpec extends ZIOSpecDefault:
       val operator = principal(Grant(Operator, Some("shop")))
       val lease    = rules.find(_.need.action == "workers.lease").get
       val list     = rules.find(_.need.action == "workers.list").get
+      val enqueue  = rules.find(_.need.action == "jobs.enqueue").get
       val both     = principal(Grant(Viewer, Some("shop")), Grant(Worker, Some("shop")))
       assertTrue(
-        allowed == workerActions + "workers.list",
+        // Enqueue too: a job run by a pull worker often enqueues follow-ups.
+        allowed == workerActions + "workers.list" + "jobs.enqueue",
+        Access.allowed(worker, decision(enqueue, Some("shop"))),
+        !Access.allowed(worker, decision(enqueue, Some("default"))),
+        !Access.allowed(viewer, decision(enqueue, Some("shop"))),
+        enqueue.need.audit,
         !Access.allowed(worker, decision(lease, Some("default"))),
         !Access.allowed(viewer, decision(lease, Some("shop"))),
         Access.allowed(viewer, decision(list, Some("shop"))),

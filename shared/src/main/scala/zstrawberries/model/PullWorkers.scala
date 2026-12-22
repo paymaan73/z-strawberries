@@ -47,6 +47,10 @@ final case class HeartbeatResponse(ok: Boolean, stop: Boolean, leaseExpiresAt: L
 final case class CompleteRequest(leaseToken: String, result: Option[Json] = None)
     derives JsonCodec
 
+/** POST /jobs/{id}/release: the worker hands the job back without finishing it (it shuts
+  * down); the attempt does not count and the job goes back to its queue. */
+final case class ReleaseRequest(leaseToken: String) derives JsonCodec
+
 /** POST /jobs/{id}/fail: the same fields as a webhook's failure body. `retry` false fails the
   * job now, without further attempts; `service` names the upstream that failed. */
 final case class FailRequest(

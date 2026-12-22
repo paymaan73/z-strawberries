@@ -52,19 +52,23 @@ All notable changes to this project are documented here. The format follows
   it is grouped on the Errors page, its backtrace is kept with the attempt (job page),
   `retry: false` fails the job without further attempts, `service` counts for the circuit
   `service:<name>`, the error class is the error code retry rules match, and the job's
-  error reads `ErrorClass: message`. An expired lease is grouped as `LeaseExpired`. A job of an external queue may name any handler (the worker's job
-  class).
+  error reads `ErrorClass: message`. An expired lease is grouped as `LeaseExpired`.
+  `POST /jobs/{id}/release` hands a leased job back (a worker that shuts down): the attempt
+  does not count and the job is `Enqueued` in its queue again. A lease call whose
+  connection closes before it answers hands its jobs back the same way. A job of an
+  external queue may name any handler (the worker's job class, or `activejob`).
 - `GET /workers`, `z-strawberries workers` and a Pull workers card on the dashboard's
   Workers page: the workers that called lately, their queues, whether they wait in a lease
   call, and the jobs they hold. External queues are marked in the queue table and the
   command line's queue list.
-- The `worker` role: lease, heartbeat, complete and fail jobs and list the pull workers, in
-  its project (or every project), and nothing else. Operators and admins may do the same;
-  viewers may list the pull workers. These calls are not written to the audit log.
+- The `worker` role: lease, heartbeat, complete, fail and release jobs, list the pull
+  workers and enqueue jobs (a job often enqueues follow-ups), in its project (or every
+  project), and nothing else. Operators and admins may do the same; viewers may list the
+  pull workers. These calls, except enqueue, are not written to the audit log.
 - Metrics `zstrawberries_jobs_leased`, `zstrawberries_leases_total`,
   `zstrawberries_lease_expired_total` and `zstrawberries_pull_workers`.
-- The Ruby client: `lease`, `heartbeat`, `complete`, `fail_job` and `workers`, and the
-  `LeaseLost` error.
+- The Ruby client: `lease`, `heartbeat`, `complete`, `fail_job`, `release` and `workers`,
+  and the `LeaseLost` error.
 
 ### Changed
 - Cluster protocol version 11: failures, error group statuses and webhook secrets are

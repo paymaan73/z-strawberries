@@ -145,6 +145,13 @@ module ZStrawberries
                                  service: service }.compact)
     end
 
+    # Hands the job back without finishing it (on shutdown): the attempt does not count and
+    # the job goes back to its queue. Raises LeaseLost when the lease is no longer this
+    # worker's.
+    def release(id, token)
+      post("/jobs/#{id}/release", { leaseToken: token })
+    end
+
     def workers
       get("/workers")
     end

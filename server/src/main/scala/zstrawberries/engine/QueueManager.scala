@@ -354,14 +354,21 @@ final class QueueManager(
       _      <- ZIO.when(wait < 0)(bad("waitSeconds can not be negative"))
       now    <- Time.now
       until   = now + wait.min(Leases.maxWaitSeconds) * 1000
-      jobs   <- leases.polling(worker, names)(poll(names, worker, max, seconds * 1000, until))
+      // Jobs leased so far: when the call is interrupted before it answers (the worker closed
+      // its connection, zio-http interrupts the handler), they are handed back at once
+      // instead of waiting for their leases to expire.
+      handed <- Ref.make(List.empty[LeasedJob])
+      jobs   <- leases.polling(worker, names)(poll(names, worker, max, seconds * 1000, until,
+                  handed))
+                  .onInterrupt(handed.get.flatMap(ZIO.foreachDiscard(_)(j =>
+                    leases.release(j.id, ReleaseRequest(j.leaseToken)).ignore)))
     yield jobs
 
   // Rounds until a job is leased or the time is up. Between rounds the call waits for a job
   // to arrive (or a retry to wait), or briefly when jobs wait but may not start yet.
   private def poll(names: List[String], worker: String, max: Int, leaseMillis: Long,
-      until: Long): UIO[List[LeasedJob]] =
-    round(names, worker, max, leaseMillis).flatMap { (got, blocked) =>
+      until: Long, handed: Ref[List[LeasedJob]]): UIO[List[LeasedJob]] =
+    round(names, worker, max, leaseMillis, handed).flatMap { (got, blocked) =>
       if got.nonEmpty then ZIO.succeed(got)
       else
         Time.now.flatMap { now =>
@@ -370,7 +377,7 @@ final class QueueManager(
           else
             val pause = if blocked then ZIO.sleep(Duration.fromMillis(left))
                         else arrival(names).commit.timeout(Duration.fromMillis(left)).unit
-            pause *> poll(names, worker, max, leaseMillis, until)
+            pause *> poll(names, worker, max, leaseMillis, until, handed)
         }
     }
 
@@ -382,8 +389,8 @@ final class QueueManager(
   // One pass over the queues: retries that wait first, then new jobs, each queue until it
   // has none that may start or `max` are leased. `blocked`: jobs wait but may not start now
   // (the server is quiet, the queue is paused, the rate limit).
-  private def round(names: List[String], worker: String, max: Int, leaseMillis: Long)
-      : UIO[(List[LeasedJob], Boolean)] =
+  private def round(names: List[String], worker: String, max: Int, leaseMillis: Long,
+      handed: Ref[List[LeasedJob]]): UIO[(List[LeasedJob], Boolean)] =
     work.isQuiet.flatMap { quiet =>
       if quiet then ZIO.succeed((Nil, true))
       else
@@ -393,7 +400,11 @@ final class QueueManager(
             case Some(q) =>
               def more(acc: List[LeasedJob], stuck: Boolean): UIO[(List[LeasedJob], Boolean)] =
                 if acc.size >= max then ZIO.succeed((acc, stuck))
-                else next(q, worker, leaseMillis).flatMap {
+                // One job at a time is taken whole (or not at all), and noted when leased.
+                else next(q, worker, leaseMillis).tap {
+                  case Next.Leased(job) => handed.update(_ :+ job)
+                  case _                => ZIO.unit
+                }.uninterruptible.flatMap {
                   case Next.Leased(job) => more(acc :+ job, stuck)
                   case Next.Skipped     => more(acc, stuck)
                   case Next.Blocked     => ZIO.succeed((acc, true))
@@ -449,14 +460,26 @@ final class QueueManager(
               run    = runner.run(current, c, StopMode.Interrupt,
                          work.awake *> q.unpaused *> leases.awaitRetry(current, external),
                          Some(leases.handler(current, external)))
-                         .ignore.ensuring(done *> leases.unclaim(job.id))
+                         .ensuring(done *> leases.unclaim(job.id))
+                         .catchAll(e => ZIO.when(e == Runner.handedBack(job.id))(handBack(job.id)).unit)
               scope <- workerScope.get
-              _     <- scope.fold(run.forkDaemon)(run.forkIn(_))
+              // The lease call takes a job uninterruptibly (see `round`); its run is not.
+              _     <- scope.fold(run.interruptible.forkDaemon)(run.interruptible.forkIn(_))
               out   <- delivered(job.id, grant)
             yield out
         }
       case _ => done.as(Next.Skipped) // deleted or cancelled while it waited
     }
+
+  // A pull worker handed the job back (its lane is free again): to its queue for the next
+  // lease call, unless it was deleted or cancelled meanwhile.
+  private def handBack(jobId: String): UIO[Unit] =
+    store.get(jobId).flatMap {
+      case Some(j) if j.status == JobStatus.Enqueued =>
+        push(j).flatMap(in => ZIO.unless(in)(
+          markFailed(j, s"handed back by its pull worker, but queue ${j.queue} is full")))
+      case _ => ZIO.unit
+    }.unit
 
   // A retry that waited for a lease: its run goes on with this worker.
   private def leaseRetry(q: JobQueue, w: Leases.Waiter, worker: String, leaseMillis: Long)
@@ -471,7 +494,9 @@ final class QueueManager(
   // The attempt hands the job over at once; one that does not start (held by a circuit on
   // its retry, ended meanwhile) gives nothing.
   private def delivered(jobId: String, grant: LeaseGrant): UIO[Next] =
-    grant.deliver.await.timeout(10.seconds).flatMap {
+    // Both legs interruptible: this runs inside the uninterruptible step of `round`.
+    grant.deliver.await.interruptible.map(Some(_))
+      .race(ZIO.sleep(10.seconds).interruptible.as(None)).flatMap {
       case Some(Some(job)) => ZIO.succeed(Next.Leased(job))
       case Some(None)      => ZIO.succeed(Next.Skipped)
       case None            => leases.unclaim(jobId).as(Next.Skipped)

@@ -146,7 +146,7 @@ final class Leases(
 
   /** The worker finished the job: the attempt succeeds. Answers once the job is Succeeded. */
   def complete(jobId: String, req: CompleteRequest): IO[Problem, WorkerAck] =
-    release(jobId, req.leaseToken).flatMap {
+    take(jobId, req.leaseToken).flatMap {
       case Some(l) =>
         for
           // The run's end is awaited before the attempt is told, so it can not be missed.
@@ -168,7 +168,7 @@ final class Leases(
     * rules decide what follows. */
   def fail(jobId: String, req: FailRequest): IO[Problem, WorkerAck] =
     val failure = Leases.failureOf(req)
-    release(jobId, req.leaseToken).flatMap {
+    take(jobId, req.leaseToken).flatMap {
       case Some(l) => l.outcome.succeed(Outcome.Failed(failure)).as(WorkerAck(ok = true))
       case None =>
         stoppedLease(jobId, req.leaseToken).flatMap {
@@ -176,6 +176,18 @@ final class Leases(
             recorder.note(jobId, EventKind.Log, s"pull worker ${e.worker} reported " +
               s"${failure.text(Leases.defaultClass).take(300)} after the job was stopped").as(WorkerAck(ok = true, stopped = true))
           case None => ZIO.fail(lost(jobId))
+        }
+    }
+
+  /** The worker hands the job back without finishing it (it shuts down): the attempt does not
+    * count and the job goes back to its queue for the next lease call. */
+  def release(jobId: String, req: ReleaseRequest): IO[Problem, WorkerAck] =
+    take(jobId, req.leaseToken).flatMap {
+      case Some(l) => l.outcome.succeed(Outcome.Released(l.worker)).as(WorkerAck(ok = true))
+      case None =>
+        stoppedLease(jobId, req.leaseToken).flatMap {
+          case Some(_) => ZIO.succeed(WorkerAck(ok = true, stopped = true))
+          case None    => ZIO.fail(lost(jobId))
         }
     }
 
@@ -231,7 +243,7 @@ final class Leases(
                    grant.timeoutSeconds)))
       result  <- outcome.await.race(expiry(job.id, token))
                    .onInterrupt(stop(job.id, token))
-                   .ensuring(release(job.id, token).unit *>
+                   .ensuring(take(job.id, token).unit *>
                      JobMetrics.leased(labels, job.queue, on = false))
       _       <- result match
                    case Outcome.Completed(value) =>
@@ -240,6 +252,7 @@ final class Leases(
                    case Outcome.Failed(failure) =>
                      val error = AppError(failure)
                      ctx.ranOutside(Some(error)) *> ZIO.fail(error)
+                   case Outcome.Released(worker) => ZIO.fail(LeaseReleased(worker))
                    case Outcome.Expired(worker, seconds) =>
                      // Grouped like any failure, under the class LeaseExpired.
                      JobMetrics.leaseExpired(labels, job.queue) *>
@@ -257,7 +270,7 @@ final class Leases(
           if now < l.expiresAt then
             ZIO.sleep(Duration.fromMillis((l.expiresAt - now).min(1000L))) *> expiry(jobId, token)
           else
-            release(jobId, token).flatMap {
+            take(jobId, token).flatMap {
               case Some(_) => ZIO.succeed(Outcome.Expired(l.worker, l.leaseMillis / 1000))
               case None    => ZIO.never
             }
@@ -269,15 +282,15 @@ final class Leases(
   private def stop(jobId: String, token: String): UIO[Unit] =
     for
       now  <- Time.now
-      gone <- release(jobId, token)
+      gone <- take(jobId, token)
       _    <- ZIO.foreachDiscard(gone)(l => ended.update(m =>
                 m.filter((_, e) => e.until > now)
                   .updated(token, Ended(jobId, l.worker, now + l.leaseMillis.max(60000L)))))
     yield ()
 
-  // Takes the lease out if it is still this token's: exactly one of complete, fail, expiry
-  // and stop gets it.
-  private def release(jobId: String, token: String): UIO[Option[Lease]] =
+  // Takes the lease out if it is still this token's: exactly one of complete, fail, release,
+  // expiry and stop gets it.
+  private def take(jobId: String, token: String): UIO[Option[Lease]] =
     active.modify(m => m.get(jobId).filter(_.token == token) match
       case Some(l) => (Some(l), m - jobId)
       case None    => (None, m))
@@ -338,6 +351,7 @@ object Leases:
   enum Outcome:
     case Completed(result: Option[Json])
     case Failed(failure: AppFailure)
+    case Released(worker: String)
     case Expired(worker: String, seconds: Long)
 
   /** Why a worker call is refused: a bad request (400, 404) or a lost lease (409). */

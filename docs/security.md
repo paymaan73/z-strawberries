@@ -35,7 +35,7 @@ server itself.
 | viewer | read everything it can see: jobs, queues, batches, topics, scripts, metrics, the cluster, `/events`, the assistant's status, alert rules, channels (secrets masked) and incidents, circuit breakers, payload schemas, a job's recorded calls and replays, error groups with their backtraces ([errors.md](errors.md)), the off-site backup status |
 | operator | what a viewer may, and run jobs: enqueue, bulk enqueue, retry, stop, interrupt, force kill, delete, reschedule and run now; pause and resume queues; publish to topics; races and flows; quiet and resume the server; drain and undrain cluster nodes; acknowledge alert incidents; force, reset and configure circuit breakers ([circuit-breaker.md](circuit-breaker.md)); pin, edit and import payload schemas and set their mode ([schemas.md](schemas.md)); back up now (`POST /backups`); replay jobs, also with live calls, and promote a replay ([replay.md](replay.md)); resolve, ignore, reopen and retry error groups; confirm the assistant's changes; MCP write tools |
 | admin | what an operator may, and manage: projects, script workers, topics and subscribers, migrations, backup download and restore, alert rules and channels (they hold webhook URLs, tokens and SMTP passwords; sending a test message too), webhook signing secrets ([rails.md](rails.md)), the console, the assistant's business context, API keys, SSO users, the audit settings and the audit log |
-| worker | only run the jobs of external queues as a pull worker ([workers.md](workers.md)): lease (`POST /workers/lease`), heartbeat, complete and fail (`POST /jobs/{id}/heartbeat`, `/complete`, `/fail`), and list the pull workers (`GET /workers`). It reads no job, queue or setting and changes nothing else. Operators and admins may do the same; viewers may only list the pull workers |
+| worker | run the jobs of external queues as a pull worker ([workers.md](workers.md)): lease (`POST /workers/lease`), heartbeat, complete, fail and release (`POST /jobs/{id}/heartbeat`, `/complete`, `/fail`, `/release`), list the pull workers (`GET /workers`), and enqueue jobs (`POST /jobs`, audited), since a job often enqueues follow-ups. It reads no other job, queue or setting and changes nothing else. Operators and admins may do the same; viewers may only list the pull workers |
 
 A grant is a role in the whole organization, or in one project (`operator:shop`). A
 principal can have several grants; in each project it has its highest one (the worker role
@@ -217,7 +217,7 @@ changes (`401`, `403`) are recorded too, as are SSO logins, failed logins and si
 Changes made from the Slack app are recorded by the app itself (see Roles). Key tokens,
 session cookies and request bodies are never recorded.
 
-A pull worker's lease, heartbeat, complete and fail are not recorded either: a lease call
+A pull worker's lease, heartbeat, complete, fail and release are not recorded either: a lease call
 runs every few seconds per worker, and each job's timeline records every lease, report and
 expiry already ([workers.md](workers.md#access)).
 

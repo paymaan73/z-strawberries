@@ -258,7 +258,7 @@ object ApiDocs:
       "full after they are created; see docs/rails.md."),
     tag("Workers", "Pull workers: programs outside the server (a Rails, Node, Python or PHP " +
       "app) that lease the jobs of external queues, report a heartbeat while they run one, " +
-      "and complete or fail it. A leased job is Running like any other; a lease that is not " +
+      "and complete, fail or release (hand back) it. A leased job is Running like any other; a lease that is not " +
       "renewed in time fails the attempt with LeaseExpired. Errors of these calls are " +
       "{\"message\": ...}, except 409, which is {\"error\": \"lease_lost\", \"message\": ...}. " +
       "See docs/workers.md."),
@@ -325,13 +325,23 @@ object ApiDocs:
         "401": {"$ref": "#/components/responses/Unauthorized"}}}},
     "/jobs/{id}/fail": {"post": {
       "tags": ["Workers"], "operationId": "failJob", "summary": "Report a leased job failed",
-      "description": "The attempt fails with the error \"error_class: error\"; the error class is the code retry rules match. retry false fails the job now, without further attempts. backtrace (at most 50 lines) goes on the job's timeline; service names the upstream that failed. After a stop the report is noted and answers stopped true.",
+      "description": "The attempt fails with the error \"error_class: error\" (default class RuntimeError); the error class is the code retry rules match. The same path as a webhook's failure answer: the failure is grouped (GET /errors), backtrace (at most 50 lines) is kept with the attempt (GET /jobs/{id} failures), retry false fails the job now, without further attempts, and service counts the failure for the circuit service:<name>. After a stop the report is noted and answers stopped true.",
       "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
       "requestBody": {"required": true, "content": {"application/json": {"schema": {
         "type": "object", "required": ["leaseToken"],
         "properties": {"leaseToken": {"type": "string"}, "error_class": {"type": "string"}, "error": {"type": "string"},
           "backtrace": {"type": "array", "items": {"type": "string"}}, "retry": {"type": "boolean"}, "service": {"type": "string"}}},
         "example": {"leaseToken": "6f1c...", "error_class": "RuntimeError", "error": "boom", "backtrace": ["app/jobs/x.rb:12:in `perform'"], "retry": true, "service": "urmcore"}}}},
+      "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkerAck"}}}},
+        "409": {"$ref": "#/components/responses/LeaseLost"},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/jobs/{id}/release": {"post": {
+      "tags": ["Workers"], "operationId": "releaseJob", "summary": "Hand a leased job back",
+      "description": "For a worker that shuts down before it finished the job: the attempt does not count and the job goes back to its queue (Enqueued) for the next lease call. After a stop it answers stopped true and changes nothing. 409 lease_lost when the lease is gone.",
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "requestBody": {"required": true, "content": {"application/json": {"schema": {
+        "type": "object", "required": ["leaseToken"],
+        "properties": {"leaseToken": {"type": "string"}}}}}},
       "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkerAck"}}}},
         "409": {"$ref": "#/components/responses/LeaseLost"},
         "401": {"$ref": "#/components/responses/Unauthorized"}}}},

@@ -1,5 +1,5 @@
 // The pull worker protocol of one project (docs/workers.md): lease jobs of external queues,
-// heartbeat, complete and fail them, and list the workers. The bodies are read and written
+// heartbeat, complete, fail or release (hand back) them, and list the workers. The bodies are read and written
 // here (a completed job's result is any JSON, and a lost lease answers 409
 // {"error":"lease_lost"}); ApiDocs describes these paths by hand.
 package zstrawberries.api
@@ -29,6 +29,9 @@ object WorkerRoutes:
       },
       Method.POST / "jobs" / string("id") / "fail" -> handler { (id: String, req: Request) =>
         answer(req)((r: FailRequest) => leases.fail(id, r))
+      },
+      Method.POST / "jobs" / string("id") / "release" -> handler { (id: String, req: Request) =>
+        answer(req)((r: ReleaseRequest) => leases.release(id, r))
       },
       Method.GET / "workers" -> handler(leases.list.map(all => Response.json(all.toJson)))
     )
