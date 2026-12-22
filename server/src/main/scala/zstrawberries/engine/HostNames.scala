@@ -54,9 +54,10 @@ object HostNames:
   private def kindOf(e: Throwable): Option[FailureKind] =
     val cls = e.getClass.getName
     e match
-      // What an app said without an HTTP status (a pull worker's fail call): a permanent
-      // failure (retry: false) is the caller's, like a 4xx; any other is the service's.
-      case a: AppError if a.getCause == null =>
+      // What an app said in the failure format (a pull worker's fail call, a webhook's JSON
+      // answer): a permanent failure (retry: false) is the caller's, like a 4xx; any other is
+      // the service's. Against a host a webhook's answer does not count (JobContext.track).
+      case a: AppError =>
         Some(if a.failure.retry then FailureKind.ServerError else FailureKind.ClientError)
       case h: HttpStatusError =>
         Some(

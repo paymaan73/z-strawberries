@@ -39,7 +39,12 @@ object WebhookV2Spec extends ZIOSpecDefault:
         .status(Status.UnprocessableEntity))),
       Method.POST / "header" -> handler((req: Request) => keep(req).as(
         Response.text("busy").status(Status.ServiceUnavailable)
-          .addHeader("X-ZS-Service", "ledger")))
+          .addHeader("X-ZS-Service", "ledger"))),
+      Method.POST / "broken" -> handler((req: Request) => keep(req).as(Response.json(
+        """{"error_class":"RuntimeError","error":"sync failed for aff 9"}""")
+        .status(Status.InternalServerError))),
+      Method.POST / "crash" -> handler((req: Request) => keep(req).as(
+        Response.text("Internal Server Error").status(Status.InternalServerError)))
     )
 
   final case class World(engine: Engine, port: Int, seen: Ref[Vector[Seen]]):
@@ -228,6 +233,24 @@ object WebhookV2Spec extends ZIOSpecDefault:
         !all.exists(i => i.host == "127.0.0.1" && i.failures > 0),
         waits.attempts == 0, still.status == JobStatus.Enqueued, still.attempts == 0,
         before == after, billing.lastError.exists(_.contains("RuntimeError")))
+    },
+    test("an app's failure answer does not count against the host; a plain 5xx does") {
+      val settings = CircuitSettings(failureRatePercent = 0, consecutiveFailures = 2,
+        openSeconds = 30, maxOpenSeconds = 30)
+      for
+        w       <- world(List(QueueConfig("hooks", maxAttempts = 1)))
+        _       <- ok(w.engine.circuits.saveDefaults(settings))
+        answers <- ZIO.foreach(List("broken", "permanent", "broken", "permanent"))(hook(w, _))
+        _       <- ZIO.foreachDiscard(answers)(j => waitForStatus(w.engine, j.id, JobStatus.Failed))
+        mid     <- w.engine.circuits.views
+        next    <- hook(w, "ok")
+        _       <- waitForStatus(w.engine, next.id, JobStatus.Succeeded)
+        crashes <- ZIO.foreach(List("crash", "crash"))(hook(w, _))
+        _       <- ZIO.foreachDiscard(crashes)(j => waitForStatus(w.engine, j.id, JobStatus.Failed))
+        host    <- ok(w.engine.circuits.view("127.0.0.1"))
+      yield assertTrue(
+        !mid.exists(i => i.host == "127.0.0.1" && (i.failures > 0 || i.state != CircuitState.Closed)),
+        host.state == CircuitState.Open, host.consecutiveFailures == 2)
     },
     test("a replay of a signed webhook job matches its recorded call") {
       for

@@ -133,6 +133,8 @@ final class JobContext(
   // name is kept with its secrets redacted (a URL's ?token=...). An HTTP call counts for the
   // circuit of the service the job names (payload `service`), else of the URL's host; a
   // failure in which the app names a service counts for that service (circuit-breaker.md).
+  // A failure the app answered in the failure format (a webhook's JSON answer) says the
+  // host is up and the job failed: it counts for a service circuit, never against a host.
   private def track[A](kind: String, rawName: String, call: Task[A], undo: A => Task[Unit]) =
     val name = Redact.text(rawName)
     for
@@ -150,7 +152,10 @@ final class JobContext(
       failure = result.causeOption.map(_.squash)
       counted = if kind != "http" then None
                 else failure.flatMap(JobContext.serviceOf).orElse(host)
-      _      <- ZIO.foreachDiscard(counted.zip(circuits))((h, c) => c.record(job.id, h, failure))
+      _      <- ZIO.foreachDiscard(counted.zip(circuits)) { (h, c) =>
+                  val answered = failure.exists(JobContext.appAnswered) && !HostNames.isService(h)
+                  c.record(job.id, h, if answered then None else failure)
+                }
       end    <- Time.now
       effect  = SideEffect(job.id, seq, kind, name, start, end - start, result.isSuccess,
                   failure.map(e => Redact.text(Option(e.getMessage).getOrElse(e.toString))),
@@ -207,6 +212,11 @@ object JobContext:
     * host of the URL in the call's name. */
   def circuitOf(job: Job, name: String): Option[String] =
     job.payload.get("service").flatMap(HostNames.service).orElse(HostNames.inText(name))
+
+  /** True for a failure the app answered in the failure format (the host is up). */
+  def appAnswered(error: Throwable): Boolean = error match
+    case a: AppError => a.getCause != null
+    case _           => false
 
   /** The service a failure names (an app's failure answer), as a circuit key. */
   def serviceOf(error: Throwable): Option[String] =
