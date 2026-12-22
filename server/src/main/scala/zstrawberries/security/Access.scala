@@ -250,14 +250,15 @@ object Access:
       action = d.need.action,
       method = req.method.toString,
       path = req.path.encode.take(300),
-      target = d.target.take(200),
+      // No secret from a URL in the audit log (docs/errors.md, "Redaction").
+      target = zstrawberries.engine.Redact.text(d.target).take(200),
       project = d.project.getOrElse(""),
       result = resultOf(status),
       status = status,
       ip = clientIp(sec, req),
       requestId = rid,
       node = sec.config.node,
-      detail = detail.take(300))
+      detail = zstrawberries.engine.Redact.text(detail).take(300))
 
   def resultOf(status: Int): String =
     if status == 401 || status == 403 then "denied" else if status >= 400 then "error" else "ok"

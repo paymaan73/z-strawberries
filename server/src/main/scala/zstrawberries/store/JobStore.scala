@@ -84,6 +84,25 @@ trait JobStore:
   /** Changes them and waits until the change is stored. */
   def saveSchema(change: zstrawberries.schemas.SchemaChange): Task[Unit]
 
+  /** Stores a failed attempt and counts it in its error group (docs/errors.md), in the
+    * background like an event. */
+  def recordFailure(failure: AttemptFailure): UIO[Unit]
+
+  /** The newest failed attempts of a job, oldest first. */
+  def failures(id: String): UIO[List[AttemptFailure]]
+
+  /** The project's error groups (docs/errors.md). */
+  def errors: UIO[zstrawberries.engine.ErrorBook]
+
+  /** Changes a group's status and waits until the change is stored. */
+  def saveError(change: zstrawberries.engine.ErrorChange): Task[Unit]
+
+  /** The project's webhook signing secrets (docs/rails.md). */
+  def webhooks: UIO[zstrawberries.engine.WebhookBook]
+
+  /** Changes them and waits until the change is stored. */
+  def saveWebhook(change: zstrawberries.engine.WebhookChange): Task[Unit]
+
   /** For every queue with Enqueued jobs: how many and since when the oldest waits (the time
     * it was last enqueued). One pass over the jobs; used by the saturation metrics. */
   def waitingSince: UIO[Map[String, (Int, Long)]]

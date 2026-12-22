@@ -5,8 +5,9 @@ package zstrawberries.engine
 import zio.*
 import zstrawberries.model.*
 
-/** A failure with a code that retry rules can match: ctx.fail("user_not_found", "..."). */
-final class JobError(val code: String, message: String) extends Exception(message)
+/** A failure with a code that retry rules can match: ctx.fail("user_not_found", "...").
+  * AppError (what an app said about its failure) is one too. */
+class JobError(val code: String, message: String) extends Exception(message)
 
 object RetryPolicy:
   enum Decision:
@@ -20,6 +21,13 @@ object RetryPolicy:
       case e: JobError    => e.code
       case _: JobTimedOut => "timeout"
       case other          => other.getClass.getSimpleName
+
+  /** The app said the failure is permanent (retry: false): no further attempt, whatever
+    * the rules say (docs/rails.md). */
+  def permanent(error: Throwable): Boolean =
+    error match
+      case a: AppError => !a.failure.retry
+      case _           => false
 
   /** The first matching rule: the job's own rules, then the queue's. */
   def ruleFor(job: Job, config: QueueConfig, error: Throwable): Option[RetryRule] =

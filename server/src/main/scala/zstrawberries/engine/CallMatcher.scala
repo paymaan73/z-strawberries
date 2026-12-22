@@ -49,7 +49,9 @@ final case class CallMatcher(
 object CallMatcher:
   /** A matcher over a job's recorded calls (undo calls left out). */
   def of(calls: List[RecordedCall]): CallMatcher =
-    val usable = calls.filterNot(_.undo).sortBy(_.n)
+    // Calls recorded before 0.15 kept their URL as it was: redact it like a replay does.
+    val usable = calls.filterNot(_.undo).sortBy(_.n).map(c =>
+      if c.kind == "http" then c.copy(target = Redact.text(c.target)) else c)
     usable.map(_.attempt).maxOption match
       case None => CallMatcher(Vector.empty, Vector.empty)
       case Some(top) =>

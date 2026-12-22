@@ -1,5 +1,6 @@
 // Writes timeline events: into the store, to the live stream (SSE) and to the log output.
 // Every event of a running job is also its activity (see StuckWatch), as is a heartbeat.
+// Messages are redacted first (Redact): no secret from a URL reaches the timeline or the log.
 package zstrawberries.engine
 
 import java.util.concurrent.TimeUnit.MILLISECONDS
@@ -23,10 +24,10 @@ final class Recorder(store: JobStore, live: Hub[TimelineEvent], touch: (String, 
   private def write(jobId: String, kind: EventKind, message: String): UIO[Long] =
     for
       now  <- Clock.currentTime(MILLISECONDS)
-      event = TimelineEvent(jobId, now, kind, message)
+      event = TimelineEvent(jobId, now, kind, Redact.text(message))
       _    <- store.addEvent(event)
       _    <- live.publish(event)
-      _    <- ZIO.logInfo(s"$kind: $message") @@ ZIOAspect.annotated("job_id", jobId)
+      _    <- ZIO.logInfo(s"$kind: ${event.message}") @@ ZIOAspect.annotated("job_id", jobId)
     yield now
 
   /** Every new event, as a stream (the dashboard reads it with Server-Sent Events). */

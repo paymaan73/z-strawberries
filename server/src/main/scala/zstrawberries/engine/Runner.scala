@@ -25,7 +25,8 @@ final class Runner(
     handlers: Handlers,
     tools: Tools,
     jobsLater: Promise[Nothing, Jobs], // Jobs is built after the runner; used for follow-ups
-    circuits: Circuits
+    circuits: Circuits,
+    errors: ErrorGroups                // every failed attempt is grouped (docs/errors.md)
 ):
   /**
    * Runs the job until it has a final status. Succeeds only if the job Succeeded.
@@ -34,7 +35,10 @@ final class Runner(
   def run(job: Job, config: QueueConfig, whenInterrupted: StopMode,
       beforeRetry: UIO[Unit] = ZIO.unit): IO[String, Unit] =
     handlers.get(job.handler) match
-      case None          => close(job, Failed, Some(s"unknown handler '${job.handler}'"), 0)
+      case None          =>
+        val text = s"unknown handler '${job.handler}'"
+        errors.ended(job, job.attempts.max(1), "unknown_handler", text) *>
+          close(job, Failed, Some(text), 0)
       case Some(handler) =>
         traced(job)(runHandler(job, handler, config, whenInterrupted, beforeRetry)) @@
           ZIOAspect.annotated("job_id", job.id)
@@ -69,6 +73,8 @@ final class Runner(
       result <- (limit, left) match
                   // Run again after a restart, but its time is up already: do not start it.
                   case (Some(s), Some(ms)) if ms <= 0 =>
+                    errors.ended(started, job.attempts.max(1), Runner.limitCode,
+                      Runner.limitText(s)) *>
                     close(started, Failed, Some(Runner.limitText(s)), job.attempts,
                       Some(Runner.limitCode))
                   case _ => runWatched(started, handler, config, when, beforeRetry, limit.zip(left))
@@ -147,9 +153,11 @@ final class Runner(
       chosen.contains(StopMode.Limit) && exit.causeOption.exists(_.isInterruptedOnly)
     val error   =
       if byLimit then limit.map((s, _) => Runner.limitText(s))
-      else exit.causeOption.filterNot(_.isInterruptedOnly).map(messageOf)
+      else exit.causeOption.filterNot(_.isInterruptedOnly).map(c => Redact.text(messageOf(c)))
     for
       _        <- JobMetrics.jobFinished(tools.labels, job.queue, status, millis)
+      _        <- ZIO.when(byLimit)(ZIO.foreachDiscard(limit)((s, _) =>
+                    errors.ended(job, n.max(1), Runner.limitCode, Runner.limitText(s))))
       // A revert undoes this run's side effects; the steps it saved go with them.
       _        <- ZIO.when(status == Stopped || status == Cancelled)(telemetry.span("revert")(
                     ctx.revert).flatMap(undone => ZIO.when(undone > 0)(ctx.forgetThisRun)))
@@ -196,6 +204,7 @@ final class Runner(
                     ZIO.logInfo(s"the fiber of killed job ${job.id} has ended")).forkDaemon
       _      <- if gated then recorder.event(job.id, EventKind.Killed, text)
                 else recorder.event(job.id, EventKind.Log, s"killed: $text")
+      _      <- errors.ended(job, tries.max(1), why.code, why.message)
       result <- close(job, Failed, Some(why.message), tries, Some(why.code))
                   .ensuring(running.remove(job.id) *> finished.succeed(()))
     yield result
@@ -239,16 +248,25 @@ final class Runner(
 
     def afterFailure(error: Throwable, n: Int): Task[Unit] =
       val errorCode = RetryPolicy.codeOf(error)
-      val message   = Option(error.getMessage).getOrElse(error.toString)
+      val message   = Redact.text(Option(error.getMessage).getOrElse(error.toString))
       val rule      = RetryPolicy.ruleFor(job, c, error)
       val max       = RetryPolicy.maxAttempts(rule, c)
       val why       = s"attempt $n of $max failed with $errorCode: $message" +
                         rule.fold("")(r => s" (rule: ${RetryPolicy.describe(r)})")
+      // The app said the failure is permanent: no further attempt (its follow-up still runs).
+      val permanent = RetryPolicy.permanent(error)
+      val decision  =
+        if permanent then RetryPolicy.Decision.GiveUp(rule.flatMap(_.followUp))
+        else RetryPolicy.decide(rule, c, n)
       code.set(Some(errorCode)) *>
+        errors.attemptFailed(job, n, error) *>
         ZIO.when(error.isInstanceOf[JobTimedOut])(
           recorder.event(job.id, EventKind.TimedOut, message) *>
-            ctx.callTimedOut(c.timeoutSeconds)) *> {
-          RetryPolicy.decide(rule, c, n) match
+            ctx.callTimedOut(c.timeoutSeconds)) *>
+        ZIO.when(permanent)(recorder.event(job.id, EventKind.Log,
+          s"attempt $n failed with $errorCode and the app answered retry: false; no further " +
+            "attempt")) *> {
+          decision match
             case RetryPolicy.Decision.RetryAfter(wait) =>
               recorder.event(job.id, EventKind.Retrying, s"$why; next attempt in ${wait.render}") *>
                 ZIO.sleep(wait) *> again
@@ -305,7 +323,8 @@ final class Runner(
                   telemetry.annotate("zs.attempts", tries.toLong)
       _      <- ZIO.when(status == Failed)(telemetry.markError(error.getOrElse("failed")))
       // A failure names its code too ("memory_limit: ..."), like the retry rules see it.
-      text    = error.fold(s"after ${count(tries, "attempt")}")(e => code.fold(e)(c => s"$c: $e"))
+      text    = error.fold(s"after ${count(tries, "attempt")}")(e =>
+                  code.fold(e)(c => if e == c || e.startsWith(s"$c: ") then e else s"$c: $e"))
       _      <- recorder.event(job.id, eventOf(status), text)
       _      <- completions.finished(done)
       _      <- ZIO.when(status != Succeeded)(ZIO.fail(s"${job.id} ended $status"))

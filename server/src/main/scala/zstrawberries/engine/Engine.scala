@@ -25,7 +25,9 @@ final case class Engine(
     batches: Batches,
     circuits: Circuits,
     rehearsals: Rehearsals, // replays of finished jobs (docs/replay.md)
-    schemas: zstrawberries.schemas.PayloadSchemas
+    schemas: zstrawberries.schemas.PayloadSchemas,
+    errors: ErrorGroups,    // failed attempts by error group (docs/errors.md)
+    webhooks: WebhookKeys   // webhook signing secrets (docs/rails.md)
 ):
   def handlerNames: List[String] = handlers.names
   def jobsRetryable: List[zstrawberries.model.JobStatus] = Jobs.retryable
@@ -47,8 +49,10 @@ object Engine:
       schemas     <- zstrawberries.schemas.PayloadSchemas.make(tools.project, store,
                        handlers.get(_).isDefined, tools.clusterVersion, tools.schemas)
       circuits    <- Circuits.make(store, recorder, tools.labels, tools.clusterVersion)
+      errors       = ErrorGroups(store, tools.project, tools.clusterVersion)
+      webhooks     = WebhookKeys(store, tools.project, tools.clusterVersion, tools.webhookSecret)
       runner       = Runner(store, recorder, running, completions, handlers, tools, jobsLater,
-                       circuits)
+                       circuits, errors)
       queues      <- QueueManager.make(setup.queues, store, recorder, runner, running, completions,
                        tools.work, tools.labels, tools.clusterVersion, circuits)
       _           <- circuits.attach(queues.push)
@@ -83,7 +87,7 @@ object Engine:
       _           <- schemas.run
       engine       = Engine(tools.project, tools.node, jobs, queues, topics, races, flows, recorder,
                        running, store, handlers, backups, scripts, batches, circuits, rehearsals,
-                       schemas)
+                       schemas, errors, webhooks)
       _           <- tools.started(engine)
     yield engine
 
