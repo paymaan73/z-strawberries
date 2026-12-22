@@ -168,4 +168,32 @@ object CliSpec extends ZIOSpecDefault:
         nohost._1 == 1, nohost._2.contains("no settings of its own"),
         bad._1 == 2, json._2.contains("\"defaults\""))
     }
+    ,
+    test("schema: list, show, mode, export, import with --enforce, history") {
+      for
+        engine <- SchemaEngineSpec.learned()
+        port   <- Server.install(ApiRoutes.routes(engine) ++
+                    zstrawberries.schemas.SchemaRoutes.routes(engine))
+        url     = s"http://localhost:$port"
+        list   <- cli(url, "schema")
+        show   <- cli(url, "schema", "show", "send_email")
+        mode   <- cli(url, "schema", "mode", "send_email", "enforce")
+        wrong  <- cli(url, "schema", "mode", "send_email", "strict")
+        out    <- cli(url, "schema", "export", "send_email")
+        file   <- ZIO.attempt(java.nio.file.Files.createTempFile("zs-schema", ".json"))
+        _      <- ZIO.attempt(java.nio.file.Files.writeString(file,
+                    """{"type":"object","required":["to"],""" +
+                      """"properties":{"to":{"type":"string"}}}"""))
+        in     <- cli(url, "schema", "import", "send_email", file.toString, "--enforce")
+        hist   <- cli(url, "schema", "history", "send_email")
+        view   <- engine.schemas.view("send_email")
+      yield assertTrue(
+        list._1 == 0, list._2.contains("send_email"), list._2.contains("v1"),
+        show._1 == 0, show._2.contains("count"), show._2.contains("Learned"),
+        mode._1 == 0, mode._2.contains("Enforce"), wrong._1 == 2,
+        out._1 == 0, out._2.contains("2020-12"),
+        in._1 == 0, in._2.contains("imported as version 2"), in._2.contains("mode Enforce"),
+        hist._2.contains("v2"), hist._2.contains("- count"),
+        view.enforcing, view.pinned)
+    }
   ).provide(Server.defaultWith(_.onAnyOpenPort), Client.default, Scope.default) @@ TestKit.aspects

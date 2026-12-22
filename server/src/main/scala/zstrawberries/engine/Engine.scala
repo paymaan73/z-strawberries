@@ -24,7 +24,8 @@ final case class Engine(
     scripts: ScriptWorkers,
     batches: Batches,
     circuits: Circuits,
-    rehearsals: Rehearsals // replays of finished jobs (docs/replay.md)
+    rehearsals: Rehearsals, // replays of finished jobs (docs/replay.md)
+    schemas: zstrawberries.schemas.PayloadSchemas
 ):
   def handlerNames: List[String] = handlers.names
   def jobsRetryable: List[zstrawberries.model.JobStatus] = Jobs.retryable
@@ -43,6 +44,8 @@ object Engine:
       recorder    <- Recorder.make(store, running.touch)
       completions <- Completions.make
       jobsLater   <- Promise.make[Nothing, Jobs]
+      schemas     <- zstrawberries.schemas.PayloadSchemas.make(tools.project, store,
+                       handlers.get(_).isDefined, tools.clusterVersion, tools.schemas)
       circuits    <- Circuits.make(store, recorder, tools.labels, tools.clusterVersion)
       runner       = Runner(store, recorder, running, completions, handlers, tools, jobsLater,
                        circuits)
@@ -53,7 +56,7 @@ object Engine:
       scheduler   <- JobScheduler.make(store, recorder, queues, uniques)
       once        <- Semaphore.make(1)
       jobs         = Jobs(store, queues, scheduler, running, recorder, handlers, completions, once,
-                       tools.clusterVersion, uniques, tools.telemetry, tools.project)
+                       tools.clusterVersion, uniques, tools.telemetry, tools.project, schemas)
       _           <- jobsLater.succeed(jobs)
       batches     <- Batches.make(store, jobs, completions)
       rehearsals  <- Rehearsals.make(store, handlers, queues, jobs, tools)
@@ -77,8 +80,10 @@ object Engine:
       _           <- circuits.tick.repeat(Schedule.spaced(Circuits.tickEvery)).forkScoped
       _           <- StuckWatch.check(queues, running, recorder, tools)
                        .repeat(Schedule.spaced(StuckWatch.every)).forkScoped
+      _           <- schemas.run
       engine       = Engine(tools.project, tools.node, jobs, queues, topics, races, flows, recorder,
-                       running, store, handlers, backups, scripts, batches, circuits, rehearsals)
+                       running, store, handlers, backups, scripts, batches, circuits, rehearsals,
+                       schemas)
       _           <- tools.started(engine)
     yield engine
 

@@ -30,6 +30,10 @@ object AlertRoutes:
                    ZIO.unlessZIO(alerting.reached(circuits))(ZIO.fail(Conflict(
                      "the cluster is being upgraded: CircuitOpen rules can be saved once every " +
                        s"node runs a build with cluster version $circuits or newer"))))
+        _     <- ZIO.when(r.kind == AlertKind.SchemaDrift && !engine.schemas.mayWrite)(
+                   ZIO.fail(Conflict("the cluster is being upgraded: SchemaDrift rules work " +
+                     "once every node runs a build with cluster version " +
+                     s"${zstrawberries.cluster.Protocol.schemas} or newer")))
         state <- store.alerts
         names <- queues
         ok    <- ZIO.fromEither(Validate.rule(r, names, state.channels.keySet))

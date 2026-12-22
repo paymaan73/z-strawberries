@@ -21,7 +21,8 @@ Slack messages and the `/zs` command, see [slack.md](slack.md).
 | `QueuePaused` | A queue has been paused longer than `seconds` (3600) | `seconds`, `queues` |
 | `NodeNotReady` | Cluster: a node is unreachable or not ready for longer than `seconds` (60) | `seconds` |
 | `ProjectLeaderless` | Cluster: a project has had no leader for longer than `seconds` (60) | `seconds` |
-| `CircuitOpen` | A host's circuit breaker is open or half-open for longer than `seconds` (0: at once); resolved when it closes ([circuit-breaker.md](circuit-breaker.md)) | `seconds`, `hosts` (empty: all) |
+| `CircuitOpen` | A host's circuit breaker is open or half-open for longer than `seconds` (0: at once); resolved when it closes ([circuit-breaker.md](circuit-breaker.md)). From cluster version 8 | `seconds`, `hosts` (empty: all) |
+| `SchemaDrift` | A handler's payloads break its learned schema ([schemas.md](schemas.md)): a field missing, of another type or null in at least `percent` % of the handler's newest `lastJobs` checked payloads, with at least `minJobs` of them. Unexpected new fields never fire. From cluster version 10 | `percent` (20), `lastJobs` (200, at most 1000), `minJobs` (10), `handlers` |
 
 Every rule also has:
 
@@ -30,7 +31,7 @@ Every rule also has:
 | `name` | | Shown in every message |
 | `enabled` | `true` | A rule that is turned off resolves its open incidents |
 | `severity` | `Warning` | `Info`, `Warning` or `Critical`; a channel can take only some (`minSeverity`) |
-| `groupBy` | by kind | The labels that make one incident: `JobFailed` groups by `queue` and `errorCode`, `FailureRate`, `QueueBacklog` and `QueuePaused` by `queue`, `JobStuck` by `job`, `NodeNotReady` by `node`, `ProjectLeaderless` by `project`, `CircuitOpen` by `host`. Labels: `project`, `queue`, `handler`, `errorCode`, `job`, `node`, `host` |
+| `groupBy` | by kind | The labels that make one incident: `JobFailed` groups by `queue` and `errorCode`, `FailureRate`, `QueueBacklog` and `QueuePaused` by `queue`, `JobStuck` by `job`, `NodeNotReady` by `node`, `ProjectLeaderless` by `project`, `CircuitOpen` by `host`, `SchemaDrift` by `handler` and `field`. Labels: `project`, `queue`, `handler`, `errorCode`, `job`, `node`, `host`, `field` |
 | `cooldownMinutes` | 30 | After an incident of a group was announced, a new incident of the same group sends no message for this long. If it is still open when the cooldown ends, it is announced then |
 | `resolveAfterMinutes` | 5 | An incident is resolved when its rule has not fired for this long (0: at the next round) |
 | `remindEveryMinutes` | none | While it stays open (and is not acknowledged), send a reminder this often |
@@ -55,6 +56,25 @@ Example (`z-strawberries alerts rule save payments.json`):
 ```
 
 A file with an `"id"` changes that rule; without one it adds a rule.
+
+A `SchemaDrift` rule for one handler:
+
+```json
+{
+  "name": "send_email payload changed",
+  "kind": "SchemaDrift",
+  "handlers": ["send_email"],
+  "percent": 20,
+  "lastJobs": 200,
+  "minJobs": 10
+}
+```
+
+Its incident reads like "Payload for send_email changed: field `to` missing in 37% of the
+last 200 jobs since 10:42 UTC" and links to the handler's schema page. It resolves when the
+share falls below `percent` (a fixed deploy, or the schema followed the new shape, see
+[schemas.md](schemas.md)). The drift checks it counts are kept in the leader's memory, so
+after a restart or a new leader it counts again from new jobs.
 
 ## Incidents
 
@@ -161,6 +181,8 @@ same `X-ZS-Delivery`.
 
 The cluster rules (`NodeNotReady`, `ProjectLeaderless`) run on the leader of the `default`
 project, from the same view as `GET /cluster/overview`.
+
+`SchemaDrift` rules can be saved once the cluster version is 9 (they answer 409 before).
 
 Alert changes are new log entries (cluster protocol 5). While a cluster is being upgraded and
 some node runs an older version, changing rules and channels answers 409 and incidents are

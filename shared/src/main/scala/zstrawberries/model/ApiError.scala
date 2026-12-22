@@ -14,3 +14,6 @@ object ApiError:
       derives JsonCodec, Schema
   final case class BadRequest(message: String) extends ApiError derives JsonCodec, Schema
   final case class Rejected(message: String) extends ApiError derives JsonCodec, Schema
+  /** 422: the payload breaks its handler's enforced schema (docs/schemas.md). */
+  final case class Invalid(message: String, problems: List[SchemaProblem] = Nil)
+      extends ApiError derives JsonCodec, Schema

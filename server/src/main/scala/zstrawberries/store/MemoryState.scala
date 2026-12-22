@@ -21,7 +21,9 @@ final case class MemoryState(
     alerts: zstrawberries.alerts.AlertState = zstrawberries.alerts.AlertState(), // docs/alerts.md
     // Circuit breaker settings and forced states (docs/circuit-breaker.md).
     circuits: zstrawberries.engine.CircuitBook = zstrawberries.engine.CircuitBook(),
-    calls: Map[String, Vector[RecordedCall]] = Map.empty // recorded outside calls, by job
+    calls: Map[String, Vector[RecordedCall]] = Map.empty, // recorded outside calls, by job
+    // docs/schemas.md
+    schemas: zstrawberries.schemas.SchemaState = zstrawberries.schemas.SchemaState()
 ):
   def saveScript(script: ScriptWorker): MemoryState = copy(scripts = scripts.updated(script.name, script))
   def deleteScript(name: String): MemoryState        = copy(scripts = scripts - name)

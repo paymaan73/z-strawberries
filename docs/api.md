@@ -287,11 +287,32 @@ need operator, the rest viewer.
 | POST | `/jobs/{id}/replays/{replayId}/promote` | Run the job again for real with the payload (and handler) of a replay that succeeded with an edited payload or another handler, like a retry; answers the job | 400 payload too big for the queue, 404, 409 replay failed, not edited, promoted already, or the job can not run again |
 | GET | `/jobs/{id}/calls` | The calls the job made through `ctx.tools`, in order: `n`, `attempt`, `kind`, `method`, `target`, `body`, `response`, `ok`, `error`, `durationMs`, `effect`, `undo`, `truncated` | 404 |
 
+## Payload schemas
+
+The shape each handler's payload has, learned from the jobs that arrive, its versions, and
+the drift seen; see [schemas.md](schemas.md). Only paths, types and counts, never a value.
+Changes answer 409 while a cluster is being upgraded (not every node knows schemas yet).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/schemas` | One line per handler: `mode`, `pinned`, current `version`, `fields`, `payloads` learned from, `drifting` fields in the newest 200 payloads, `lastDriftAt` | |
+| GET | `/schemas/{handler}` | `settings`, `current` version, `fields` (path, `stage`, `presence`, types seen, the schema's field), `drift` events, `enforcing`, `note` | 404 unknown handler |
+| GET | `/schemas/{handler}/history` | Versions, newest first, each with `changes` (`+ phone (string)`, `~ age: type integer to string`, `- old`) | 404 |
+| GET | `/schemas/{handler}/export?version=N` | The version (default: current) as JSON Schema, draft 2020-12 | 400 bad version, 404 none yet |
+| POST | `/schemas/{handler}/import` | A JSON Schema document becomes the new, pinned version (so `Enforce` works from the first job) | 400 unsupported (`$ref`, `allOf`, ...), 404, 409 |
+| PUT | `/schemas/{handler}` | `{"fields":[{"path":"to","types":["string"]},{"path":"phone","types":["string"],"required":false}],"note":"..."}`: a new, pinned version written by hand | 400 unknown type or a path twice, 404, 409 |
+| POST | `/schemas/{handler}/pin` | `{"note":"..."}`: freeze the schema. With nothing learned yet the candidates become version 1 | 404, 409 nothing to pin |
+| POST | `/schemas/{handler}/unpin` | Let the schema follow the payloads again | 404, 409 |
+| PUT | `/schemas/{handler}/settings` | `{"mode":"Enforce","minPresence":0.8,"requiredPresence":0.99,"typeStability":0.95,"window":1000,"minPayloads":100,"deprecateAfter":1000}`; handler `*` sets the project's default | 400 out of range, 404, 409 |
+| DELETE | `/schemas/{handler}/settings` | Forget the handler's own settings; answers the ones that apply now | 409 |
+
+Pin, edit, import and settings need the operator role; reading needs viewer.
+
 ## Endpoints
 
 | Method | Path | Description | Errors |
 |---|---|---|---|
-| POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler, bad cron, a time in the past, a priority outside 0 to 9 or bad unique options, 409 a unique key another job holds (with its `jobId`), 429 rejected by a full `Dropping` queue |
+| POST | `/jobs` | Enqueue or schedule a job | 404 unknown queue, 400 unknown handler, bad cron, a time in the past, a priority outside 0 to 9 or bad unique options, 409 a unique key another job holds (with its `jobId`), 429 rejected by a full `Dropping` queue, 422 the payload breaks its handler's enforced schema |
 | GET | `/jobs?queue=&status=&batch=&q=&priority=&limit=&offset=` | Newest jobs first, optionally filtered. `q` searches id, handler, key, payload values, error and unique key (any case); `priority` (0 to 9) matches exactly; `offset` skips that many for the next page | 400 unknown status or bad number, 404 unknown queue |
 | GET | `/jobs/{id}` | One job with its timeline, side effects and children | 404 |
 | DELETE | `/jobs/{id}` | Delete a job and cancel its schedule | 404, 409 if running |
@@ -439,6 +460,7 @@ application/json"}` (for `curl -d` without `-H 'Content-Type: application/json'`
 | 401 | missing or invalid API key |
 | 404 | unknown job, queue or topic |
 | 409 | the action conflicts with the job's state; a unique key another job holds (the answer has its `jobId`) |
+| 422 | the payload breaks its handler's schema in mode `Enforce` ([schemas.md](schemas.md)); the answer has `problems`, each with `kind`, `path`, `expected`, `got` and `message` |
 | 429 | a full `Dropping` queue rejected the job |
 | 503 | the disk is behind: the store's write queue is full. Sent only to requests that add jobs, with `Retry-After` (seconds); try again then |
 

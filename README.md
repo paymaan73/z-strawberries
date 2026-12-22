@@ -59,6 +59,11 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
   burning retries; after a cool-down a trial job goes through, and on success they all
   resume. Force open, close or reset from the API, CLI or dashboard; `CircuitOpen` alerts
   and Prometheus gauges.
+- **Learned payload schemas.** The shape of each handler's payload is learned from the jobs
+  that arrive (fields, types, how often), versioned, and watched for drift: a bad deploy
+  that drops a field or turns a number into a string raises a SchemaDrift alert, and mode
+  Enforce refuses such jobs with 422. Pin, edit, import or export as JSON Schema. Only
+  paths, types and counts are kept, never a value.
 - **Slack app.** `/zs status`, `/zs busy`, `/zs retry <job>`, questions answered by the
   assistant, and Acknowledge, Retry and Pause buttons on alert messages. Changes need write
   mode and a click on Confirm.
@@ -157,6 +162,7 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
   [Encryption at rest](docs/encryption.md)
 - [Asking in plain language (MCP and assistant)](docs/ai.md)
 - [Alerts and notifications](docs/alerts.md) and [Slack](docs/slack.md)
+- [Payload schemas and drift](docs/schemas.md)
 - [Architecture](docs/architecture.md)
 - [Migrating from Sidekiq, Bull or Resque](docs/migration.md)
 

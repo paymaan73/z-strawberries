@@ -25,7 +25,9 @@ final case class Snapshot(
     cluster: Option[ClusterOverview] = None,
     // cluster rules: since when each node or project has been without (from the runner)
     downSince: Map[String, Long] = Map.empty,
-    circuits: List[CircuitInfo] = Nil
+    circuits: List[CircuitInfo] = Nil,
+    // SchemaDrift: the newest drift checks of every handler, oldest first
+    drift: Map[String, Vector[zstrawberries.schemas.DriftCheck]] = Map.empty
 )
 
 /** A group of a rule that fires now. `count` and `jobs` add up for JobFailed. */
@@ -38,7 +40,8 @@ final case class Signal(
     jobs: List[String] = Nil)
 
 object Rules:
-  val labelNames = List("project", "queue", "handler", "errorCode", "job", "node", "host")
+  val labelNames =
+    List("project", "queue", "handler", "errorCode", "job", "node", "host", "field")
 
   def defaultGroupBy(kind: AlertKind): List[String] = kind match
     case AlertKind.JobFailed         => List("queue", "errorCode")
@@ -49,6 +52,7 @@ object Rules:
     case AlertKind.NodeNotReady      => List("node")
     case AlertKind.ProjectLeaderless => List("project")
     case AlertKind.CircuitOpen       => List("host")
+    case AlertKind.SchemaDrift       => List("handler", "field")
 
   /** The time limit of a duration rule, with the kind's default. */
   def limitSeconds(r: AlertRule): Long = r.seconds.getOrElse(r.kind match
@@ -75,6 +79,7 @@ object Rules:
       case AlertKind.NodeNotReady      => nodes(r, s)
       case AlertKind.ProjectLeaderless => leaderless(r, s)
       case AlertKind.CircuitOpen       => circuitOpen(r, s)
+      case AlertKind.SchemaDrift       => schemaDrift(r, s)
     // One signal per group: several candidates of one group (two stuck jobs grouped by
     // queue) become one, with the counts added.
     signals.groupBy(_.group).values.map { same =>
@@ -237,6 +242,35 @@ object Rules:
             s"${c.held} job(s) held$next.")
       }
     }
+
+  // A field missing, of another type or null in at least `percent` of the handler's newest
+  // `lastJobs` checked payloads (and at least `minJobs` of them). Unexpected fields never
+  // fire: they are information only.
+  private def schemaDrift(r: AlertRule, s: Snapshot): List[Signal] =
+    s.drift.toList.sortBy(_._1).filter((h, _) => r.handlers.isEmpty || r.handlers.contains(h))
+      .flatMap { (handler, all) =>
+        val recent = all.takeRight(r.lastJobs.max(1))
+        val hits = recent.flatMap(c => c.problems.distinct.collect {
+          case (kind, path) if kind != DriftKind.Unexpected => (kind, path, c.at)
+        })
+        hits.groupBy(h => (h._1, h._2)).toList.sortBy(_._1._2).flatMap { case ((kind, path), hs) =>
+          val share = hs.size * 100.0 / recent.size
+          Option.when(recent.size >= r.minJobs && share >= r.percent) {
+            val since = Messages.stamp(hs.map(_._3).min).drop(11)
+            val what = kind match
+              case DriftKind.Missing     => "missing"
+              case DriftKind.TypeChanged => "of another type"
+              case DriftKind.NotNullable => "null"
+              case DriftKind.Unexpected  => "unexpected"
+            signal(r, Map("project" -> s.project, "handler" -> handler, "field" -> path),
+              f"Payload for $handler changed: field `$path` $what in $share%.0f%% of the last " +
+                s"${recent.size} jobs since $since",
+              s"${hs.size} of the newest ${recent.size} payloads of $handler have field $path " +
+                s"$what (limit ${r.percent}%). See the schema page of $handler for the types " +
+                "and versions.")
+          }
+        }
+      }
 
   /** What is down in a cluster now, as keys for `downSince`. */
   def downKeys(c: ClusterOverview): Set[String] =

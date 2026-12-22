@@ -28,6 +28,8 @@ object Validate:
       _ <- check(r.percent > 0 && r.percent <= 100, "percent must be above 0 and at most 100")
       _ <- check(r.windowMinutes >= 1 && r.windowMinutes <= 1440, "windowMinutes must be 1 to 1440")
       _ <- check(r.minJobs >= 1, "minJobs must be at least 1")
+      _ <- check(r.lastJobs >= 1 && r.lastJobs <= zstrawberries.schemas.Learner.driftKeep,
+             s"lastJobs must be 1 to ${zstrawberries.schemas.Learner.driftKeep}")
       _ <- check(r.seconds.forall(_ >= 1), "seconds must be at least 1")
       _ <- check(r.idleSeconds.forall(_ >= 1), "idleSeconds must be at least 1")
       _ <- check(r.cooldownMinutes >= 0 && r.cooldownMinutes <= 10080,

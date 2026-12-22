@@ -18,7 +18,7 @@ object ClusterRoutes:
   /** The paths only a project's leader can answer. */
   private val leaderOnly =
     Set("jobs", "queues", "handlers", "topics", "races", "flows", "scripts", "migrate", "batches",
-      "usage", "alerts", "circuits")
+      "usage", "alerts", "circuits", "schemas")
 
   /** How one project answers on this node. `more`: routes of the engine besides the API's
     * own (the alert API). */

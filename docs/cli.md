@@ -73,6 +73,14 @@ z-strawberries circuit open api.stripe.com  # force open: its jobs are held unti
 z-strawberries circuit reset api.stripe.com # back to automatic, closed
 z-strawberries circuit settings cb.json --host api.stripe.com   # one host's own settings
 z-strawberries queue update payments --hosts api.stripe.com     # its jobs call this host
+z-strawberries schema                       # every handler's payload schema (docs/schemas.md)
+z-strawberries schema show send_email       # fields: stage, presence, types; drift seen
+z-strawberries schema history send_email    # versions, newest first, with what changed
+z-strawberries schema pin send_email --note "after release 4.2"   # freeze it
+z-strawberries schema mode send_email enforce   # refuse (422) payloads that break it
+z-strawberries schema export send_email > send_email.schema.json  # JSON Schema 2020-12
+z-strawberries schema import send_email send_email.schema.json --enforce
+                                            # enforce a schema from the first job
 z-strawberries topic create order_paid --description "An order was paid"
 z-strawberries subscribe order_paid receipt emails send_email template=receipt
 z-strawberries publish order_paid order=1001 email=a@b.c
@@ -122,6 +130,11 @@ watching all jobs (Ctrl+C to stop)
   saves the project's default settings, with `--host HOST` one host's, and
   `circuit settings --host HOST --remove` drops a host's own settings (see
   [circuit-breaker.md](circuit-breaker.md)).
+- `schema` has `show`, `history`, `pin [--note TEXT]`, `unpin`, `mode HANDLER
+  off|observe|enforce` (`*` for the whole project), `export [--version N]` (prints the JSON
+  Schema), `import FILE [--enforce]` and `edit FILE` (`{"fields":[...]}`, as
+  `PUT /schemas/{handler}` takes). Import and edit read a file, so the dashboard's console
+  does not offer them.
 - A named key (`zsk_...`) works like the server's key, within its role; a command it may
   not run exits with 1 and says which role it needs. Keys, users, audit and access
   settings need an admin; see [security.md](security.md).

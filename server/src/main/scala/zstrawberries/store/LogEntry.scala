@@ -30,6 +30,8 @@ enum LogEntry derives JsonCodec:
   // An outside call a job made, with its answer, for replays (docs/replay.md). From cluster
   // version 9 (see cluster/Protocol).
   case CallRecorded(call: RecordedCall)
+  // Payload schema settings, pins and versions (docs/schemas.md). From cluster version 10.
+  case SchemaChanged(change: zstrawberries.schemas.SchemaChange)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -51,6 +53,7 @@ object LogEntry:
     case AlertChanged(c) => state.copy(alerts = state.alerts.applied(c))
     case CircuitChanged(c) => state.copy(circuits = state.circuits.applied(c))
     case CallRecorded(c) => state.recordCall(c)
+    case SchemaChanged(c) => state.copy(schemas = state.schemas.applied(c))
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
@@ -64,5 +67,6 @@ object LogEntry:
     val paused  = state.pausedQueues.iterator.map((q, at) => QueuePaused(q, paused = true, at))
     val alerts  = state.alerts.changes.map(AlertChanged(_))
     val circuits = state.circuits.changes.map(CircuitChanged(_))
-    topics ++ scripts ++ context ++ paused ++ alerts ++ circuits ++ jobs ++ events ++ effects ++
-      calls
+    val schemas  = state.schemas.changes.map(SchemaChanged(_))
+    topics ++ scripts ++ context ++ paused ++ alerts ++ circuits ++ schemas ++ jobs ++ events ++
+      effects ++ calls

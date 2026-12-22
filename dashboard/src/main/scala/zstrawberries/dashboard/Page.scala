@@ -42,6 +42,10 @@ enum Page:
   case Alerts
   /** Circuit breakers per host the project's jobs call. */
   case Circuits
+  /** The learned payload schemas of the project's handlers. */
+  case Schemas
+  /** One handler's schema: #/schemas/send_email. */
+  case SchemaDetail(handler: String)
   /** API keys, SSO users and audit settings (admins of the organization). */
   case Admin
   /** The audit log: who did what, when, from where. */
@@ -83,6 +87,8 @@ object Page:
       case List("cluster")   => Cluster
       case List("alerts")    => Alerts
       case List("circuits")  => Circuits
+      case List("schemas")   => Schemas
+      case List("schemas", h) => SchemaDetail(decodeURIComponent(h))
       case List("admin")     => Admin
       case List("audit")     => Audit
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
@@ -116,6 +122,8 @@ object Page:
       case Cluster          => "#/cluster"
       case Alerts           => "#/alerts"
       case Circuits         => "#/circuits"
+      case Schemas          => "#/schemas"
+      case SchemaDetail(h)  => s"#/schemas/${encodeURIComponent(h)}"
       case Admin            => "#/admin"
       case Audit            => "#/audit"
       case NotFound(path)   => s"#/$path"
