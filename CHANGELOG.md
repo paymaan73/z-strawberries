@@ -36,6 +36,33 @@ All notable changes to this project are documented here. The format follows
   `X-ZS-Service` header count calls for the circuit `service:<name>` instead of the URL's
   host, so one failing downstream service does not hold every job of the same app.
   Queues can list `service:<name>` in `hosts`.
+- Pull workers and external queues (docs/workers.md). A queue with `external: true` (API,
+  `queue add|update --external true`, the dashboard's queue editor; it changes live) is run
+  by workers outside the server, such as a Rails, Node, Python or PHP app: they lease its
+  jobs with `POST /workers/lease` (a long-poll of up to 30 s for up to 100 jobs of the
+  queues named, in order), extend the lease with `POST /jobs/{id}/heartbeat` (with
+  progress), and report with `POST /jobs/{id}/complete` (any JSON result, kept as the
+  checkpoint `result`) or `POST /jobs/{id}/fail` (`error_class`, `error`, `backtrace`,
+  `retry`, `service`). A leased job is `Running` like any other: priorities, key order,
+  pause, quiet mode, rate limits, circuits, schedules, retry rules, timeouts and the runtime
+  limit apply, and it is on the Busy page with its worker. A lease that is not renewed in
+  time fails the attempt with `LeaseExpired`; a stop, interrupt, kill or timeout answers the
+  worker's next heartbeat with `stop: true`; a lease that is no longer the caller's answers
+  `409 {"error":"lease_lost"}`. `fail` with `retry: false` fails the job without further
+  attempts; the error class is the error code retry rules match, and the job's error reads
+  `ErrorClass: message`. A job of an external queue may name any handler (the worker's job
+  class).
+- `GET /workers`, `z-strawberries workers` and a Pull workers card on the dashboard's
+  Workers page: the workers that called lately, their queues, whether they wait in a lease
+  call, and the jobs they hold. External queues are marked in the queue table and the
+  command line's queue list.
+- The `worker` role: lease, heartbeat, complete and fail jobs and list the pull workers, in
+  its project (or every project), and nothing else. Operators and admins may do the same;
+  viewers may list the pull workers. These calls are not written to the audit log.
+- Metrics `zstrawberries_jobs_leased`, `zstrawberries_leases_total`,
+  `zstrawberries_lease_expired_total` and `zstrawberries_pull_workers`.
+- The Ruby client: `lease`, `heartbeat`, `complete`, `fail_job` and `workers`, and the
+  `LeaseLost` error.
 
 ### Changed
 - Cluster protocol version 11: failures, error group statuses and webhook secrets are
@@ -43,6 +70,10 @@ All notable changes to this project are documented here. The format follows
   every node runs this version nothing is grouped and changes answer 409.
 - A replay runs as the job's last attempt (`ctx.attempt`), so a webhook body with
   `attempt` matches its recording.
+- Cluster protocol version 12: until every node runs this release, a queue with
+  `external: true` and a grant of the `worker` role answer 409. Leases are kept on the
+  project's leader only; after a failover the new leader runs leased jobs again and their
+  old leases answer `409 lease_lost`.
 
 ### Fixed
 - The `webhook` handler sent its JSON body without a Content-Type, so Rails parsed it as a

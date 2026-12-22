@@ -27,7 +27,8 @@ final case class Engine(
     rehearsals: Rehearsals, // replays of finished jobs (docs/replay.md)
     schemas: zstrawberries.schemas.PayloadSchemas,
     errors: ErrorGroups,    // failed attempts by error group (docs/errors.md)
-    webhooks: WebhookKeys   // webhook signing secrets (docs/rails.md)
+    webhooks: WebhookKeys,  // webhook signing secrets (docs/rails.md)
+    leases: Leases          // jobs of external queues, leased by pull workers (docs/workers.md)
 ):
   def handlerNames: List[String] = handlers.names
   def jobsRetryable: List[zstrawberries.model.JobStatus] = Jobs.retryable
@@ -51,10 +52,11 @@ object Engine:
       circuits    <- Circuits.make(store, recorder, tools.labels, tools.clusterVersion)
       errors       = ErrorGroups(store, tools.project, tools.clusterVersion)
       webhooks     = WebhookKeys(store, tools.project, tools.clusterVersion, tools.webhookSecret)
+      leases      <- Leases.make(store, recorder, running, handlers, tools.labels)
       runner       = Runner(store, recorder, running, completions, handlers, tools, jobsLater,
                        circuits, errors)
       queues      <- QueueManager.make(setup.queues, store, recorder, runner, running, completions,
-                       tools.work, tools.labels, tools.clusterVersion, circuits)
+                       tools.work, tools.labels, tools.clusterVersion, circuits, leases)
       _           <- circuits.attach(queues.push)
       uniques     <- UniqueKeys.make(store)
       scheduler   <- JobScheduler.make(store, recorder, queues, uniques)
@@ -66,7 +68,7 @@ object Engine:
       rehearsals  <- Rehearsals.make(store, handlers, queues, jobs, tools)
       _           <- ZIO.foreachDiscard(setup.queues)(q =>
                        ZIO.fromEither(RetryPolicy.check(q.retry, q.name, n => setup.queues.exists(_.name == n),
-                         handlers.get(_).isDefined)).orDieWith(e => IllegalArgumentException(s"queue ${q.name}: $e")))
+                         handlers.get(_).isDefined, n => setup.queues.exists(c => c.name == n && c.external))).orDieWith(e => IllegalArgumentException(s"queue ${q.name}: $e")))
       flows        = Flows(jobs, queues, store, recorder, running, completions)
       races        = Races(jobs, queues, runner, running, store, recorder, tools.work)
       topics      <- Topics.make(setup.topics, store, jobs, queues, () => handlers.names.toSet)
@@ -77,9 +79,9 @@ object Engine:
       _           <- Recovery.run(store, queues, scheduler, flows, recorder)
       // Gauges go to 0 when the engine stops (added before the sampler, so it stops first).
       _           <- ZIO.addFinalizer(queues.zeroGauges *> circuits.zeroGauges *>
-                       JobMetrics.leading(tools.labels, on = false))
+                       leases.zeroGauges *> JobMetrics.leading(tools.labels, on = false))
       _           <- JobMetrics.leading(tools.labels, on = true)
-      _           <- (queues.sample *> circuits.gauges)
+      _           <- (queues.sample *> circuits.gauges *> leases.gauges)
                        .repeat(Schedule.spaced(sampleEvery)).forkScoped
       _           <- circuits.tick.repeat(Schedule.spaced(Circuits.tickEvery)).forkScoped
       _           <- StuckWatch.check(queues, running, recorder, tools)
@@ -87,7 +89,7 @@ object Engine:
       _           <- schemas.run
       engine       = Engine(tools.project, tools.node, jobs, queues, topics, races, flows, recorder,
                        running, store, handlers, backups, scripts, batches, circuits, rehearsals,
-                       schemas, errors, webhooks)
+                       schemas, errors, webhooks, leases)
       _           <- tools.started(engine)
     yield engine
 

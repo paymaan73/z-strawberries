@@ -6,11 +6,14 @@ package zstrawberries.model
 import zio.json.*
 import zio.schema.*
 
-/** What a principal may do. Each role includes the ones before it. */
+/** What a principal may do. Viewer, Operator and Admin each include the ones before it.
+  * Worker stands apart: it may only lease and run the jobs of external queues (pull workers,
+  * docs/workers.md); operators and admins may do that too, viewers may not. */
 enum Role derives JsonCodec, Schema:
   case Viewer   // read everything it can see
   case Operator // viewer + retry, stop, pause, quiet, drain, enqueue
   case Admin    // operator + manage projects, queues, keys, users and settings
+  case Worker   // lease, heartbeat, complete and fail jobs; list the pull workers
 
 object Role:
   def parse(text: String): Option[Role] =
@@ -18,7 +21,14 @@ object Role:
 
   extension (role: Role)
     /** True when this role may do what `other` may do. */
-    def covers(other: Role): Boolean = role.ordinal >= other.ordinal
+    def covers(other: Role): Boolean =
+      (role, other) match
+        case (Worker, _) => other == Worker
+        case (_, Worker) => role == Operator || role == Admin
+        case _           => role.ordinal >= other.ordinal
+    /** The order in which one role is "higher" than another, for showing one role of many:
+      * Worker is the lowest, since it may read nothing. */
+    def rank: Int = if role == Worker then -1 else role.ordinal
     def label: String = role.toString.toLowerCase
 
 /** A role in the whole organization (project None) or in one project. */

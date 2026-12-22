@@ -33,8 +33,9 @@ final class Runner(
    * `whenInterrupted` says what an interruption means when nobody called stop/interrupt.
    */
   def run(job: Job, config: QueueConfig, whenInterrupted: StopMode,
-      beforeRetry: UIO[Unit] = ZIO.unit): IO[String, Unit] =
-    handlers.get(job.handler) match
+      beforeRetry: UIO[Unit] = ZIO.unit, remote: Option[JobHandler] = None): IO[String, Unit] =
+    // `remote`: a job of an external queue, run by a pull worker (see Leases).
+    remote.orElse(handlers.get(job.handler)) match
       case None          =>
         val text = s"unknown handler '${job.handler}'"
         errors.ended(job, job.attempts.max(1), "unknown_handler", text) *>
@@ -251,15 +252,22 @@ final class Runner(
       val message   = Redact.text(Option(error.getMessage).getOrElse(error.toString))
       val rule      = RetryPolicy.ruleFor(job, c, error)
       val max       = RetryPolicy.maxAttempts(rule, c)
-      val why       = s"attempt $n of $max failed with $errorCode: $message" +
+      val reported  = error match
+        case r: ReportedFailure => Some(r.report)
+        case _                  => None
+      val why       = s"attempt $n of $max failed with ${Runner.withCode(errorCode, message)}" +
                         rule.fold("")(r => s" (rule: ${RetryPolicy.describe(r)})")
-      // The app said the failure is permanent: no further attempt (its follow-up still runs).
-      val permanent = RetryPolicy.permanent(error)
+      // The app said the failure is permanent (a webhook's failure answer or a worker's
+      // report with retry false): no further attempt. A matching rule's follow-up job is
+      // still enqueued (not a fix job: nothing is retried).
+      val permanent = RetryPolicy.permanent(error) || reported.exists(!_.retry)
       val decision  =
-        if permanent then RetryPolicy.Decision.GiveUp(rule.flatMap(_.followUp))
+        if permanent then
+          RetryPolicy.Decision.GiveUp(rule.filter(_.action != OnError.FixThenRetry).flatMap(_.followUp))
         else RetryPolicy.decide(rule, c, n)
       code.set(Some(errorCode)) *>
         errors.attemptFailed(job, n, error) *>
+        ZIO.foreachDiscard(reported)(r => FailureReport.observe(job, n, r, recorder)) *>
         ZIO.when(error.isInstanceOf[JobTimedOut])(
           recorder.event(job.id, EventKind.TimedOut, message) *>
             ctx.callTimedOut(c.timeoutSeconds)) *>
@@ -323,8 +331,7 @@ final class Runner(
                   telemetry.annotate("zs.attempts", tries.toLong)
       _      <- ZIO.when(status == Failed)(telemetry.markError(error.getOrElse("failed")))
       // A failure names its code too ("memory_limit: ..."), like the retry rules see it.
-      text    = error.fold(s"after ${count(tries, "attempt")}")(e =>
-                  code.fold(e)(c => if e == c || e.startsWith(s"$c: ") then e else s"$c: $e"))
+      text    = error.fold(s"after ${count(tries, "attempt")}")(e => code.fold(e)(Runner.withCode(_, e)))
       _      <- recorder.event(job.id, eventOf(status), text)
       _      <- completions.finished(done)
       _      <- ZIO.when(status != Succeeded)(ZIO.fail(s"${job.id} ended $status"))
@@ -356,6 +363,11 @@ final class Runner(
 object Runner:
   /** The error code of a job that ran longer than its total runtime limit. */
   val limitCode = "runtime_limit"
+
+  /** "code: message", without saying the code twice when the message starts with it (a
+    * reported failure's error reads "ErrorClass: message" and its code is ErrorClass). */
+  def withCode(code: String, message: String): String =
+    if message == code || message.startsWith(s"$code: ") then message else s"$code: $message"
 
   def limitText(seconds: Long): String =
     s"ran longer than its runtime limit of $seconds s (all attempts together)"

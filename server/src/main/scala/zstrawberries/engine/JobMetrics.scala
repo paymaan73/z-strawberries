@@ -1,6 +1,6 @@
 // ZIO metrics, labelled by project, queue and node: job counters, a running gauge and a
 // duration histogram, plus the saturation gauges (lanes, busy lanes, waiting, oldest wait,
-// paused) that QueueManager samples every few seconds.
+// paused) that QueueManager samples every few seconds, and the leases of pull workers.
 package zstrawberries.engine
 
 import zio.*
@@ -96,6 +96,23 @@ object JobMetrics:
 
   /** A held job leaves its worker: it no longer runs, and has not finished either. */
   def jobHeld(l: Labels, queue: String): UIO[Unit] = q(running, l, queue).decrement
+
+  // Pull workers (docs/workers.md): jobs leased now and in all, expired leases, and the
+  // workers that called lately.
+  private val leasedNow     = Metric.gauge("zstrawberries_jobs_leased")
+  private val leasesAll     = Metric.counter("zstrawberries_leases_total")
+  private val leaseExpiries = Metric.counter("zstrawberries_lease_expired_total")
+  private val pullWorkerGauge = Metric.gauge("zstrawberries_pull_workers")
+
+  /** A lease starts (`on`) or ends. */
+  def leased(l: Labels, queue: String, on: Boolean): UIO[Unit] =
+    if on then q(leasedNow, l, queue).increment *> q(leasesAll, l, queue).increment
+    else q(leasedNow, l, queue).decrement
+
+  def leaseExpired(l: Labels, queue: String): UIO[Unit] = q(leaseExpiries, l, queue).increment
+
+  def pullWorkers(l: Labels, connected: Int): UIO[Unit] =
+    project(pullWorkerGauge, l).set(connected.toDouble)
 
   /** A queue gauge of one engine. */
   def gauge(m: Metric.Gauge[Double], l: Labels, queue: String, value: Double): UIO[Unit] =

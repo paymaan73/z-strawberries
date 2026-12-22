@@ -256,7 +256,13 @@ object ApiDocs:
     tag("Webhooks", "The secrets that sign the calls of the webhook handler (X-ZS-Signature: " +
       "v1=HMAC-SHA256 of the timestamp and body), two at most for a rotation. Never shown in " +
       "full after they are created; see docs/rails.md."),
-    tag("Access", "Roles (viewer, operator, admin) per organization or project, named API " +
+    tag("Workers", "Pull workers: programs outside the server (a Rails, Node, Python or PHP " +
+      "app) that lease the jobs of external queues, report a heartbeat while they run one, " +
+      "and complete or fail it. A leased job is Running like any other; a lease that is not " +
+      "renewed in time fails the attempt with LeaseExpired. Errors of these calls are " +
+      "{\"message\": ...}, except 409, which is {\"error\": \"lease_lost\", \"message\": ...}. " +
+      "See docs/workers.md."),
+    tag("Access", "Roles (viewer, operator, admin, worker) per organization or project, named API " +
       "keys (shown once, stored hashed), SSO users and the hash-chained audit log of every " +
       "change. Only with access control on; see docs/security.md.")
   )
@@ -283,8 +289,76 @@ object ApiDocs:
       "tags": ["Monitoring"], "operationId": "getMetrics", "summary": "Prometheus metrics",
       "description": "Counters and histograms in the Prometheus text format: jobs by queue and status, durations, queue depth.",
       "responses": {"200": {"description": "Metrics", "content": {"text/plain": {"schema": {"type": "string"}}}},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/workers/lease": {"post": {
+      "tags": ["Workers"], "operationId": "leaseJobs", "summary": "Lease jobs of external queues",
+      "description": "Long-poll: answers as soon as at least one job is leased, or after waitSeconds (at most 30) with no jobs. Queues are checked in the order given; priorities, key order, pause, quiet mode, rate limits and circuits apply as for the server's own workers. A leased job is Running. Defaults: max 1 (at most 100), leaseSeconds 60 (1 to 3600), waitSeconds 20. 400 for a queue that is not external, 404 for an unknown queue. See docs/workers.md.",
+      "requestBody": {"required": true, "content": {"application/json": {"schema": {
+        "type": "object", "required": ["worker", "queues"],
+        "properties": {"worker": {"type": "string"}, "queues": {"type": "array", "items": {"type": "string"}},
+          "max": {"type": "integer"}, "leaseSeconds": {"type": "integer"}, "waitSeconds": {"type": "integer"}}},
+        "example": {"worker": "host-1:4242", "queues": ["default", "mailers"], "max": 5, "leaseSeconds": 60, "waitSeconds": 20}}}},
+      "responses": {"200": {"description": "The leased jobs (none after the wait).", "content": {"application/json": {"schema": {
+        "type": "object", "properties": {"jobs": {"type": "array", "items": {"$ref": "#/components/schemas/LeasedJob"}}}}}}},
+        "400": {"$ref": "#/components/responses/BadRequest"},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/jobs/{id}/heartbeat": {"post": {
+      "tags": ["Workers"], "operationId": "heartbeat", "summary": "Extend a lease and report progress",
+      "description": "leaseSeconds defaults to the lease's own length; progress is 0 to 100. stop is true when the job was stopped, interrupted, timed out or killed: abort it and report fail. 409 lease_lost when the lease expired or is no longer the caller's.",
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "requestBody": {"required": true, "content": {"application/json": {"schema": {
+        "type": "object", "required": ["leaseToken"],
+        "properties": {"leaseToken": {"type": "string"}, "leaseSeconds": {"type": "integer"}, "progress": {"type": "integer"}}}}}},
+      "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {
+        "type": "object", "properties": {"ok": {"type": "boolean"}, "stop": {"type": "boolean"}, "leaseExpiresAt": {"type": "integer"}}}}}},
+        "409": {"$ref": "#/components/responses/LeaseLost"},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/jobs/{id}/complete": {"post": {
+      "tags": ["Workers"], "operationId": "completeJob", "summary": "Report a leased job done",
+      "description": "The attempt succeeds; result (any JSON) is kept on the job as the checkpoint result. Answers once the job is Succeeded. 409 lease_lost when the lease is gone, or the job was stopped meanwhile.",
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "requestBody": {"required": true, "content": {"application/json": {"schema": {
+        "type": "object", "required": ["leaseToken"],
+        "properties": {"leaseToken": {"type": "string"}, "result": {}}}}}},
+      "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkerAck"}}}},
+        "409": {"$ref": "#/components/responses/LeaseLost"},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/jobs/{id}/fail": {"post": {
+      "tags": ["Workers"], "operationId": "failJob", "summary": "Report a leased job failed",
+      "description": "The attempt fails with the error \"error_class: error\"; the error class is the code retry rules match. retry false fails the job now, without further attempts. backtrace (at most 50 lines) goes on the job's timeline; service names the upstream that failed. After a stop the report is noted and answers stopped true.",
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "requestBody": {"required": true, "content": {"application/json": {"schema": {
+        "type": "object", "required": ["leaseToken"],
+        "properties": {"leaseToken": {"type": "string"}, "error_class": {"type": "string"}, "error": {"type": "string"},
+          "backtrace": {"type": "array", "items": {"type": "string"}}, "retry": {"type": "boolean"}, "service": {"type": "string"}}},
+        "example": {"leaseToken": "6f1c...", "error_class": "RuntimeError", "error": "boom", "backtrace": ["app/jobs/x.rb:12:in `perform'"], "retry": true, "service": "urmcore"}}}},
+      "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkerAck"}}}},
+        "409": {"$ref": "#/components/responses/LeaseLost"},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/workers": {"get": {
+      "tags": ["Workers"], "operationId": "listWorkers", "summary": "Pull workers of the project",
+      "description": "The workers that called in the last 5 minutes or hold a job: their queues, first and last call, whether a lease call of theirs waits now, and the jobs they hold.",
+      "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {
+        "type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"},
+          "queues": {"type": "array", "items": {"type": "string"}}, "firstSeenAt": {"type": "integer"},
+          "lastSeenAt": {"type": "integer"}, "polling": {"type": "boolean"},
+          "jobs": {"type": "array", "items": {"type": "object"}}}}}}}},
         "401": {"$ref": "#/components/responses/Unauthorized"}}}}
   }""".fromJson[Json.Obj].fold(e => sys.error(s"extra paths: $e"), identity)
+
+  // Shapes used only by the paths described by hand above.
+  private val extraSchemas: Json.Obj = """{
+    "LeasedJob": {"type": "object",
+      "required": ["id", "queue", "handler", "payload", "attempt", "maxAttempts", "leaseToken", "leaseExpiresAt", "timeoutSeconds"],
+      "properties": {"id": {"type": "string"}, "queue": {"type": "string"}, "handler": {"type": "string"},
+        "payload": {"type": "object", "additionalProperties": {"type": "string"}},
+        "attempt": {"type": "integer"}, "maxAttempts": {"type": "integer"}, "leaseToken": {"type": "string"},
+        "leaseExpiresAt": {"type": "integer", "description": "Epoch milliseconds."},
+        "timeoutSeconds": {"type": "integer", "description": "The attempt fails after this long, lease or not."}}},
+    "WorkerAck": {"type": "object", "properties": {"ok": {"type": "boolean"}, "stopped": {"type": "boolean"}}},
+    "LeaseLost": {"type": "object", "required": ["error", "message"],
+      "properties": {"error": {"type": "string", "enum": ["lease_lost"]}, "message": {"type": "string"}}}
+  }""".fromJson[Json.Obj].fold(e => sys.error(s"extra schemas: $e"), identity)
 
   private val examples: Map[String, Json] = Map(
     "EnqueueRequest" -> """{"queue": "billing", "handler": "bill_customer", "payload": {"customer": "sara", "amount": "42.00", "to": "sara@example.com"}, "idempotencyKey": "order-1001", "retry": [{"error": "network_error", "action": "Retry", "maxAttempts": 5, "backoffMillis": 500, "backoff": "Fixed"}]}""".fromJson[Json].toOption.get,
@@ -339,8 +413,14 @@ object ApiDocs:
       "security" -> Json.Arr(Json.Obj("apiKey" -> Json.Arr())),
       "paths" -> Json.Obj((paths ++ extraPaths.fields).toSeq*),
       "components" -> Json.Obj(
-        "schemas" -> Json.Obj((schemas :+ ("Error" -> errorSchema)).toSeq*),
-        "responses" -> Json.Obj("Unauthorized" -> errorRef("Missing or wrong API key.")),
+        "schemas" -> Json.Obj((schemas ++ extraSchemas.fields :+ ("Error" -> errorSchema)).toSeq*),
+        "responses" -> Json.Obj(
+          "Unauthorized" -> errorRef("Missing or wrong API key."),
+          "BadRequest" -> errorRef("The request is invalid."),
+          "LeaseLost" -> Json.Obj(
+            "description" -> Json.Str("The lease expired or is no longer the caller's: stop working on the job."),
+            "content" -> Json.Obj("application/json" -> Json.Obj("schema" ->
+              Json.Obj("$ref" -> Json.Str("#/components/schemas/LeaseLost")))))),
         "securitySchemes" -> Json.Obj(
           "apiKey" -> Json.Obj(
             "type" -> Json.Str("http"),

@@ -68,6 +68,8 @@ object Cli:
       |                                              new ones wait); kept across restarts
       |  queue resume NAME                           its jobs start again
       |  handlers                                    job handler names
+      |  workers                                     pull workers of the project: their queues,
+      |                                              when last seen, the jobs they hold
       |  cluster                                     this node's role in a cluster
       |  node drain [ID] [--wait] [--timeout SEC]    hand every project node ID (default: the
       |                                              node called) leads to other nodes, then
@@ -103,11 +105,14 @@ object Cli:
       |          [--capacity N] [--strategy BackPressure|Dropping|Sliding] [--key-field F]
       |          [--rate JOBS/SEC] [--max-payload-kb N] [--memory-mb N] [--max-runtime SEC]
       |          [--stuck-after SEC] [--kill-after SEC] [--aging SEC] [--hosts H1,H2]
+      |          [--external true|false]
       |                                              add a queue to the project of --project;
       |                                              --rate 100/60 starts at most 100 jobs a
       |                                              minute, --memory-mb limits its waiting jobs,
       |                                              --hosts: its jobs wait while one of these
-      |                                              hosts' circuits is open
+      |                                              hosts' circuits is open, --external true:
+      |                                              pull workers lease its jobs, the server
+      |                                              runs none (docs/workers.md)
       |  queue update NAME [the options of queue add] change only the options given, at once:
       |                                              no restart, running jobs go on ("none"
       |                                              removes a rate, memory or runtime limit)
@@ -355,6 +360,8 @@ object Cli:
         ErrorsCli.run(api, words, o, json)
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
+      case "workers" :: Nil =>
+        raw(api.get("/workers"))(t => api.as[List[ExternalWorker]](t).map(View.pullWorkers))
       case "jobs" :: Nil =>
         for
           prio  <- priorityOf(o)
@@ -826,6 +833,11 @@ object Cli:
       stuck    <- opt("stuck-after", base.stuckAfterSeconds)(_.toLongOption)
       killAt   <- number(o, "kill-after", base.killAfterSeconds)
       aging    <- number(o, "aging", base.agingSeconds)
+      external <- o.get("external").fold(Right(base.external))(v =>
+                    v.trim.toLowerCase match
+                      case "true" | "yes" | "on"  => Right(true)
+                      case "false" | "no" | "off" => Right(false)
+                      case _ => Left(CliError(s"--external is true or false, not '$v'", 2)))
       strategy <- o.get("strategy").fold(Right(base.strategy))(s =>
                     FullStrategy.values.find(_.toString.equalsIgnoreCase(s))
                       .toRight(CliError(s"--strategy is BackPressure, Dropping or Sliding, not '$s'", 2)))
@@ -837,7 +849,8 @@ object Cli:
       stuckAfterSeconds = stuck, killAfterSeconds = killAt, agingSeconds = aging,
       hosts = o.get("hosts").fold(base.hosts)(h =>
         if h.equalsIgnoreCase("none") then Nil
-        else h.split(',').map(_.trim.toLowerCase).filter(_.nonEmpty).toList.distinct))
+        else h.split(',').map(_.trim.toLowerCase).filter(_.nonEmpty).toList.distinct),
+      external = external)
 
   /** "emails:4:3,billing:2" as queues: NAME[:LANES[:ATTEMPTS[:TIMEOUT_SEC]]]. */
   private def queueSpecs(text: String): Either[CliError, List[QueueConfig]] =

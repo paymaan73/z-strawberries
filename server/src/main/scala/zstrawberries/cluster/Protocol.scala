@@ -32,8 +32,12 @@ object Protocol:
     *    and the SchemaDrift alert rule kind (docs/schemas.md).
     * 11: 0.15.0: AttemptFailed, FailureKept and ErrorChanged (failed attempts and error
     *    groups, docs/errors.md) and WebhookChanged (webhook signing secrets, docs/rails.md)
-    *    in project logs, and the NewError and ErrorSpike alert rule kinds. */
-  val version: Int = 11
+    *    in project logs, and the NewError and ErrorSpike alert rule kinds.
+    * 12: 0.15.0: pull workers (docs/workers.md): the Worker role in grants of the meta
+    *    group's security state, and external queues (`external` on a queue: an older leader
+    *    would run their jobs itself, under handler names it does not know). Leases are not
+    *    replicated: they live on the project's leader only. */
+  val version: Int = 12
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -74,6 +78,10 @@ object Protocol:
     * their attempt, nothing about them is written, and webhook calls are not signed with a
     * project secret (the server-wide ZSTRAWBERRIES_WEBHOOK_SECRET still signs). */
   val errorGroups: Int = 11
+
+  /** The version that brought pull workers: the Worker role and external queues. Before it,
+    * a grant of the Worker role and a queue with `external` answer 409. */
+  val pullWorkers: Int = 12
 
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =

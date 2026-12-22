@@ -11,6 +11,7 @@ and the quick start; the [HTTP API](api.md) has every endpoint.
 - [Script workers and importing jobs](#script-workers-and-importing-jobs)
 - [Rate limits, memory limits, batches and running jobs again](#rate-limits-memory-limits-batches-and-running-jobs-again)
 - [Copying jobs in from Sidekiq, Bull or another system](#copying-jobs-in-from-sidekiq-bull-or-another-system)
+- [Jobs run by your application: external queues](#jobs-run-by-your-application-external-queues)
 - [Organization and projects](#organization-and-projects)
 - [Backup and restore](#backup-and-restore)
 - [Console in the dashboard](#console-in-the-dashboard)
@@ -255,6 +256,27 @@ only read, and each job is copied once (`<layout>:<queue>:<id>` is its idempoten
 the old system runs right now are left out unless you choose them. Stop the old system's
 workers for the queues you copied. The layout reference, the API and the limits are in
 [docs/migration.md](migration.md).
+
+## Jobs run by your application: external queues
+
+The handlers above run inside the server. When the job's code lives in your application (a
+Rails app's Active Job classes, a Node, Python or PHP app), make its queue external: the
+server keeps the jobs and decides when each may start, and your application's workers lease
+them over HTTP, run them, and report back.
+
+```bash
+z-strawberries --project shop queue update mailers --external true
+z-strawberries key create rails-workers --grants worker:shop     # the workers' key
+z-strawberries --project shop enqueue mailers SendWelcomeEmailJob user_id=42
+z-strawberries --project shop workers                             # who leases, what it holds
+```
+
+A worker calls `POST /workers/lease` (it waits up to 30 s for a job), sends a heartbeat while
+it runs one, and calls `complete` or `fail`. A leased job is `Running` like any other: it is
+on the Busy page with the worker's name, its timeout and retry rules apply, stop and
+interrupt reach the worker through its heartbeat, and a worker that dies loses its lease,
+so the attempt fails with `LeaseExpired` and is retried. [workers.md](workers.md) has the
+protocol and an example worker loop.
 
 ## Organization and projects
 

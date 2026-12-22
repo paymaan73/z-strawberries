@@ -131,9 +131,9 @@ object Access:
   def allowed(p: Principal, d: Decision): Boolean =
     d.need.scope match
       case Reach.Public | Reach.Signed | Reach.SignedIn => true
-      case Reach.Anywhere                => p.anywhere(d.need.role)
-      case Reach.Org                     => p.may(d.need.role, None)
-      case Reach.Project                 => p.may(d.need.role, d.project)
+      case Reach.Anywhere                => d.need.roles.exists(p.anywhere)
+      case Reach.Org                     => d.need.roles.exists(p.may(_, None))
+      case Reach.Project                 => d.need.roles.exists(p.may(_, d.project))
 
   private def denial(p: Principal, d: Decision): String =
     val where = d.need.scope match
