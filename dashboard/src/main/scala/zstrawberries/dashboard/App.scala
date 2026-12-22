@@ -7,7 +7,9 @@ import org.scalajs.dom
 object App:
   def view: HtmlElement =
     div(
-      // The first stop of the Tab key: straight to the page, past the header's links.
+      cls := "shell",
+      cls("collapsed") <-- Sidebar.collapsed.signal,
+      // The first stop of the Tab key: straight to the page, past the navigation.
       a(cls := "skip-link", href := "#main", "Skip to the page",
         onClick.preventDefault --> (_ => Option(dom.document.getElementById("main"))
           .foreach(_.asInstanceOf[dom.HTMLElement].focus()))),
@@ -15,23 +17,40 @@ object App:
       Router.page --> (page => dom.document.title = s"${title(page)} - z-strawberries"),
       // A project that is gone would leave every page empty and offline: fall back.
       ServerApi.org --> (Project.checkExists(_)),
-      Header.view,
-      Quiet.watch,
-      Quiet.banner,
-      // While the live connection is lost, say so on every page; it goes when it is back.
-      // Not on the sign-in form: there the connection is refused on purpose.
-      child.maybe <-- LiveEvents.connected.signal.combineWith(Auth.needed.signal)
-        .map((state, signIn) => Option.when(state.contains(false) && !signIn)(
-        div(cls := "offline-banner", role := "status",
-          strong("Offline. "), "The server can not be reached; trying again. The numbers on this page may be old.")
-      )),
-      // After a 401 the sign-in form replaces the page, so the page stops calling the server.
-      mainTag(cls := "page", idAttr := "main", tabIndex := -1, child <-- Router.page.combineWith(Auth.needed.signal).map {
-        case (_, true)     => Auth.view
-        case (page, false) => render(page)
-      }),
+      // The sidebar keeps one live connection of its own, so the strawberry shows the
+      // connection on every page.
+      LiveEvents.watched --> Observer.empty,
+      Sidebar.topbar,
+      Sidebar.view,
+      Sidebar.backdrop,
+      div(
+        cls := "shell-main",
+        Quiet.watch,
+        Quiet.banner,
+        // While the live connection is lost, say so on every page; it goes when it is back.
+        // Not on the sign-in form: there the connection is refused on purpose.
+        child.maybe <-- LiveEvents.connected.signal.combineWith(Auth.needed.signal)
+          .map((state, signIn) => Option.when(state.contains(false) && !signIn)(
+          div(cls := "offline-banner", role := "status",
+            strong("Offline. "), "The server can not be reached; trying again. The numbers on this page may be old.")
+        )),
+        // After a 401 the sign-in form replaces the page, so the page stops calling the server.
+        mainTag(cls := "page", idAttr := "main", tabIndex := -1,
+          cls <-- Router.page.map(p => s"page-${pageClass(p)}"),
+          child <-- Router.page.combineWith(Auth.needed.signal).map {
+          case (_, true)     => Auth.view
+          case (page, false) => render(page)
+        })
+      ),
       Toast.view
     )
+
+  // A class per page, so a page can have its own width (the console and the overview are wider).
+  private def pageClass(page: Page): String =
+    page match
+      case Page.Overview => "overview"
+      case Page.Console  => "console"
+      case _             => "default"
 
   // A new page element is built each time the page changes. Its live streams start when it
   // is shown and stop when it is replaced, so a hidden page never talks to the server.

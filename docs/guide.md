@@ -275,7 +275,7 @@ z-strawberries project delete shop --yes             # with its jobs, topics and
 Every call goes to one project: `GET /projects/shop/jobs`, or `GET /jobs` with the header
 `X-Project: shop`; without either, to `default`. `--project` (or `$ZSTRAWBERRIES_PROJECT`)
 does it for the command line and `X-Project` for the clients. In the dashboard, the project
-picker in the header switches every page, and the **Manage** page creates, changes and
+picker in the sidebar switches every page, and the **Manage** page creates, changes and
 removes projects. API: [docs/api.md](api.md#organization-and-projects).
 
 ## Backup and restore

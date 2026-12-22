@@ -52,7 +52,6 @@ object Permissions:
     r("GET /favicon.ico", V, Public, "dashboard.files"),
     r("GET /icon.svg", V, Public, "dashboard.files"),
     r("GET /dashboard.css", V, Public, "dashboard.files"),
-    r("GET /eink.css", V, Public, "dashboard.files"),
     r("GET /ask.css", V, Public, "dashboard.files"),
     r("GET /security.css", V, Public, "dashboard.files"),
     r("GET /alerts.css", V, Public, "dashboard.files"),

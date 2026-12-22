@@ -79,6 +79,10 @@ object Format:
   /** 0.237 -> "23.7%". */
   def percent(share: Double): String = f"${share * 100}%.1f%%"
 
+  /** 12345 -> "12,345": big numbers are easier to read with a separator. */
+  def thousands(n: Int): String =
+    n.toString.reverse.grouped(3).mkString(",").reverse.replace("-,", "-")
+
   def plural(n: Int, word: String): String = if n == 1 then s"1 $word" else s"$n ${word}s"
 
   /** The first 8 characters of a job id are enough to tell jobs apart on screen. */

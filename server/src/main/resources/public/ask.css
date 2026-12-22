@@ -1,7 +1,6 @@
 /* The Ask page (the built-in assistant): the chat, its answers, the tools it used, a change
    waiting for Confirm, and the business context editor. Colors come from the variables of
-   dashboard.css, so eink.css (loaded before this file) gives it the E Ink look too; the
-   html-prefixed rules at the end make it flat and sharp there. */
+   dashboard.css, so it follows the light and dark colors. */
 .ask-page .page-head { margin-bottom: 8px; }
 .ask-chat { max-width: 920px; }
 .ask-mode { margin: 0 0 12px; }
@@ -42,11 +41,3 @@
 @media (max-width: 700px) {
   .ask-user { max-width: 100%; }
 }
-
-/* E Ink: paper, ink and sharp lines; no tints behind text. */
-html .ask-msg, html .ask-pending, html .md-code { border-radius: 3px; border-color: var(--ink); }
-html .ask-user { background: var(--tint); }
-html .ask-note { border-color: var(--rule); }
-html .ask-problem { border-width: 2px; color: var(--ink); font-weight: 600; }
-html .ask-pending { border-width: 3px; }
-html .ask-text code, html .md-code { background: var(--sheet); }
