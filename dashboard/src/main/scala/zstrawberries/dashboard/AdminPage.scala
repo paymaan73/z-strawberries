@@ -8,7 +8,7 @@ import org.scalajs.dom
 import zstrawberries.model.*
 
 object AdminPage:
-  private val roles = List("viewer", "operator", "admin")
+  private val roles = List("viewer", "operator", "admin", "worker")
 
   def view: HtmlElement =
     val reloads  = EventBus[Unit]()
@@ -25,8 +25,9 @@ object AdminPage:
       h1("Admin"),
       p(cls := "lead", "Who may do what. Roles: viewer reads everything it can see, operator " +
         "also retries, stops, pauses and enqueues, admin also manages projects, queues, keys, " +
-        "users and settings. A role is for the whole organization or one project. Every change " +
-        "here is in the audit log."),
+        "users and settings; worker only leases and runs the jobs of external queues (pull " +
+        "workers) and reads nothing else. A role is for the whole organization or one project. " +
+        "Every change here is in the audit log."),
       child.maybe <-- shown.signal.map(_.map(tokenBox(_, () => shown.set(None)))),
       sectionTag(
         cls := "card wide",

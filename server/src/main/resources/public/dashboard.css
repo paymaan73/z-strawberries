@@ -1518,3 +1518,11 @@ details.more .facts { margin-top: 10px; }
   .nav-link.active { outline: 2px solid CanvasText; }
   .meter, .progress { border: 1px solid CanvasText; }
 }
+
+/* Pull workers (docs/workers.md): external queues and the workers that lease their jobs. */
+.external-pill { margin-left: 6px; background: var(--info-bg); color: var(--info); }
+.pull-workers { margin-bottom: 20px; }
+.pull-worker-table td .pill { margin-right: 4px; }
+.pull-worker-table .ok-pill { background: var(--good-bg); color: var(--good); }
+.pj-external { gap: 6px; }
+.pj-external input[type="checkbox"] { width: auto; }

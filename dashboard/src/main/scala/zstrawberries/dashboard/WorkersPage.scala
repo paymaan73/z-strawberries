@@ -1,7 +1,8 @@
 // Workers: job handlers written as small scripts in JavaScript, Python or Ruby, stored with
 // the project. A job names a worker as its handler like any handler in the server's code.
 // The page lists them and has an editor with starter templates and a test run that works
-// before the worker is saved.
+// before the worker is saved. Above them: the pull workers outside the server that lease the
+// jobs of external queues (docs/workers.md).
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
@@ -15,8 +16,10 @@ object WorkersPage:
     * its own address, so Back returns to the list and a worker can be linked to. */
   def view(open: Option[String]): HtmlElement =
     open match
-      case None => div(cls := "workers-page", list(Refresh.load(EventStream.unit())(ServerApi.scripts),
-                     (w, _) => Router.go(Page.Worker(w.fold("")(_.name)))))
+      case None => div(cls := "workers-page",
+                     pullWorkers(Refresh.load(Refresh.onAnyChange)(ServerApi.pullWorkers)),
+                     list(Refresh.load(EventStream.unit())(ServerApi.scripts),
+                       (w, _) => Router.go(Page.Worker(w.fold("")(_.name)))))
       case Some(name) =>
         // Loaded once: the editor keeps what is typed while the list changes around it.
         div(
@@ -34,6 +37,48 @@ object WorkersPage:
                 )
           }
         )
+
+  // ---- Pull workers ----------------------------------------------------------------------
+
+  // The workers of external queues: who called lately, what it polls, the jobs it holds.
+  private def pullWorkers(info: Signal[Option[Reply[List[ExternalWorker]]]]): HtmlElement =
+    div(
+      cls := "card pull-workers",
+      div(cls := "card-title-row",
+        h2(cls := "card-title", "Pull workers"),
+        span(cls := "count-badge muted-badge",
+          text <-- info.map(_.flatMap(_.toOption).fold("-")(_.size.toString))),
+        span(cls := "card-hint", "Programs outside the server that lease the jobs of external queues.")),
+      child <-- Loaded.view(info) { list =>
+        if list.isEmpty then
+          EmptyState("workers", "No pull worker has called lately",
+            "Mark a queue external in the project's queues; its workers lease jobs with " +
+              "POST /workers/lease (see docs/workers.md).", None)
+        else
+          div(cls := "table-scroll",
+            table(
+              cls := "data-table pull-worker-table",
+              thead(tr(th("Worker"), th("Queues"), th("Last seen"), th(cls := "opt", "State"),
+                th("Jobs held"))),
+              tbody(list.map(w =>
+                tr(
+                  td(code(w.name)),
+                  td(w.queues.map(q => Router.link(Page.Jobs(queue = q), cls := "pill", q))),
+                  td(title := Format.stamp(w.lastSeenAt), Format.stamp(w.lastSeenAt)),
+                  td(cls := "opt", span(cls := (if w.polling then "pill ok-pill" else "pill"),
+                    if w.polling then "waiting for jobs" else "idle")),
+                  td(
+                    if w.jobs.isEmpty then span(cls := "muted", "-")
+                    else div(w.jobs.map(j =>
+                      div(a(href := Page.address(Page.JobDetail(j.id), Project.current), title := j.id,
+                          code(Format.shortId(j.id))),
+                        span(cls := "muted small", s" ${j.handler}, attempt ${j.attempt}, lease until " +
+                          Format.stamp(j.leaseExpiresAt)))))
+                  )
+                )))
+            ))
+      }
+    )
 
   // ---- The list ------------------------------------------------------------------------
 

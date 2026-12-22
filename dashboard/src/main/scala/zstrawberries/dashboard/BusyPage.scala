@@ -88,7 +88,9 @@ object BusyPage:
       td(a(href := link, title := id, code(Format.shortId(id)))),
       td(div(cls := "clip", title := first.project, first.project)),
       td(div(cls := "clip", title := first.queue, first.queue)),
-      td(cls := "opt", div(cls := "clip", title := first.handler, first.handler)),
+      td(cls := "opt", div(cls := "clip", title := first.handler, first.handler),
+        child <-- job.map(_.worker).distinct.map(_.fold(emptyNode)(w =>
+          div(cls := "muted small clip", title := s"leased by pull worker $w", s"worker $w")))),
       child <-- cluster.map(on => if on then td(text <-- job.map(_.node)) else emptyNode),
       td(
         title := s"started ${Format.stamp(first.startedAt)}",

@@ -10,6 +10,9 @@ import zstrawberries.model.*
 object ServerApi:
   def queues: EventStream[Reply[List[QueueInfo]]] = Http.get("/queues")
 
+  /** The pull workers of the project (docs/workers.md). */
+  def pullWorkers: EventStream[Reply[List[ExternalWorker]]] = Http.get("/workers")
+
   /** Only the names of the queues (no names if the call failed). For drop-down lists. */
   def queueNames: EventStream[List[String]] =
     queues.map(_.toOption.toList.flatten.map(_.config.name))
