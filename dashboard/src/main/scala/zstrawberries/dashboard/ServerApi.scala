@@ -107,6 +107,20 @@ object ServerApi:
   /** Runs an ended job (Failed, Stopped, Interrupted, Cancelled, Dropped) again. */
   def retryJob(id: String): EventStream[Reply[Job]] = Http.post(s"/jobs/$id/retry", "")
 
+  /** Replays an ended job in a sandbox (docs/replay.md) and answers the comparison. */
+  def replay(id: String, req: RehearsalRequest): EventStream[Reply[Rehearsal]] =
+    Http.post(s"/jobs/$id/replays", req.toJson)
+
+  def replays(id: String): EventStream[Reply[List[RehearsalSummary]]] =
+    Http.get(s"/jobs/$id/replays")
+
+  def replayOf(id: String, replay: String): EventStream[Reply[Rehearsal]] =
+    Http.get(s"/jobs/$id/replays/${encodeURIComponent(replay)}")
+
+  /** Runs the job again for real with the payload of a replay that worked. */
+  def promoteReplay(id: String, replay: String): EventStream[Reply[Job]] =
+    Http.post(s"/jobs/$id/replays/${encodeURIComponent(replay)}/promote", "")
+
   /** Runs the ended jobs that match the filters again; with dryRun only counts them. */
   def retryJobs(req: RetryJobs): EventStream[Reply[RetryResult]] = Http.post("/jobs/retry", req.toJson)
 

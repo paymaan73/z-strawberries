@@ -137,6 +137,14 @@ object Permissions:
     r("POST /jobs/{id}/run-now", O, Project, "jobs.run-now"),
     r("POST /jobs/{id}/retry", O, Project, "jobs.retry"),
     r("POST /jobs/{id}/kill", O, Project, "jobs.kill"),
+    // Replays (docs/replay.md): replaying runs the handler (in a sandbox), so it needs
+    // operator, as does allowLive in its body (operators may run jobs for real anyway);
+    // results and recorded calls show what the job read and sent, like its payload.
+    r("POST /jobs/{id}/replays", O, Project, "jobs.replay"),
+    r("GET /jobs/{id}/replays", V, Project, "jobs.replays"),
+    r("GET /jobs/{id}/replays/{replayId}", V, Project, "jobs.replay-read"),
+    r("POST /jobs/{id}/replays/{replayId}/promote", O, Project, "jobs.replay-promote"),
+    r("GET /jobs/{id}/calls", V, Project, "jobs.calls"),
     r("GET /usage", V, Project, "usage.read"),
     r("GET /batches", V, Project, "batches.list"),
     r("GET /batches/{id}", V, Project, "batches.read"),

@@ -18,7 +18,8 @@ final case class MemoryState(
     pausedQueues: Map[String, Long] = Map.empty,   // paused queue -> paused since (epoch millis)
     // Unique key -> ids of the remembered jobs with it. Built from the jobs, never logged.
     uniques: Map[String, Set[String]] = Map.empty,
-    alerts: zstrawberries.alerts.AlertState = zstrawberries.alerts.AlertState() // docs/alerts.md
+    alerts: zstrawberries.alerts.AlertState = zstrawberries.alerts.AlertState(), // docs/alerts.md
+    calls: Map[String, Vector[RecordedCall]] = Map.empty // recorded outside calls, by job
 ):
   def saveScript(script: ScriptWorker): MemoryState = copy(scripts = scripts.updated(script.name, script))
   def deleteScript(name: String): MemoryState        = copy(scripts = scripts - name)
@@ -41,7 +42,8 @@ final case class MemoryState(
 
   def deleteJob(id: String): MemoryState =
     val keys = indexUnique(jobs.get(id).flatMap(_.unique).map(_.key), None, id)
-    copy(jobs = jobs - id, timelines = timelines - id, effects = effects - id, uniques = keys)
+    copy(jobs = jobs - id, timelines = timelines - id, effects = effects - id, calls = calls - id,
+      uniques = keys)
 
   /** The remembered jobs with this unique key. */
   def byUniqueKey(key: String): List[Job] =
@@ -71,6 +73,14 @@ final case class MemoryState(
       val old  = effects.getOrElse(s.jobId, Vector.empty).filterNot(_.seq == s.seq)
       val list = (old :+ s).sortBy(_.seq)
       copy(effects = effects.updated(s.jobId, list))
+
+  // A recorded call of an unknown job is ignored, the same call twice too (by its number).
+  def recordCall(c: RecordedCall): MemoryState =
+    if !jobs.contains(c.jobId) then this
+    else
+      val old = calls.getOrElse(c.jobId, Vector.empty)
+      if old.exists(_.n == c.n) then this
+      else copy(calls = calls.updated(c.jobId, (old :+ c).sortBy(_.n)))
 
   // Retention: when too many finished jobs are remembered, forget the oldest one.
   private def rememberFinished(id: String): MemoryState =

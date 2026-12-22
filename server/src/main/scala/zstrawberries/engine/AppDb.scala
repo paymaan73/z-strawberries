@@ -5,8 +5,15 @@ package zstrawberries.engine
 import java.sql.DriverManager
 import zio.*
 
-final class AppDb(url: String):
+trait AppDb:
   /** Runs INSERT/UPDATE/DELETE with `?` parameters; returns the changed row count. */
+  def execute(sql: String, args: Any*): Task[Int]
+
+  /** Runs a SELECT and returns the first column of every row as text. */
+  def strings(sql: String, args: Any*): Task[List[String]]
+
+/** The real database, over JDBC. */
+final class JdbcAppDb(url: String) extends AppDb:
   def execute(sql: String, args: Any*): Task[Int] =
     ZIO.attemptBlocking {
       val connection = DriverManager.getConnection(url)
@@ -17,7 +24,6 @@ final class AppDb(url: String):
       finally connection.close()
     }
 
-  /** Runs a SELECT and returns the first column of every row as text. */
   def strings(sql: String, args: Any*): Task[List[String]] =
     ZIO.attemptBlocking {
       val connection = DriverManager.getConnection(url)
@@ -34,7 +40,7 @@ final class AppDb(url: String):
 object AppDb:
   /** A fresh in-memory database with the demo tables. `name` keeps test DBs apart. */
   def make(name: String = "app"): Task[AppDb] =
-    val db = AppDb(s"jdbc:h2:mem:$name;DB_CLOSE_DELAY=-1")
+    val db = JdbcAppDb(s"jdbc:h2:mem:$name;DB_CLOSE_DELAY=-1")
     for
       _ <- db.execute("CREATE TABLE IF NOT EXISTS demo_users (name VARCHAR PRIMARY KEY)")
       _ <- db.execute("CREATE TABLE IF NOT EXISTS report_parts (part VARCHAR PRIMARY KEY)")

@@ -16,6 +16,7 @@ All settings are environment variables. The most used:
 | `ZSTRAWBERRIES_ORG`, `ZSTRAWBERRIES_ORG_TITLE` | `default` | the organization, fixed at build or start |
 | `ZSTRAWBERRIES_SCRIPTS` | `off` | `on` allows script workers |
 | `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | finished jobs kept (unfinished jobs are always kept) |
+| `ZSTRAWBERRIES_RECORD_CALLS` | `on` | record the calls of jobs for replays ([replay.md](replay.md)); `off` to stop |
 | `ZSTRAWBERRIES_MAX_BODY_MB` | `256` | the largest request body; a backup to restore must fit |
 | `ZSTRAWBERRIES_CLUSTER`, `ZSTRAWBERRIES_NODE_ID` | (none: single node) | cluster members and this node's id |
 | `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal, how long running jobs may take to end |

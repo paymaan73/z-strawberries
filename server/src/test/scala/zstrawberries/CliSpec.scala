@@ -99,6 +99,38 @@ object CliSpec extends ZIOSpecDefault:
         listed._1 == 0
       )
     },
+    test("replay a job, with an edited payload from a file, show, list, promote and calls") {
+      val pay = JobHandler("pay", ctx =>
+        ctx.http("charge")(ctx.tools.http.post("http://pay", ctx.paramOr("amount", "1")))(_ =>
+          ZIO.unit) *> ZIO.when(ctx.paramOr("fail", "") == "yes")(ctx.fail("declined", "no")).unit)
+      for
+        engine <- TestKit.engine(Setup(List(queue("q")), List(pay), Nil))
+        port   <- Server.install(ApiRoutes.routes(engine))
+        url     = s"http://localhost:$port"
+        job    <- enqueue(engine, request("q", "pay", "amount" -> "5", "fail" -> "yes"))
+        _      <- waitForStatus(engine, job.id, JobStatus.Failed)
+        same   <- cli(url, "replay", job.id.take(8))
+        file   <- ZIO.attempt(java.nio.file.Files.createTempFile("zs-payload", ".json"))
+        _      <- ZIO.attempt(java.nio.file.Files.writeString(file, "{\"amount\": 6}"))
+        edited <- cli(url, "replay", job.id.take(8), "--payload", file.toString)
+        _      <- ZIO.attempt(java.nio.file.Files.writeString(file, "{\"amount\": \"5\"}"))
+        good   <- cli(url, "replay", job.id.take(8), "--payload", file.toString, "--json")
+        r      <- ZIO.fromEither(zio.json.DecoderOps(good._2).fromJson[Rehearsal])
+                    .mapError(RuntimeException(_))
+        shown  <- cli(url, "replay", "show", job.id.take(8), r.id)
+        listed <- cli(url, "replays", job.id.take(8))
+        calls  <- cli(url, "calls", job.id.take(8))
+        moved  <- cli(url, "replay", "promote", job.id.take(8), r.id)
+        done   <- waitForStatus(engine, job.id, JobStatus.Succeeded)
+        notes  <- Cli.console("replay x --payload f.json", url, None)
+      yield assertTrue(
+        same._1 == 0, same._2.contains("declined"), same._2.contains("recorded #1"),
+        edited._2.contains("BLOCKED"), edited._2.contains("edited: amount"),
+        edited._2.contains("recorded 5 (recorded #1)"),
+        r.status == RehearsalStatus.Succeeded, shown._2.contains("replay promote"),
+        listed._2.split("\n").length == 4, calls._2.contains("http POST http://pay"),
+        moved._1 == 0, done.payload == Map("amount" -> "5"), notes.exitCode == 2)
+    },
     test("the job view: '-' without progress, kept side effects, saved steps in number order") {
       val job = Job("j1", "q", "h", Map.empty, None, JobStatus.Interrupted, 1, 0, None, None, None, None, None, 1, 1,
         checkpoints = Map("step:row 10" -> "10", "step:row 2" -> "2", "step:row 1" -> "1"))

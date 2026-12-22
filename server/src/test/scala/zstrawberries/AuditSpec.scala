@@ -37,6 +37,26 @@ object AuditSpec extends ZIOSpecDefault:
         r.node == "single",
         r.hash.length == 64, r.seq == 1L)
     },
+    test("a replay needs operator, its result viewer; the replay and its allow-live are audited") {
+      for
+        a      <- app()
+        op     <- key(a.sec, "op", Grant(Operator))
+        viewer <- key(a.sec, "viewer", Grant(Viewer))
+        job    <- body(a.routes, post("/jobs", op, enqueueBody())).flatMap(r => as[Job](r._2))
+        _      <- TestKit.waitForStatus(a.engines("default"), job.id, JobStatus.Succeeded)
+        denied <- code(a.routes, post(s"/jobs/${job.id}/replays", viewer))
+        made   <- body(a.routes, post(s"/jobs/${job.id}/replays", op,
+                    RehearsalRequest(allowLive = true).toJson)).flatMap(r => as[Rehearsal](r._2))
+        seen   <- code(a.routes, get(s"/jobs/${job.id}/replays/${made.id}", viewer))
+        list   <- code(a.routes, get(s"/jobs/${job.id}/replays", viewer))
+        calls  <- code(a.routes, get(s"/jobs/${job.id}/calls", viewer))
+        _      <- a.sec.audit.flush
+        page   <- a.sec.audit.query(AuditFilter(action = Some("jobs.replay")))
+        byRes   = page.records.map(r => r.result -> r.target).toMap
+      yield assertTrue(denied == 403, made.status == RehearsalStatus.Succeeded, seen == 200,
+        list == 200, calls == 200, made.by == "op", page.records.size == 2,
+        byRes("ok") == s"${job.id}/replays/${made.id} allow-live", byRes.contains("denied"))
+    },
     test("denied and unauthenticated changes are recorded too; reads are not by default") {
       for
         a      <- app()

@@ -24,6 +24,9 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
   def saveSideEffect(effect: SideEffect): UIO[Unit] =
     change(memory.saveSideEffect(effect), EffectSaved(effect)).unit
 
+  def recordCall(call: RecordedCall): UIO[Unit] =
+    change(memory.recordCall(call), CallRecorded(call)).unit
+
   // Every read is served from memory.
   def get(id: String): UIO[Option[Job]] = memory.get(id)
   def byIdempotencyKey(key: String): UIO[Option[Job]] = memory.byIdempotencyKey(key)
@@ -33,6 +36,7 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
   def children(parentId: String): UIO[List[Job]]       = memory.children(parentId)
   def timeline(id: String): UIO[List[TimelineEvent]]   = memory.timeline(id)
   def sideEffects(id: String): UIO[List[SideEffect]]   = memory.sideEffects(id)
+  def recordedCalls(id: String): UIO[List[RecordedCall]] = memory.recordedCalls(id)
   def unfinished: UIO[List[Job]]                       = memory.unfinished
   def topics: UIO[Option[List[TopicInfo]]]             = memory.topics
 

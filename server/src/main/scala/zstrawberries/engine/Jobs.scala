@@ -166,11 +166,27 @@ final class Jobs(
   /** Runs an ended job again (Failed, Stopped, Interrupted, Cancelled or Dropped), from its
     * first attempt; the steps it saved are kept, so it goes on where it stopped. */
   def retry(id: String): IO[ApiError, Job] =
+    retryAs(id, identity, job => s"run again by hand after it ended ${job.status}")
+
+  /** Runs an ended job again with another payload (and handler): the promote of a replay
+    * (docs/replay.md). `fresh` forgets the steps it saved, as the replay did. */
+  def retryWith(id: String, payload: Map[String, String], handler: String, fresh: Boolean,
+      why: String): IO[ApiError, Job] =
+    for
+      job <- find(id)
+      _   <- ZIO.when(handlers.get(handler).isEmpty)(
+               ZIO.fail(BadRequest(s"no handler named '$handler'")))
+      _   <- ZIO.fromEither(fits(job.queue, payload)).mapError(BadRequest(_))
+      out <- retryAs(id, j => j.copy(payload = payload, handler = handler,
+               checkpoints = if fresh then Map.empty else j.checkpoints), _ => why)
+    yield out
+
+  private def retryAs(id: String, change: Job => Job, note: Job => String): IO[ApiError, Job] =
     find(id).flatMap { job =>
       Jobs.whyNotRetried(job) match
         case Some(why) => ZIO.fail(Conflict(s"job $id $why"))
         case None      =>
-          val again = queues.requeue(job, s"run again by hand after it ended ${job.status}")
+          val again = queues.requeue(change(job), note(job))
           // Run again, it would hold its unique key again: not while another job holds it.
           job.unique.fold(again)(u =>
             uniques.locked(u.key)(holder(u.key, job.id).flatMap {

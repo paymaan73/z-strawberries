@@ -22,7 +22,8 @@ final case class Engine(
     handlers: Handlers,
     backups: Backups,
     scripts: ScriptWorkers,
-    batches: Batches
+    batches: Batches,
+    rehearsals: Rehearsals // replays of finished jobs (docs/replay.md)
 ):
   def handlerNames: List[String] = handlers.names
   def jobsRetryable: List[zstrawberries.model.JobStatus] = Jobs.retryable
@@ -51,6 +52,7 @@ object Engine:
                        tools.clusterVersion, uniques, tools.telemetry, tools.project)
       _           <- jobsLater.succeed(jobs)
       batches     <- Batches.make(store, jobs, completions)
+      rehearsals  <- Rehearsals.make(store, handlers, queues, jobs, tools)
       _           <- ZIO.foreachDiscard(setup.queues)(q =>
                        ZIO.fromEither(RetryPolicy.check(q.retry, q.name, n => setup.queues.exists(_.name == n),
                          handlers.get(_).isDefined)).orDieWith(e => IllegalArgumentException(s"queue ${q.name}: $e")))
@@ -70,7 +72,7 @@ object Engine:
       _           <- StuckWatch.check(queues, running, recorder, tools)
                        .repeat(Schedule.spaced(StuckWatch.every)).forkScoped
       engine       = Engine(tools.project, tools.node, jobs, queues, topics, races, flows, recorder,
-                       running, store, handlers, backups, scripts, batches)
+                       running, store, handlers, backups, scripts, batches, rehearsals)
       _           <- tools.started(engine)
     yield engine
 

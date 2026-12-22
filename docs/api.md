@@ -251,6 +251,21 @@ knows alerts yet).
 | POST | `/alerts/channels/{channelName}/test` | Send a test message now; answers `{"ok":true,"message":"sent to ops"}` or what the receiver answered | 404 |
 | POST | `/slack/commands`, `/slack/events`, `/slack/interactions` | The Slack app ([slack.md](slack.md)). No API key: Slack signs each request with the signing secret | 401 bad signature, 404 Slack not set up |
 
+## Replays
+
+Replay an ended job in a sandbox: its HTTP calls and SQL queries are answered from the
+calls it recorded, nothing reaches your services or database and the job does not change;
+see [replay.md](replay.md) for the matching rules and the result. Replaying and promoting
+need operator, the rest viewer.
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| POST | `/jobs/{id}/replays` | Replay the job and wait for the result (`RehearsalRequest`: `payload`, `handler`, `allowLive`, `fresh`, all optional). Answers a `Rehearsal`: `status`, `error`, `errorCode`, `steps` (each call with its `outcome` `InOrder`, `OutOfOrder`, `EarlierAttempt`, `Blocked` or `Live`, the `recorded` call that answered it or the `nearest` one, request, answer and timing), `missing`, `original`, `timeline`, `editedKeys`. A call nothing answers fails with code `replay_blocked` unless `allowLive` | 400 unknown handler or bad body, 404, 409 job not ended, a script worker without `allowLive` |
+| GET | `/jobs/{id}/replays` | The replays of the job kept on this node (an hour, at most 200 per project), newest first | 404 |
+| GET | `/jobs/{id}/replays/{replayId}` | One replay | 404 unknown or expired |
+| POST | `/jobs/{id}/replays/{replayId}/promote` | Run the job again for real with the payload (and handler) of a replay that succeeded with an edited payload or another handler, like a retry; answers the job | 400 payload too big for the queue, 404, 409 replay failed, not edited, promoted already, or the job can not run again |
+| GET | `/jobs/{id}/calls` | The calls the job made through `ctx.tools`, in order: `n`, `attempt`, `kind`, `method`, `target`, `body`, `response`, `ok`, `error`, `durationMs`, `effect`, `undo`, `truncated` | 404 |
+
 ## Endpoints
 
 | Method | Path | Description | Errors |
@@ -264,6 +279,7 @@ knows alerts yet).
 | POST | `/jobs/{id}/kill` | Force kill a running job that does not respond: `Failed` with code `killed` at once, not run again; a side effect it started may still finish | 404, 409 if not running |
 | POST | `/jobs/{id}/reschedule` | Give a scheduled job a new time (`RescheduleRequest`) | 400, 404, 409 if not scheduled |
 | POST | `/jobs/{id}/run-now` | Run a scheduled job now; a recurring one gets one extra run and keeps its schedule | 404, 409 if not scheduled |
+| POST | `/jobs/{id}/replays` | Replay an ended job in a sandbox; see [Replays](#replays) | 400, 404, 409 |
 | GET | `/queues` | Queues with settings, running and waiting counts, waiting jobs per lane, jobs per status, `paused` and `pausedSince`, `stuck` (running jobs marked stuck), and `saturation` (`workers`, `busy`, `waiting`, `oldestWaitSeconds`, `saturatedSeconds`, `hint`) | |
 | POST | `/queues/{name}/pause` | Pause one queue: none of its jobs (and no new attempt of a running one) starts, running jobs go on to their end, new jobs are accepted and wait. Kept in the project's log: it stays after a restart and on a new cluster leader. Answers the queue | 404 unknown queue, 409 while a cluster is being upgraded (not every node runs 0.10.0 yet) |
 | POST | `/queues/{name}/resume` | Resume a paused queue: its jobs start again. Answers the queue | 404, 409 as above |
