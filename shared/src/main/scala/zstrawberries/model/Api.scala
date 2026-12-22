@@ -105,6 +105,11 @@ final case class FlowResponse(parent: Job, children: List[Job]) derives JsonCode
 
 final case class Ack(message: String) derives JsonCodec, Schema
 
+/** A file sent with POST /files, for stream_import (docs/stream-imports.md). It is kept on
+  * the node that received it. `createdAt` in epoch milliseconds. */
+final case class UploadedFile(id: String, name: String, bytes: Long, sha256: String, createdAt: Long)
+    derives JsonCodec, Schema
+
 /** Whether this server is quiet (starts no new job), how many jobs it still runs, and
   * which queues are paused. */
 final case class QuietState(

@@ -22,6 +22,13 @@ trait HttpCalls:
   def send(url: String, body: String, headers: List[(String, String)]): Task[HttpReply] =
     post(url, body).map(HttpReply(200, _))
 
+  /** Reads `url` with a GET and hands its body to `use` as a stream, with its size when the
+    * answer says it (Content-Length), so a large file is never held in memory. Fails on a
+    * non-2xx status with an HttpStatusError. Not recorded for replays (a file is too large
+    * to keep); an implementation that can not read URLs fails. */
+  def download[A](url: String)(use: (Option[Long], java.io.InputStream) => Task[A]): Task[A] =
+    ZIO.fail(UnsupportedOperationException(s"these HTTP calls can not read ${Redact.text(url)}"))
+
 /** The real HTTP calls, made with the zio-http Client. A request without a Content-Type of
   * its own is sent as application/json (handlers post JSON; a Rails app parses a body
   * without one as a form). Error texts name the URL with its secrets redacted. */
@@ -49,6 +56,25 @@ final class ZioHttpCalls(client: Client) extends HttpCalls:
                   )
     yield answer
 
+  override def download[A](url: String)(use: (Option[Long], java.io.InputStream) => Task[A]): Task[A] =
+    ZIO.scoped {
+      for
+        target   <- ZIO.fromEither(URL.decode(url))
+                      .mapError(e => IllegalArgumentException(s"not a URL: ${Redact.text(url)}"))
+        trace    <- Telemetry.outgoingHeaders
+        request   = Request.get(target).addHeaders(Headers(trace.toList.map((k, v) => Header.Custom(k, v))))
+        response <- client.request(request)
+        _        <- ZIO.when(!response.status.isSuccess)(
+                      response.body.asString.orElseSucceed("").flatMap(text =>
+                        ZIO.fail(HttpStatusError(response.status.code,
+                          s"GET ${Redact.text(url)} -> ${response.status.code}: ${Redact.text(text.take(2000))}",
+                          text.take(8000), Map.empty))))
+        size      = response.header(Header.ContentLength).map(_.length)
+        in       <- response.body.asStream.toInputStream
+        result   <- use(size, in)
+      yield result
+    }
+
 object ZioHttpCalls:
   val json = "application/json; charset=utf-8"
 
@@ -67,7 +93,8 @@ final case class Tools(http: HttpCalls, appDb: AppDb, baseUrl: String, scripts: 
     telemetry: Telemetry = Telemetry.off, recordCalls: Boolean = true,
     schemas: zstrawberries.schemas.SchemaConfig =
       zstrawberries.schemas.SchemaConfig.fromEnv(sys.env.get),
-    webhookSecret: Option[String] = Tools.webhookSecretFromEnv(sys.env.get)):
+    webhookSecret: Option[String] = Tools.webhookSecretFromEnv(sys.env.get),
+    uploads: Uploads = Uploads.fromEnv(sys.env.get)):
   def labels: JobMetrics.Labels = JobMetrics.Labels(project, node)
 
 object Tools:
