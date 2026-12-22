@@ -54,6 +54,12 @@ and `stuck_after_seconds` (`maxRuntimeSeconds`, `stuckAfterSeconds`; Go
 that names the holder: `job_id` in Ruby and Python, `jobId` in Node.js, `Error.JobID` in
 Go. `kill(id)` (`Kill` in Go) force kills a running job that does not respond.
 
+The Ruby client also speaks the pull worker protocol ([workers.md](workers.md)):
+`lease(worker:, queues:, max:, lease_seconds:, wait_seconds:)` returns the leased jobs,
+`heartbeat(id, token, progress:)`, `complete(id, token, result:)` and
+`fail_job(id, token, error_class:, error:, backtrace:, retryable:, service:)` report on one,
+and `workers` lists the pull workers. A lost lease raises `LeaseLost` (a `Conflict`).
+
 ```python
 try:
     zs.enqueue("reports", "send_report", {"user": "7"}, priority=7,

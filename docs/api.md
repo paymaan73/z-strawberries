@@ -104,6 +104,9 @@ A queue (in a project's `queues`, or the server's setup) takes three optional li
 | `maxPayloadKb` | `64` | A job whose payload JSON is bigger is refused with 400 (a bulk enqueue names the row) |
 | `memoryMb` | `256` | The payloads of the waiting jobs use at most this much. When it is used up the queue's `strategy` decides: wait (`BackPressure`), drop the new job with 429 (`Dropping`) or drop the oldest waiting jobs (`Sliding`) |
 
+`external: true` makes a queue external: pull workers outside the server lease its jobs and
+the server runs none of them ([Pull workers](#pull-workers)).
+
 The runtime, stuck and kill settings are in [Stuck jobs, runtime limits and force
 kill](#stuck-jobs-runtime-limits-and-force-kill), `agingSeconds` in [Priority and order in a
 queue](#priority-and-order-in-a-queue).
@@ -133,8 +136,30 @@ without interrupting a running job:
   finish (or delete them), then remove it. A job that comes in during the removal fails with
   a message that says so.
 
+- `external` switches a queue between the server's workers and pull workers: internal to
+  external lets the server's workers end after their current job, and the waiting jobs wait
+  for a lease; external to internal starts the server's workers for the waiting jobs. A
+  leased job finishes under its lease ([workers.md](workers.md#external-queues)).
+
 In a cluster the change is committed to the project list and the project's leader applies
 it the same way, within a quarter of a second.
+
+## Pull workers
+
+A queue with `external: true` is run by workers outside the server (a Rails, Node, Python or
+PHP app) that lease its jobs; [workers.md](workers.md) has the protocol, the lease semantics
+and an example worker loop.
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| POST | `/workers/lease` | `{"worker":"host-1:4242","queues":["default","mailers"],"max":5,"leaseSeconds":60,"waitSeconds":20}`: long-poll for up to `max` jobs of these external queues; answers as soon as one is leased, or after `waitSeconds` (at most 30) with `{"jobs":[]}`. Each job has `id`, `queue`, `handler`, `payload`, `attempt`, `maxAttempts`, `leaseToken`, `leaseExpiresAt` and `timeoutSeconds`; it is `Running` | 400 a queue that is not external or a bad value, 404 unknown queue |
+| POST | `/jobs/{id}/heartbeat` | `{"leaseToken":"...","leaseSeconds":60,"progress":42}`: extends the lease; answers `{"ok":true,"stop":false,"leaseExpiresAt":...}`, `stop` true when the job was stopped (abort it and fail it) | 400, 409 `lease_lost` |
+| POST | `/jobs/{id}/complete` | `{"leaseToken":"...","result":{...}}`: the attempt succeeded; `result` is kept as the checkpoint `result` | 409 `lease_lost` (also when the job was stopped meanwhile) |
+| POST | `/jobs/{id}/fail` | `{"leaseToken":"...","error_class":"RuntimeError","error":"boom","backtrace":[...],"retry":true,"service":"urmcore"}`: the attempt failed with `RuntimeError: boom` (code `RuntimeError` for retry rules); `retry: false` fails the job now | 409 `lease_lost` |
+| GET | `/workers` | The pull workers that called lately: `name`, `queues`, `firstSeenAt`, `lastSeenAt`, `polling`, and the `jobs` each holds | |
+
+A lease that is not extended in time fails the attempt with the error class `LeaseExpired`.
+The 409 of these calls is `{"error":"lease_lost","message":"..."}`.
 
 ## Priority and order in a queue
 
@@ -459,7 +484,7 @@ application/json"}` (for `curl -d` without `-H 'Content-Type: application/json'`
 | 400 | invalid request: unknown handler, bad cron expression, a body that is not JSON or misses a field, a query parameter that is not a number |
 | 401 | missing or invalid API key |
 | 404 | unknown job, queue or topic |
-| 409 | the action conflicts with the job's state; a unique key another job holds (the answer has its `jobId`) |
+| 409 | the action conflicts with the job's state; a unique key another job holds (the answer has its `jobId`); a pull worker's lease that is no longer its own (`{"error":"lease_lost","message":...}`, [workers.md](workers.md)) |
 | 422 | the payload breaks its handler's schema in mode `Enforce` ([schemas.md](schemas.md)); the answer has `problems`, each with `kind`, `path`, `expected`, `got` and `message` |
 | 429 | a full `Dropping` queue rejected the job |
 | 503 | the disk is behind: the store's write queue is full. Sent only to requests that add jobs, with `Retry-After` (seconds); try again then |

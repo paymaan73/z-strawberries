@@ -73,6 +73,10 @@ z-strawberries circuit open api.stripe.com  # force open: its jobs are held unti
 z-strawberries circuit reset api.stripe.com # back to automatic, closed
 z-strawberries circuit settings cb.json --host api.stripe.com   # one host's own settings
 z-strawberries queue update payments --hosts api.stripe.com     # its jobs call this host
+z-strawberries queue update mailers --project shop --external true
+                                            # pull workers lease its jobs (docs/workers.md)
+z-strawberries workers --project shop       # pull workers: queues, last seen, jobs held
+z-strawberries key create rails-workers --grants worker:shop   # a key for pull workers only
 z-strawberries schema                       # every handler's payload schema (docs/schemas.md)
 z-strawberries schema show send_email       # fields: stage, presence, types; drift seen
 z-strawberries schema history send_email    # versions, newest first, with what changed

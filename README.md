@@ -155,7 +155,8 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
 - [Handlers](docs/handlers.md)
 - [HTTP API](docs/api.md)
 - [Command line](docs/cli.md)
-- [Clients](docs/clients.md)
+- [Clients](docs/clients.md) and [Pull workers](docs/workers.md) (jobs run by a Rails, Node,
+  Python or PHP app)
 - [Deployment](docs/deployment.md) and [Operations](docs/operations.md)
 - [Cluster mode](docs/cluster.md) and the [Helm chart](deploy/helm/z-strawberries/README.md)
 - [Tracing](docs/tracing.md), [Backups](docs/backups.md) and
