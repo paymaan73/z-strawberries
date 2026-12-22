@@ -60,9 +60,11 @@ object Alerting:
   def withTools(baseUrl: String, scripts: ScriptConfig,
       telemetry: zstrawberries.telemetry.Telemetry = zstrawberries.telemetry.Telemetry.off)
       : ZLayer[Client & AppDb, Nothing, Tools & Alerting] =
-    ZLayer.fromZIOEnvironment(
+    ZLayer.scopedEnvironment(
       for
         client <- ZIO.service[Client]
+        // Jobs call out with their own client: bounded by the attempt's timeout only.
+        jobs   <- Tools.jobClient.build.map(_.get[Client]).orDie
         db     <- ZIO.service[AppDb]
         a      <- make(AlertConfig.fromEnv(baseUrl), client)
         _      <- ZIO.logInfo(if !a.config.on then "alerts: off (ZSTRAWBERRIES_ALERTS=off)"
@@ -70,5 +72,5 @@ object Alerting:
                       (if a.config.smtp.isDefined then "on"
                        else "off (no ZSTRAWBERRIES_SMTP_HOST)"))
       yield ZEnvironment[Tools, Alerting](
-        Tools(ZioHttpCalls(client), db, baseUrl, scripts, WorkSwitch(), started = a.attach,
+        Tools(ZioHttpCalls(jobs), db, baseUrl, scripts, WorkSwitch(), started = a.attach,
           telemetry = telemetry, recordCalls = Tools.recordCallsFromEnv(sys.env)), a))

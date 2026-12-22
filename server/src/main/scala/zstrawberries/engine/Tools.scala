@@ -71,6 +71,18 @@ final case class Tools(http: HttpCalls, appDb: AppDb, baseUrl: String, scripts: 
   def labels: JobMetrics.Labels = JobMetrics.Labels(project, node)
 
 object Tools:
+  /** The HTTP client of the jobs' outside calls (`ctx.http`, the `webhook` handler). It has
+    * no idle timeout (zio-http's default client gives up after 50 s without a byte), so a
+    * call may take as long as its attempt: the queue's `timeoutSeconds` bounds it, and the
+    * runner interrupts it then. Connecting gives up after `connectSeconds`. */
+  val connectSeconds = 10L
+
+  val jobClient: ZLayer[Any, Throwable, Client] =
+    (ZLayer.succeed(ZClient.Config.default.copy(idleTimeout = None,
+      connectionTimeout = Some(connectSeconds.seconds))) ++
+      ZLayer.succeed(zio.http.netty.NettyConfig.defaultWithFastShutdown) ++
+      DnsResolver.default) >>> Client.live
+
   /** The node name of a single server, in metrics and on the Busy page. */
   val singleNode = "single"
 

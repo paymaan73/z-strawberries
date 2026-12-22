@@ -87,6 +87,11 @@ ZS.enqueue(queue: "webhooks", handler: "webhook",
 - Answer with any 2xx when the work is done. Any other status fails the attempt, and the
   queue's retry policy applies (the `webhooks` queue makes 5 attempts with exponential
   backoff). A failure answer can say what went wrong (see "Failure answers" below).
+- **Timeout.** A call may take as long as the attempt: the queue's `timeoutSeconds` (300
+  by default; set it per queue: `queue update webhooks --timeout 900`). When it
+  is up the call is cut, the attempt fails with the error code `timeout` and the retry
+  policy applies. There is no other read timeout; connecting gives up after 10 s (a
+  connection error). Answer quickly and do long work in the background when you can.
 - If the job is stopped, z-strawberries POSTs the same body to `undo_url`.
 - The call, its duration and its result appear in the job's timeline and side effects.
   Secret query parameters of `url` (`token`, `key`, `secret`, `signature` and similar) and

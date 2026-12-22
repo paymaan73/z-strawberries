@@ -72,6 +72,9 @@ All notable changes to this project are documented here. The format follows
   every node runs this version nothing is grouped and changes answer 409.
 - A replay runs as the job's last attempt (`ctx.attempt`), so a webhook body with
   `attempt` matches its recording.
+- The calls of jobs (`ctx.http`, the `webhook` handler) have no idle timeout of their own
+  any more: the queue's `timeoutSeconds` bounds them (before, a receiver that sent nothing
+  for 50 s cut the call whatever the timeout); connecting gives up after 10 s.
 - Cluster protocol version 12: until every node runs this release, a queue with
   `external: true` and a grant of the `worker` role answer 409. Leases are kept on the
   project's leader only; after a failover the new leader runs leased jobs again and their
