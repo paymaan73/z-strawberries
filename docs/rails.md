@@ -1,11 +1,45 @@
 # Rails integration
 
-There are two ways to use z-strawberries from a Rails application. They can be combined.
+There are three ways to use z-strawberries from a Rails application. They can be combined.
 
-1. **Enqueue and manage jobs over HTTP** with the Ruby client. Job logic runs in
+1. **Run ActiveJob (and Sidekiq workers) on z-strawberries** with the
+   `z_strawberries-rails` gem: `config.active_job.queue_adapter = :z_strawberries`. Jobs
+   stay Rails jobs; the server pushes them to a signed endpoint of the app or pull workers
+   lease them. It is the way to move an app off Sidekiq; see
+   [clients/rails/README.md](../clients/rails/README.md).
+2. **Enqueue and manage jobs over HTTP** with the Ruby client. Job logic runs in
    z-strawberries handlers.
-2. **Keep job logic in Rails** with the built-in `webhook` handler. z-strawberries does the
+3. **Keep job logic in Rails** with the built-in `webhook` handler, called by hand. z-strawberries does the
    queuing, ordering, retries, scheduling and monitoring, and calls your app to do the work.
+
+## The ActiveJob adapter
+
+`clients/rails` is a gem (`z_strawberries-rails`, Rails 7.0 to 8.1, Ruby 3.1+) with:
+
+- the ActiveJob adapter (`perform_later`, `set(wait:)`, `perform_all_later`, priorities,
+  the job id as idempotency key);
+- the perform endpoint for push mode, mounted at `/z_strawberries/perform`, which verifies
+  `X-ZS-Signature` and answers failures with the error class, message, backtrace, service
+  and `retry` flag;
+- `z_strawberries-worker` for pull mode (queues with `external: true`), with heartbeats
+  and graceful shutdown;
+- `zs_service "name"` (circuits per upstream service) and `zs_permanent` (no retry);
+- optional routing of plain Sidekiq workers (`perform_async`, `perform_in`, `set`);
+- rake tasks: `z_strawberries:queues:sync`, `z_strawberries:schedules:sync` (from
+  sidekiq-scheduler and sidekiq-cron), `z_strawberries:sidekiq:migrate` (jobs waiting in
+  Sidekiq) and `z_strawberries:check`.
+
+```ruby
+# Gemfile
+gem "z_strawberries-rails", git: "https://github.com/paymaan73/z-strawberries", glob: "clients/rails/*.gemspec"
+
+# config/application.rb
+config.active_job.queue_adapter = :z_strawberries
+```
+
+Configuration, push and pull mode, retries, security and the step-by-step migration from
+Sidekiq are in [clients/rails/README.md](../clients/rails/README.md). The rest of this page
+is about the plain Ruby client and the `webhook` handler.
 
 ## The Ruby client
 
