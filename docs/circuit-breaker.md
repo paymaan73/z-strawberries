@@ -47,6 +47,10 @@ therefore be keyed by a service name instead of a host, written `service:<name>`
   an `AppError` with a `service` from a handler, or a pull worker's `fail` call with a
   `service` ([workers.md](workers.md));
 - a queue can list services in `hosts` (`"hosts":["service:crm"]`).
+- a webhook failure the app answered in the failure format (a JSON body with `error_class`
+  and `error`) never counts against the URL's host: the host is up and the job failed. It
+  counts for the service it names, or the job's payload `service`, and otherwise for no
+  circuit. A plain 5xx, a timeout or a refused connection still counts for the host.
 
 Service circuits work like host circuits in every other way: the same settings, the same
 API with the key in the path (`GET /circuits/service:crm`), the same alerts and metrics.
