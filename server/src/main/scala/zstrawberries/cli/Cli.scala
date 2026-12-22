@@ -132,12 +132,14 @@ object Cli:
       |  script test NAME [k=v ...] [--file FILE [--lang L]]
       |                                              run it once with a payload, see its output
       |
-      |Import (one job per row of a CSV or JSON file)
+      |Import (one job per row of a CSV or JSON file; for one job that reads a whole large
+      |file, see the stream_import handler in docs/stream-imports.md)
       |  import FILE --queue Q --handler H [--key-field F] [--at "YYYY-MM-DD HH:MM" | --delay SEC]
       |          [--spread SEC] [--once PREFIX] [--name TEXT] [--on-complete QUEUE/HANDLER] [--yes]
       |                                              shows an overview of the file; with --yes
       |                                              enqueues one job per row, as one batch
       |                                              (--on-complete runs once when all ended)
+      |""".stripMargin + Tail.usage + "\n" + """
       |
       |Copy jobs in from another job system that keeps them in Redis (Redis is only read)
       |  migrate layouts                             layouts that come with the server
@@ -242,6 +244,8 @@ object Cli:
             "backups verify and restore run on your own computer, not in the console", 2))
         else if cmd.headOption.exists(Set("backup", "restore")) then
           ZIO.succeed(ConsoleResponse("backup and restore work with files: use the Backup page of the dashboard", 2))
+        else if cmd.headOption.contains("tail") then
+          ZIO.succeed(ConsoleResponse("tail follows a file on your own computer: run it there", 2))
         else if cmd.headOption.contains("import") then
           ZIO.succeed(ConsoleResponse("import works with files: use the Import page of the dashboard", 2))
         else if cmd.headOption.contains("circuit") && cmd.lift(1).contains("settings") &&
@@ -522,6 +526,9 @@ object Cli:
                      else raw(api.post("/jobs/bulk", req.toJson))(t =>
                        api.as[BulkResult](t).map(r => s"$view\n\n${View.bulkResult(r, queue)}"))
         yield out
+      case "tail" :: file :: Nil =>
+        Tail.settings(file, o, flags).flatMap(s =>
+          Tail.run(api, s, line => Console.printLine(line).orDie))
       case "migrate" :: "layouts" :: Nil =>
         raw(api.get("/migrate/layouts"))(t => api.as[List[RedisLayout]](t).map(View.layouts))
       case "migrate" :: "layout" :: name :: Nil =>
@@ -798,7 +805,7 @@ object Cli:
 
   // --name value options, --json style flags, and the remaining words.
   private val flagNames = Set("json", "yes", "running", "wait", "all", "no-check", "remove",
-    "allow-live", "fresh", "enforce")
+    "allow-live", "fresh", "enforce", "from-start")
   private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
     o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
 

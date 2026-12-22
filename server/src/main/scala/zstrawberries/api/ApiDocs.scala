@@ -262,6 +262,10 @@ object ApiDocs:
       "renewed in time fails the attempt with LeaseExpired. Errors of these calls are " +
       "{\"message\": ...}, except 409, which is {\"error\": \"lease_lost\", \"message\": ...}. " +
       "See docs/workers.md."),
+    tag("Files", "Files uploaded for the stream_import handler, which reads a large CSV or " +
+      "JSON Lines file in one job and hands its rows to the app in chunks. A file is kept on " +
+      "the node that received it, for ZSTRAWBERRIES_UPLOAD_KEEP_DAYS days; see " +
+      "docs/stream-imports.md."),
     tag("Access", "Roles (viewer, operator, admin, worker) per organization or project, named API " +
       "keys (shown once, stored hashed), SSO users and the hash-chained audit log of every " +
       "change. Only with access control on; see docs/security.md.")
@@ -345,6 +349,36 @@ object ApiDocs:
       "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkerAck"}}}},
         "409": {"$ref": "#/components/responses/LeaseLost"},
         "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/files": {"post": {
+      "tags": ["Files"], "operationId": "uploadFile", "summary": "Upload a file for stream_import",
+      "description": "The request body is the raw file (any content type), written to disk as it arrives. The file belongs to the project and lives on the node that received it (in a cluster, give stream_import a URL instead). Larger than ZSTRAWBERRIES_UPLOAD_MAX_MB (default 2048): 413. Deleted ZSTRAWBERRIES_UPLOAD_KEEP_DAYS (default 7) days after the upload. Use the answer's id as the source upload:<id>. See docs/stream-imports.md.",
+      "parameters": [{"name": "name", "in": "query", "required": false, "schema": {"type": "string"},
+        "description": "The file's name, like users.csv (shown in lists)."}],
+      "requestBody": {"required": true, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
+      "responses": {"201": {"description": "Kept.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UploadedFile"}}}},
+        "413": {"description": "The file is larger than the limit.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}},
+      "get": {
+      "tags": ["Files"], "operationId": "listFiles", "summary": "List uploaded files",
+      "description": "The project's files on this node, newest first.",
+      "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {
+        "type": "array", "items": {"$ref": "#/components/schemas/UploadedFile"}}}}},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/files/{id}": {"delete": {
+      "tags": ["Files"], "operationId": "deleteFile", "summary": "Delete an uploaded file",
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"},
+        "description": "The file's id, as POST /files answered."}],
+      "responses": {"200": {"description": "Deleted.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ack"}}}},
+        "404": {"description": "No such file in the project.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
+    "/jobs/{id}/rejects": {"get": {
+      "tags": ["Jobs"], "operationId": "jobRejects", "summary": "Rejected rows of a stream_import job (CSV)",
+      "description": "The first 1000 rows a stream_import job rejected (rows the app answered as rejected and rows that could not be read), as CSV with the columns row, error and data. The job's checkpoint rows_rejected counts all of them. 404 when the job has none.",
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "responses": {"200": {"description": "OK", "content": {"text/csv": {"schema": {"type": "string"},
+        "example": "row,error,data\r\n7,email is not valid,\"7,sara,not-an-email\"\r\n"}}},
+        "404": {"description": "No such job, or it rejected no row.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+        "401": {"$ref": "#/components/responses/Unauthorized"}}}},
     "/workers": {"get": {
       "tags": ["Workers"], "operationId": "listWorkers", "summary": "Pull workers of the project",
       "description": "The workers that called in the last 5 minutes or hold a job: their queues, first and last call, whether a lease call of theirs waits now, and the jobs they hold.",
@@ -365,6 +399,10 @@ object ApiDocs:
         "attempt": {"type": "integer"}, "maxAttempts": {"type": "integer"}, "leaseToken": {"type": "string"},
         "leaseExpiresAt": {"type": "integer", "description": "Epoch milliseconds."},
         "timeoutSeconds": {"type": "integer", "description": "The attempt fails after this long, lease or not."}}},
+    "UploadedFile": {"type": "object", "required": ["id", "name", "bytes", "sha256", "createdAt"],
+      "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "bytes": {"type": "integer"},
+        "sha256": {"type": "string"}, "createdAt": {"type": "integer", "description": "Epoch milliseconds."}},
+      "example": {"id": "0b8f3c52-6a1e-4c1f-9d0e-2f7a1c9e4b11", "name": "users.csv", "bytes": 48213377, "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "createdAt": 1766400000000}},
     "WorkerAck": {"type": "object", "properties": {"ok": {"type": "boolean"}, "stopped": {"type": "boolean"}}},
     "LeaseLost": {"type": "object", "required": ["error", "message"],
       "properties": {"error": {"type": "string", "enum": ["lease_lost"]}, "message": {"type": "string"}}}

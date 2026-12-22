@@ -129,6 +129,10 @@ final class Jobs(
     for
       _     <- ZIO.when(n == 0)(ZIO.fail(BadRequest("there are no payloads")))
       _     <- ZIO.when(n > Jobs.maxBulk)(ZIO.fail(BadRequest(s"at most ${Jobs.maxBulk} jobs at a time")))
+      _     <- ZIO.when(req.idempotencyKeys.nonEmpty && req.idempotencyKeys.size != n)(ZIO.fail(
+                 BadRequest(s"idempotencyKeys has ${req.idempotencyKeys.size} keys for $n payloads")))
+      _     <- ZIO.when(req.idempotencyKeys.exists(_.trim.isEmpty))(
+                 ZIO.fail(BadRequest("idempotencyKeys can not hold an empty key")))
       _     <- ZIO.when(req.runAt.isDefined && req.delaySeconds.isDefined)(
                  ZIO.fail(BadRequest("give runAt or delaySeconds, not both")))
       _     <- ZIO.when(req.spreadSeconds.exists(_ < 0) || req.delaySeconds.exists(_ < 0))(
@@ -160,8 +164,8 @@ final class Jobs(
                    key = req.keyField.flatMap(payload.get).filter(_.nonEmpty),
                    runAt = Option.when(at > now)(at),
                    retry = req.retry,
-                   idempotencyKey =
-                     req.idempotencyPrefix.map(_.trim).filter(_.nonEmpty).map(p => s"$p-${i + 1}"),
+                   idempotencyKey = req.idempotencyKeys.lift(i).map(_.trim).orElse(
+                     req.idempotencyPrefix.map(_.trim).filter(_.nonEmpty).map(p => s"$p-${i + 1}")),
                    priority = req.priority,
                    // A row whose key another job holds is counted as existing, not an error.
                    unique = req.unique.map(_.copy(onConflict = OnConflict.ReturnExisting)))

@@ -21,13 +21,16 @@ object ClusterRoutes:
       "usage", "alerts", "circuits", "schemas", "errors", "webhooks", "workers")
 
   /** How one project answers on this node. `more`: routes of the engine besides the API's
-    * own (the alert API). */
+    * own (the alert API). `files`: the project's uploads, kept on the node that received
+    * them, so this node answers them itself (docs/stream-imports.md). */
   def project(name: String, member: ClusterProjects.Member, console: Routes[Client, Response],
-      more: Engine => Routes[Any, Response] = _ => Routes.empty): Answer =
+      more: Engine => Routes[Any, Response] = _ => Routes.empty,
+      files: Routes[Any, Response] = Routes.empty): Answer =
     req =>
       req.path.segments.headOption match
         case Some("events")                 => LiveRoutes.eventsFrom(member.node.liveEvents)(req).merge
         case Some("console")                => console(req).merge
+        case Some("files")                  => files(req).merge
         case Some(first) if leaderOnly(first) => answer(name, member, req, more)
         case _ => ZIO.succeed(ProjectRoutes.error(Status.NotFound,
                     s"not available in a cluster: ${req.method} ${req.path.encode}"))

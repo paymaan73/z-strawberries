@@ -33,6 +33,11 @@ final class JobContext(
   /** Fails this attempt with an error code that retry rules can match. */
   def fail(code: String, message: String): Task[Nothing] = ZIO.fail(JobError(code, message))
 
+  /** Fails this attempt and the job: no further attempt, whatever the retry rules say (for a
+    * failure another attempt can not fix, like a file that is not there). */
+  def failPermanently(code: String, message: String): Task[Nothing] =
+    ZIO.fail(JobError(code, message, retry = false))
+
   /** The attempt now running: 1 for the first. */
   def attempt: UIO[Int] = attemptRef.get
 
@@ -65,6 +70,12 @@ final class JobContext(
 
   /** Saves a value (for example how many rows were imported) that survives retries and restarts. */
   def checkpoint(key: String, value: String): UIO[Unit] = save(key, value)
+
+  /** Saves several values at once: one write of the job instead of one per value. */
+  def checkpointAll(values: Map[String, String]): UIO[Unit] =
+    saved.updateAndGet(_ ++ values).flatMap { all =>
+      store.get(job.id).flatMap(ZIO.foreachDiscard(_)(j => store.update(j.copy(checkpoints = all))))
+    }
 
   /** A value saved with checkpoint, if any. */
   def checkpointed(key: String): UIO[Option[String]] = saved.get.map(_.get(key))

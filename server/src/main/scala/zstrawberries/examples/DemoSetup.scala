@@ -40,6 +40,7 @@ object DemoSetup:
     ImportUsers.handler,
     SlowReport.handler,
     Webhook.handler,
+    StreamImport.handler,
     SmallHandlers.trackSignup,
     SmallHandlers.fetchQuote,
     SmallHandlers.heartbeat,

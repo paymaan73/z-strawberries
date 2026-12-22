@@ -298,8 +298,9 @@ final class Runner(
           recorder.event(job.id, EventKind.TimedOut, message) *>
             ctx.callTimedOut(c.timeoutSeconds)) *>
         ZIO.when(permanent)(recorder.event(job.id, EventKind.Log,
-          s"attempt $n failed with $errorCode and the app said retry: false; no further " +
-            "attempt")) *> {
+          s"attempt $n failed with $errorCode and " + (if error.isInstanceOf[AppError]
+            then "the app said retry: false" else "another attempt can not fix it") +
+            "; no further attempt")) *> {
           decision match
             case RetryPolicy.Decision.RetryAfter(wait) =>
               recorder.event(job.id, EventKind.Retrying, s"$why; next attempt in ${wait.render}") *>

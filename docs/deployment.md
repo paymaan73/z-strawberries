@@ -17,7 +17,9 @@ All settings are environment variables. The most used:
 | `ZSTRAWBERRIES_SCRIPTS` | `off` | `on` allows script workers |
 | `ZSTRAWBERRIES_KEEP_FINISHED` | `10000` | finished jobs kept (unfinished jobs are always kept) |
 | `ZSTRAWBERRIES_RECORD_CALLS` | `on` | record the calls of jobs for replays ([replay.md](replay.md)); `off` to stop |
-| `ZSTRAWBERRIES_MAX_BODY_MB` | `256` | the largest request body; a backup to restore must fit |
+| `ZSTRAWBERRIES_MAX_BODY_MB` | `256` | the largest request body; a backup to restore must fit (not uploads, below) |
+| `ZSTRAWBERRIES_UPLOAD_MAX_MB` | `2048` | the largest file sent with `POST /files` for stream imports ([stream-imports.md](stream-imports.md)) |
+| `ZSTRAWBERRIES_UPLOAD_KEEP_DAYS` | `7` | uploaded files are deleted this many days after they were sent |
 | `ZSTRAWBERRIES_CLUSTER`, `ZSTRAWBERRIES_NODE_ID` | (none: single node) | cluster members and this node's id |
 | `ZSTRAWBERRIES_SHUTDOWN_TIMEOUT_SECONDS` | `25` | on a stop signal, how long running jobs may take to end |
 | `ZSTRAWBERRIES_ENCRYPTION`, `ZSTRAWBERRIES_ENCRYPTION_KEYS_FILE` | `off` | encryption at rest; see [encryption.md](encryption.md) |
