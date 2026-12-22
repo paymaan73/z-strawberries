@@ -68,10 +68,22 @@ stdout after each such line.
 | POST | `/jobs/{id}/retry` | Run an ended job (`Failed`, `Stopped`, `Interrupted`, `Cancelled`, `Dropped`) again from its first attempt. Its saved steps are kept, except those of a run that was stopped (its side effects were undone, so those steps run again) | 404, 409 not ended, succeeded or recurring |
 | POST | `/jobs/retry` | Run many ended jobs again: `{"queue":"emails","handler":"send-welcome","errorCode":"smtp_down","batch":"batch-3f9a1c2e","statuses":["Failed"],"ids":[],"dryRun":true}`; every filter is optional and `statuses` is `Failed` unless given. Answers `retried`, `dropped` (found a full queue), `skipped` (recurring), the first 100 `ids` and a `message` | 400 a status that can not be run again |
 
-`POST /jobs/bulk` takes `batchName` and `onComplete` (`{"queue":"reports","handler":"campaign_report","payload":{}}`)
+`POST /jobs/bulk` also takes `idempotencyKeys`, one key per payload (instead of
+`idempotencyPrefix`; the tail command uses it), and `batchName` and `onComplete` (`{"queue":"reports","handler":"campaign_report","payload":{}}`)
 and answers with `batchId`. The callback job gets `batch_id`, `batch_total`,
 `batch_succeeded` and `batch_failed` added to its payload and is enqueued once (idempotency
 key `batch:<id>:done`). `GET /jobs?batch=ID` lists the jobs of a batch.
+
+## Files
+
+Files for the `stream_import` handler ([stream-imports.md](stream-imports.md)). A file
+belongs to the project and is kept on the node that received it.
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| POST | `/files?name=users.csv` | The request body is the raw file, written to disk as it arrives. Answers 201 with `id`, `name`, `bytes`, `sha256`, `createdAt`; the job's source is then `upload:<id>`. Deleted `ZSTRAWBERRIES_UPLOAD_KEEP_DAYS` (7) days later | 413 larger than `ZSTRAWBERRIES_UPLOAD_MAX_MB` (2048) |
+| GET | `/files` | The project's files on this node, newest first | |
+| DELETE | `/files/{id}` | Remove a file | 404 |
 
 ## Resource use
 
@@ -344,6 +356,7 @@ need operator, the rest viewer.
 | GET | `/jobs/{id}/replays` | The replays of the job kept on this node (an hour, at most 200 per project), newest first | 404 |
 | GET | `/jobs/{id}/replays/{replayId}` | One replay | 404 unknown or expired |
 | POST | `/jobs/{id}/replays/{replayId}/promote` | Run the job again for real with the payload (and handler) of a replay that succeeded with an edited payload or another handler, like a retry; answers the job | 400 payload too big for the queue, 404, 409 replay failed, not edited, promoted already, or the job can not run again, 422 the payload breaks the handler's enforced schema |
+| GET | `/jobs/{id}/rejects` | The rows a `stream_import` job rejected (the first 1000) as CSV with the columns `row`, `error`, `data` ([stream-imports.md](stream-imports.md)) | 404 no job, or no rejected row |
 | GET | `/jobs/{id}/calls` | The calls the job made through `ctx.tools`, in order: `n`, `attempt`, `kind`, `method`, `target`, `body`, `response`, `ok`, `error`, `durationMs`, `effect`, `undo`, `truncated` | 404 |
 
 ## Payload schemas

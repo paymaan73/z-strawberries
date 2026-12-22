@@ -33,6 +33,11 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 - **Scheduling.** Delays, times in any time zone, intervals and cron.
 - **Retry rules by error code.** Backoff, fail at once, or run a fix job first.
 - **Batches, flows, races and topics.**
+- **Stream imports.** One job reads a CSV or JSON Lines file of any size (an upload or a
+  presigned URL) and hands its rows to your app in signed chunks; it resumes at the next
+  chunk after a failure, a Stop sends every chunk to an undo URL, and rows the app refuses
+  are kept and downloadable. `z-strawberries tail` follows a growing file and enqueues each
+  new line once. See [docs/stream-imports.md](docs/stream-imports.md).
 - **Handlers in any language.** Scala, JavaScript, Python or Ruby, or your own service
   through the `webhook` handler, whose calls carry an HMAC signature (two secrets for
   rotation). Clients for Node.js, Python, Ruby and Go.
@@ -166,7 +171,7 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
 ## Documentation
 
 - [Guide](docs/guide.md)
-- [Handlers](docs/handlers.md)
+- [Handlers](docs/handlers.md) and [Stream imports](docs/stream-imports.md)
 - [HTTP API](docs/api.md)
 - [Command line](docs/cli.md)
 - [Clients](docs/clients.md) and [Pull workers](docs/workers.md) (jobs run by a Rails, Node,

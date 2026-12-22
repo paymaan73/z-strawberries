@@ -35,6 +35,10 @@ z-strawberries replay promote 1cf0d6ef 9b1c2d3e-...   # run it for real with tha
 z-strawberries replays 1cf0d6ef             # the replays kept (an hour); replay show ID R
 z-strawberries calls 1cf0d6ef               # the calls the job recorded, with their answers
 z-strawberries batches                      # imports and bulk enqueues with their progress
+z-strawberries tail events.jsonl --queue emails --handler send_welcome
+                                            # follow a growing file: one job per new line,
+                                            # each line once, also across restarts
+                                            # (docs/stream-imports.md)
 z-strawberries top [--by cpu|memory|allocated] [--running] [--queue Q] [--limit N]
                                             # most CPU; peak memory (scripts); allocated (Scala)
 z-strawberries queues                       # lanes, running, waiting, counts, scaling hints

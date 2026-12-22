@@ -85,6 +85,7 @@ val handlers = List(chargeCard)
 | Handler | What it does |
 |---|---|
 | `webhook` | POSTs the payload as JSON to `url`, signed when the project has a webhook secret; a JSON failure answer gives the error class, message, backtrace, `retry` and `service`; on stop, POSTs it to `undo_url` (see [rails.md](rails.md)) |
+| `stream_import` | reads a CSV or JSON Lines file (`source`: an upload or a URL) and POSTs its rows to `url` in chunks, signed like `webhook`; resumes at the next chunk, undoes chunks through `undo_url` on stop, keeps rejected rows (see [stream-imports.md](stream-imports.md)) |
 | `send_email` | sample email sender, partitioned by `app_id` |
 | `charge_card` | sample payment with refund as undo |
 | `import_users` | sample import: one SQL insert per user, deleted again on stop |
