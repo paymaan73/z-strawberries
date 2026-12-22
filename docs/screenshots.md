@@ -43,7 +43,7 @@ The dashboard of z-strawberries, page by page. The overview is at the top of the
     <td width="50%"><img src="screenshots/job-retry.png" alt="Retry rules and saved progress"><br>
       <sub><b>Retry rules and saved progress:</b> user_not_found ran create_customer and tried again; network_error was retried and resumed at the receipt step, so the card was charged once.</sub></td>
     <td width="50%"><img src="screenshots/projects.png" alt="Organization and projects"><br>
-      <sub><b>Organization and projects:</b> the organization set at build or start, every project with its jobs and queues. Open a project (the picker in the header switches the whole dashboard), change its queues, remove it, or create a new one with its queues.</sub></td>
+      <sub><b>Organization and projects:</b> the organization set at build or start, every project with its jobs and queues. Open a project (the picker in the sidebar switches the whole dashboard), change its queues, remove it, or create a new one with its queues.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="screenshots/workers.png" alt="Script workers"><br>

@@ -12,10 +12,10 @@
   align-self: center; flex: none; width: auto; }
 .field.check input[type=checkbox] { width: 18px; min-width: 0; height: 18px; margin: 0;
   padding: 0; flex: none; }
-.token-box { background: #E9F7EE; border-color: #BFE5CB; color: #1E5B33; margin-bottom: 18px; }
+.token-box { background: var(--good-bg); border-color: var(--good-border); color: var(--text); margin-bottom: 18px; }
 .token-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
-.token { font: 13px ui-monospace, Menlo, monospace; background: white; padding: 6px 10px;
-  border-radius: 6px; border: 1px solid #BFE5CB; word-break: break-all; }
-.chain-ok { background: #E9F7EE; border-color: #BFE5CB; color: #1E5B33; margin-bottom: 14px; }
+.token { font: 13px ui-monospace, Menlo, monospace; background: var(--surface); padding: 6px 10px;
+  border-radius: 6px; border: 1px solid var(--good-border); word-break: break-all; }
+.chain-ok { background: var(--good-bg); border-color: var(--good-border); color: var(--text); margin-bottom: 14px; }
 .hash { font: 12px ui-monospace, Menlo, monospace; }
 .audit-table code { font-size: 12px; }

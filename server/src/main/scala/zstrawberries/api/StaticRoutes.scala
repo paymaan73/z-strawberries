@@ -13,7 +13,6 @@ object StaticRoutes:
       Method.GET / "favicon.ico" -> fresh(Handler.fromResource("public/favicon.ico").orDie),
       Method.GET / "icon.svg" -> fresh(Handler.fromResource("public/icon.svg").orDie),
       Method.GET / "dashboard.css" -> fresh(Handler.fromResource("public/dashboard.css").orDie),
-      Method.GET / "eink.css" -> fresh(Handler.fromResource("public/eink.css").orDie),
       Method.GET / "ask.css" -> fresh(Handler.fromResource("public/ask.css").orDie),
       Method.GET / "alerts.css" -> fresh(Handler.fromResource("public/alerts.css").orDie),
       Method.GET / "security.css" -> fresh(Handler.fromResource("public/security.css").orDie),
