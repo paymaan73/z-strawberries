@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-22
+
 ### Added
 - Error groups: every failed attempt is grouped by job kind (the payload's `job_class` or
   the handler), error class and message with ids, numbers, quoted strings, emails, UUIDs
