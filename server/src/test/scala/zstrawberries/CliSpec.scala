@@ -113,4 +113,27 @@ object CliSpec extends ZIOSpecDefault:
         zstrawberries.cli.View.published(PublishResponse("t", Nil)).contains("no subscribers")
       )
     }
+    ,
+    test("circuits: list, force open, show, reset, remove own settings, and bad usage") {
+      for
+        engine <- TestKit.engine(setup)
+        port   <- Server.install(ApiRoutes.routes(engine))
+        url     = s"http://localhost:$port"
+        empty  <- cli(url, "circuits")
+        opened <- cli(url, "circuit", "open", "api.stripe.com")
+        listed <- cli(url, "circuits")
+        shown  <- cli(url, "circuit", "api.stripe.com")
+        reset  <- cli(url, "circuit", "reset", "api.stripe.com")
+        nohost <- cli(url, "circuit", "settings", "--host", "api.stripe.com", "--remove")
+        bad    <- cli(url, "circuit", "open")
+        json   <- cli(url, "circuits", "--json")
+      yield assertTrue(
+        empty._1 == 0, empty._2.contains("No circuits yet"),
+        opened._1 == 0, opened._2.contains("OPEN (forced)"),
+        listed._2.contains("api.stripe.com"), listed._2.contains("OPEN"),
+        shown._2.contains("settings (project defaults)"),
+        reset._1 == 0, reset._2.contains("closed since"),
+        nohost._1 == 1, nohost._2.contains("no settings of its own"),
+        bad._1 == 2, json._2.contains("\"defaults\""))
+    }
   ).provide(Server.defaultWith(_.onAnyOpenPort), Client.default, Scope.default) @@ TestKit.aspects

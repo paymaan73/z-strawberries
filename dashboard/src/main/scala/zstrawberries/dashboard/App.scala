@@ -58,6 +58,7 @@ object App:
       case Page.Busy          => BusyPage.view
       case Page.Cluster       => ClusterPage.view
       case Page.Alerts        => AlertsPage.view
+      case Page.Circuits      => CircuitsPage.view
       case Page.Admin         => AdminPage.view
       case Page.Audit         => AuditPage.view
       case Page.NotFound(a)   => notFound(a)
@@ -86,6 +87,7 @@ object App:
       case Page.Busy           => "Busy"
       case Page.Cluster        => "Cluster"
       case Page.Alerts         => "Alerts"
+      case Page.Circuits       => "Circuits"
       case Page.Admin          => "Admin"
       case Page.Audit          => "Audit"
       case Page.NotFound(_)    => "Page not found"

@@ -22,7 +22,9 @@ object PermissionsSpec extends ZIOSpecDefault:
     "assistant.confirm", "jobs.enqueue", "jobs.enqueue-bulk", "jobs.retry-many", "jobs.delete",
     "jobs.stop", "jobs.interrupt", "jobs.reschedule", "jobs.run-now", "jobs.retry",
     "batches.retry", "queues.pause", "queues.resume", "topics.publish", "races.start",
-    "flows.start", "jobs.kill", "alerts.ack", "backups.now")
+    "flows.start", "jobs.kill", "alerts.ack", "backups.now", "circuits.settings",
+    "circuits.host-settings", "circuits.host-settings-remove", "circuits.open",
+    "circuits.close", "circuits.reset")
 
   val adminActions = Set("projects.create", "projects.update", "projects.delete",
     "assistant.context.update", "keys.list", "keys.create", "keys.read", "keys.rotate",

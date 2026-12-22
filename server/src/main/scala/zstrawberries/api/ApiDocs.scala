@@ -93,7 +93,22 @@ object ApiDocs:
     ("/scripts/{script}/test", "post") -> Op("Scripts", "testScript", "Run a script once with a payload"),
     ("/races", "post")              -> Op("Workflows", "startRace", "Race two jobs"),
     ("/flows", "post")              -> Op("Workflows", "startFlow", "Start a flow (parent and children)")
-  ) ++ alertOps
+  ) ++ alertOps ++ circuitOps
+
+  private def circuitOps: Map[(String, String), Op] = Map( // a def: used above, before init
+    ("/circuits", "get") -> Op("Circuits", "listCircuits", "Circuit breakers per host"),
+    ("/circuits/{host}", "get") -> Op("Circuits", "getCircuit", "Get one host's circuit"),
+    ("/circuits/settings", "put") ->
+      Op("Circuits", "saveCircuitDefaults", "Change the project's circuit settings"),
+    ("/circuits/{host}/settings", "put") ->
+      Op("Circuits", "saveCircuitHost", "Give a host its own circuit settings"),
+    ("/circuits/{host}/settings", "delete") ->
+      Op("Circuits", "removeCircuitHost", "Remove a host's own circuit settings"),
+    ("/circuits/{host}/open", "post") -> Op("Circuits", "openCircuit", "Force a circuit open"),
+    ("/circuits/{host}/close", "post") -> Op("Circuits", "closeCircuit", "Force a circuit closed"),
+    ("/circuits/{host}/reset", "post") ->
+      Op("Circuits", "resetCircuit", "Reset a circuit to automatic")
+  )
 
   private def alertOps: Map[(String, String), Op] = Map( // a def: used above, before init
     ("/alerts", "get") -> Op("Alerts", "getAlerts", "Alert rules, channels and incidents"),
@@ -125,6 +140,7 @@ object ApiDocs:
     "batch"  -> "Only the jobs of this batch (its id, like batch-1a2b3c4d).",
     "running" -> "true: only the jobs running now.",
     "project" -> "The project name.",
+    "host"    -> "A host the jobs call, like api.stripe.com.",
     "confirm" -> "The project's name again.",
     "script"  -> "The script worker's name (it is also the handler name jobs use).",
     "queueName" -> "The queue's name.",
@@ -185,6 +201,10 @@ object ApiDocs:
       "messages (Slack, webhook, email, Microsoft Teams) and the incidents they open. One " +
       "incident sends one message and one when it is resolved. Kept in the project's log; " +
       "in a cluster the project's leader alone runs the rules."),
+    tag("Circuits", "Circuit breakers per downstream host: when a host the jobs call keeps " +
+      "failing, its circuit opens and the jobs that call it are held (not failed, no attempt " +
+      "counted); after a cool-down trial jobs go through, and on success everything resumes. " +
+      "States can be forced by hand; see docs/circuit-breaker.md."),
     tag("Access", "Roles (viewer, operator, admin) per organization or project, named API " +
       "keys (shown once, stored hashed), SSO users and the hash-chained audit log of every " +
       "change. Only with access control on; see docs/security.md.")
@@ -240,7 +260,7 @@ object ApiDocs:
   /** The OpenAPI document as JSON, with everything above added. */
   lazy val json: Json = // lazy: built after every value below is ready
     val generated = OpenAPIGen.fromEndpoints("z-strawberries API", version,
-      Endpoints.all ++ zstrawberries.alerts.AlertEndpoints.all ++
+      Endpoints.all ++ zstrawberries.alerts.AlertEndpoints.all ++ CircuitEndpoints.all ++
         zstrawberries.security.SecurityEndpoints.all).toJson
     generated.fromJson[Json.Obj].fold(e => sys.error(s"openapi: $e"), enrich)
 

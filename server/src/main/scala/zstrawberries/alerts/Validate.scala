@@ -38,11 +38,14 @@ object Validate:
              "remindEveryMinutes must be 5 to 10080")
       _ <- check(r.kind != AlertKind.QueueBacklog || r.seconds.isDefined || r.saturated,
              "a QueueBacklog rule needs seconds (the longest wait) or saturated: true")
+      _ <- check(r.hosts.forall(h => zstrawberries.engine.HostNames.normal(h).isDefined),
+             s"hosts are host names like api.stripe.com, not ${r.hosts.mkString(", ")}")
       _ <- r.quietHours.fold(Right(()))(quiet)
     yield r.copy(name = name, queues = r.queues.distinct, handlers = r.handlers.map(_.trim)
       .filter(_.nonEmpty).distinct,
       errorCodes = r.errorCodes.map(_.trim).filter(_.nonEmpty).distinct,
-      channels = r.channels.distinct, groupBy = r.groupBy.distinct)
+      channels = r.channels.distinct, groupBy = r.groupBy.distinct,
+      hosts = r.hosts.flatMap(zstrawberries.engine.HostNames.normal).distinct)
 
   def quiet(q: QuietHours): Either[String, Unit] =
     val times = List(q.from, q.to).forall(t => t.matches("\\d\\d:\\d\\d") &&

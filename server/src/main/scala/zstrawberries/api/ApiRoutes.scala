@@ -77,6 +77,28 @@ object ApiRoutes:
       Endpoints.publish.implement((name, req) => engine.topics.publish(name, req.payload)),
       Endpoints.race.implement(req => engine.races.start(req)),
       Endpoints.flow.implement(req => engine.flows.start(req))
+    ) ++ circuits(engine)
+
+  /** Circuit breakers per downstream host (docs/circuit-breaker.md). */
+  def circuits(engine: Engine): Routes[Any, Response] =
+    val c = engine.circuits
+    val E = CircuitEndpoints
+    Routes(
+      E.list.implement(_ => c.overview),
+      E.get.implement(host => c.view(host)),
+      E.saveDefaults.implement(s => c.saveDefaults(s)),
+      E.saveHost.implement((host, s) => c.saveHost(host, Some(s))),
+      E.removeHost.implement(host =>
+        for
+          h    <- zstrawberries.engine.Circuits.hostName(host)
+          book <- engine.store.circuits
+          _    <- ZIO.when(!book.hosts.contains(h))(
+                    ZIO.fail(ApiError.NotFound(s"$h has no settings of its own")))
+          out  <- c.saveHost(h, None)
+        yield out),
+      E.open.implement(host => c.force(host, CircuitForce.Open)),
+      E.close.implement(host => c.force(host, CircuitForce.Closed)),
+      E.reset.implement(host => c.reset(host))
     )
 
   // GET /openapi.json (the API description) and GET /docs (its reference page)

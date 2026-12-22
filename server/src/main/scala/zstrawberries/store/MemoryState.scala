@@ -18,7 +18,9 @@ final case class MemoryState(
     pausedQueues: Map[String, Long] = Map.empty,   // paused queue -> paused since (epoch millis)
     // Unique key -> ids of the remembered jobs with it. Built from the jobs, never logged.
     uniques: Map[String, Set[String]] = Map.empty,
-    alerts: zstrawberries.alerts.AlertState = zstrawberries.alerts.AlertState() // docs/alerts.md
+    alerts: zstrawberries.alerts.AlertState = zstrawberries.alerts.AlertState(), // docs/alerts.md
+    // Circuit breaker settings and forced states (docs/circuit-breaker.md).
+    circuits: zstrawberries.engine.CircuitBook = zstrawberries.engine.CircuitBook()
 ):
   def saveScript(script: ScriptWorker): MemoryState = copy(scripts = scripts.updated(script.name, script))
   def deleteScript(name: String): MemoryState        = copy(scripts = scripts - name)

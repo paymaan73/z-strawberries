@@ -54,6 +54,16 @@ object ServerApi:
     Http.post(s"${inProject(project)}/queues/${encodeURIComponent(name)}/${pauseVerb(on)}", "")
   private def pauseVerb(on: Boolean) = if on then "pause" else "resume"
 
+  /** Circuit breakers per host (docs/circuit-breaker.md). */
+  def circuits: EventStream[Reply[CircuitOverview]] = Http.get("/circuits")
+
+  /** Force a host's circuit open or closed ("open", "close"), or reset it ("reset"). */
+  def circuitAction(host: String, action: String): EventStream[Reply[CircuitInfo]] =
+    Http.post(s"/circuits/${encodeURIComponent(host)}/$action", "")
+
+  def saveCircuitDefaults(s: CircuitSettings): EventStream[Reply[CircuitSettings]] =
+    Http.put("/circuits/settings", s.toJson)
+
   /** Every cluster node as it reports itself (404 on a single server). */
   def clusterOverview: EventStream[Reply[ClusterOverview]] = Http.get("/cluster/overview")
 

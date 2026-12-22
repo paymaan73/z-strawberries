@@ -24,6 +24,9 @@ enum LogEntry derives JsonCodec:
   case QueuePaused(queue: String, paused: Boolean, at: Long)
   // Alert rules, channels and incidents (docs/alerts.md). From cluster version 5.
   case AlertChanged(change: zstrawberries.alerts.AlertChange)
+  // Circuit breaker settings and states set by hand (docs/circuit-breaker.md). From cluster
+  // version 8.
+  case CircuitChanged(change: zstrawberries.engine.CircuitChange)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -43,6 +46,7 @@ object LogEntry:
       val paused = if on then state.pausedQueues.updated(q, at) else state.pausedQueues - q
       state.copy(pausedQueues = paused)
     case AlertChanged(c) => state.copy(alerts = state.alerts.applied(c))
+    case CircuitChanged(c) => state.copy(circuits = state.circuits.applied(c))
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
@@ -54,4 +58,5 @@ object LogEntry:
     val context = state.aiContext.iterator.map(AiContextSaved(_))
     val paused  = state.pausedQueues.iterator.map((q, at) => QueuePaused(q, paused = true, at))
     val alerts  = state.alerts.changes.map(AlertChanged(_))
-    topics ++ scripts ++ context ++ paused ++ alerts ++ jobs ++ events ++ effects
+    val circuits = state.circuits.changes.map(CircuitChanged(_))
+    topics ++ scripts ++ context ++ paused ++ alerts ++ circuits ++ jobs ++ events ++ effects

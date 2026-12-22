@@ -6,7 +6,8 @@ import zio.http.*
 import zstrawberries.telemetry.Telemetry
 
 trait HttpCalls:
-  /** POSTs `body` to `url` and returns the response body. Fails on a non-2xx status. */
+  /** POSTs `body` to `url` and returns the response body. Fails on a non-2xx status (with
+    * an HttpStatusError). */
   def post(url: String, body: String): Task[String]
 
 /** The real HTTP calls, made with the zio-http Client. */
@@ -21,7 +22,8 @@ final class ZioHttpCalls(client: Client) extends HttpCalls:
       response <- client.batched(request)
       text     <- response.body.asString
       _        <- ZIO.when(!response.status.isSuccess)(
-                    ZIO.fail(RuntimeException(s"POST $url -> ${response.status.code}: $text"))
+                    ZIO.fail(HttpStatusError(response.status.code,
+                      s"POST $url -> ${response.status.code}: $text"))
                   )
     yield text
 

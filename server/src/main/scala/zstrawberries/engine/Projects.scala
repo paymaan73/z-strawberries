@@ -214,6 +214,9 @@ object Projects:
         Left(s"queue $n: killAfterSeconds must be 1 to 3600")
       else if q.agingSeconds < 1 || q.agingSeconds > 86400 then
         Left(s"queue $n: agingSeconds must be 1 to 86400")
+      else if q.hosts.exists(h => HostNames.normal(h).isEmpty) then
+        Left(s"queue $n: hosts are host names like api.stripe.com, not " +
+          q.hosts.filter(h => HostNames.normal(h).isEmpty).mkString(", "))
       else RetryPolicy.check(q.retry, n, names.contains, _ => true)
     names.diff(names.distinct).headOption match
       case Some(twice) => Left(s"queue '$twice' is listed twice")

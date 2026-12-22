@@ -61,6 +61,10 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
   def saveAlert(change: zstrawberries.alerts.AlertChange): Task[Unit] =
     state.update(s => LogEntry.applyTo(s, LogEntry.AlertChanged(change)))
 
+  def circuits: UIO[zstrawberries.engine.CircuitBook] = state.get.map(_.circuits)
+  def saveCircuit(change: zstrawberries.engine.CircuitChange): Task[Unit] =
+    state.update(s => LogEntry.applyTo(s, LogEntry.CircuitChanged(change)))
+
   def waitingSince: UIO[Map[String, (Int, Long)]] =
     state.get.map { s =>
       val out = scala.collection.mutable.HashMap.empty[String, (Int, Long)]

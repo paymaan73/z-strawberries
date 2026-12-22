@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Circuit breakers per downstream host (docs/circuit-breaker.md). Every `ctx.http` side
+  effect with a URL in its name (and every `webhook` job) counts for its host. A circuit
+  opens on a failure rate over a sliding window with a minimum of calls, or on failures in
+  a row; by default 5xx, 429, timeouts and connection errors count, other 4xx do not. While
+  it is open, the jobs that call the host (their queue lists it in the new `hosts` setting,
+  a webhook's `url` is on it, or an earlier attempt failed on it) are held: they stay
+  `Enqueued`, no attempt is counted, and they hold no worker. After `openSeconds` (doubled
+  on every open in a row, up to `maxOpenSeconds`) up to `trialCalls` held jobs go through
+  as trials; when they work the circuit closes and every held job goes back to its queue.
+  Settings per project and per host.
+- `GET /circuits`, `GET /circuits/{host}`, `PUT /circuits/settings`,
+  `PUT|DELETE /circuits/{host}/settings` and `POST /circuits/{host}/open|close|reset`
+  (viewer reads, operator changes, audited), `z-strawberries circuits` and
+  `circuit open|close|reset|settings`, `queue add|update --hosts`, and a Circuits page in
+  the dashboard. `GET /queues` counts held jobs in `heldByCircuit`.
+- A `CircuitOpen` alert rule kind (with a `hosts` filter): a message when a host's circuit
+  opens and one when it closes.
+- Metrics `zstrawberries_circuit_state` (0 closed, 1 half-open, 2 open),
+  `zstrawberries_circuit_trips_total` and `zstrawberries_circuit_held_jobs`.
+
+### Changed
+- Cluster protocol version 8: circuit settings and forced states (`CircuitChanged`) in
+  project logs and the `CircuitOpen` alert kind, written only once every node runs 0.13.0.
+- The built-in HTTP client fails a non-2xx answer with `HttpStatusError` (same message as
+  before), so the circuit breakers see the status.
+
 ## [0.12.0] - 2026-12-16
 
 ### Added

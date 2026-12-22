@@ -17,6 +17,7 @@ enum AlertKind derives JsonCodec, Schema:
   case QueuePaused       // a queue has been paused longer than `seconds`
   case NodeNotReady      // cluster: a node is unreachable or not ready longer than `seconds`
   case ProjectLeaderless // cluster: a project has had no leader longer than `seconds`
+  case CircuitOpen       // a host's circuit breaker is open (or half-open) over `seconds`
 
 @simpleEnum
 enum Severity derives JsonCodec, Schema:
@@ -36,6 +37,7 @@ final case class AlertRule(
     severity: Severity = Severity.Warning,
     queues: List[String] = Nil,      // only these queues (empty: all)
     handlers: List[String] = Nil,    // only these handlers (empty: all)
+    hosts: List[String] = Nil,       // CircuitOpen: only these hosts (empty: all)
     errorCodes: List[String] = Nil,  // JobFailed: only these error codes (empty: all)
     lastAttemptOnly: Boolean = false, // JobFailed: only when a job gave up (status Failed)
     percent: Double = 20,            // FailureRate: fire at this failed share or more

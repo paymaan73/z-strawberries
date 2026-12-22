@@ -21,6 +21,7 @@ Slack messages and the `/zs` command, see [slack.md](slack.md).
 | `QueuePaused` | A queue has been paused longer than `seconds` (3600) | `seconds`, `queues` |
 | `NodeNotReady` | Cluster: a node is unreachable or not ready for longer than `seconds` (60) | `seconds` |
 | `ProjectLeaderless` | Cluster: a project has had no leader for longer than `seconds` (60) | `seconds` |
+| `CircuitOpen` | A host's circuit breaker is open or half-open for longer than `seconds` (0: at once); resolved when it closes ([circuit-breaker.md](circuit-breaker.md)) | `seconds`, `hosts` (empty: all) |
 
 Every rule also has:
 
@@ -29,7 +30,7 @@ Every rule also has:
 | `name` | | Shown in every message |
 | `enabled` | `true` | A rule that is turned off resolves its open incidents |
 | `severity` | `Warning` | `Info`, `Warning` or `Critical`; a channel can take only some (`minSeverity`) |
-| `groupBy` | by kind | The labels that make one incident: `JobFailed` groups by `queue` and `errorCode`, `FailureRate`, `QueueBacklog` and `QueuePaused` by `queue`, `JobStuck` by `job`, `NodeNotReady` by `node`, `ProjectLeaderless` by `project`. Labels: `project`, `queue`, `handler`, `errorCode`, `job`, `node` |
+| `groupBy` | by kind | The labels that make one incident: `JobFailed` groups by `queue` and `errorCode`, `FailureRate`, `QueueBacklog` and `QueuePaused` by `queue`, `JobStuck` by `job`, `NodeNotReady` by `node`, `ProjectLeaderless` by `project`, `CircuitOpen` by `host`. Labels: `project`, `queue`, `handler`, `errorCode`, `job`, `node`, `host` |
 | `cooldownMinutes` | 30 | After an incident of a group was announced, a new incident of the same group sends no message for this long. If it is still open when the cooldown ends, it is announced then |
 | `resolveAfterMinutes` | 5 | An incident is resolved when its rule has not fired for this long (0: at the next round) |
 | `remindEveryMinutes` | none | While it stays open (and is not acknowledged), send a reminder this often |
