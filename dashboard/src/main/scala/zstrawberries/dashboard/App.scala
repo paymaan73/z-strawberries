@@ -80,6 +80,8 @@ object App:
       case Page.Circuits      => CircuitsPage.view
       case Page.Schemas       => SchemasPage.view
       case Page.SchemaDetail(h) => SchemasPage.detail(h)
+      case Page.Errors(st)    => ErrorsPage.view(st)
+      case Page.ErrorDetail(id) => ErrorsPage.detail(id)
       case Page.Admin         => AdminPage.view
       case Page.Audit         => AuditPage.view
       case Page.NotFound(a)   => notFound(a)
@@ -111,6 +113,8 @@ object App:
       case Page.Circuits       => "Circuits"
       case Page.Schemas        => "Schemas"
       case Page.SchemaDetail(h) => s"Schema $h"
+      case Page.Errors(_)      => "Errors"
+      case Page.ErrorDetail(id) => s"Error ${id.take(8)}"
       case Page.Admin          => "Admin"
       case Page.Audit          => "Audit"
       case Page.NotFound(_)    => "Page not found"

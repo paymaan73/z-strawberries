@@ -78,6 +78,8 @@ object JobPage:
         part(x => (x.sideEffects, x.job.status == JobStatus.Running))((effects, running) =>
           SideEffectsView.view(effects, running))
       ),
+      // The failed attempts with what the app said: its error, the group, the backtrace.
+      part(_.failures)(failures),
       sectionTag(
         h2(text <-- d.map(x => s"Timeline (${Format.plural(x.timeline.size, "event")})")),
         p(cls := "muted small", s"Clock times are in your time zone, ${TimeZones.local}."),
@@ -87,6 +89,31 @@ object JobPage:
       part(x => Option.when(x.job.status.isFinished)(x.job.copy(updatedAt = 0L, usage = None)))(
         _.fold(div())(job => ReplayView.view(job, reload)))
     )
+
+  private def failures(list: List[AttemptFailure]): HtmlElement =
+    if list.isEmpty then div()
+    else
+      sectionTag(
+        cls := "attempt-failures",
+        h2(s"Failed attempts (${list.size})"),
+        p(cls := "muted small", "The newest failed attempts, with the backtrace the app sent. " +
+          "Each belongs to an error group."),
+        list.reverse.zipWithIndex.map { (f, i) =>
+          htmlTag("details")(
+            cls := "attempt-failure",
+            htmlAttr("open", com.raquo.laminar.codecs.BooleanAsAttrPresenceCodec) := i == 0,
+            htmlTag("summary")(
+              strong(s"Attempt ${f.attempt}"), " ",
+              span(cls := "error-text", s"${f.errorClass}: ${f.message}".take(300)),
+              span(cls := "muted small", s" ${Format.stamp(f.at)}"),
+              Option.when(!f.retry)(span(cls := "pill warn-pill", "retry: false")),
+              f.service.map(sv => span(cls := "pill", s"service $sv"))
+            ),
+            p(cls := "small", Router.link(Page.ErrorDetail(f.group), "Error group ", code(f.group.take(8)))),
+            ErrorsPage.backtrace(f.backtrace)
+          )
+        }
+      )
 
   // Looks for the job in the other projects, so a link from another project still leads to it.
   private def elsewhere(jobId: String): HtmlElement =

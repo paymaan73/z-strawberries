@@ -20,7 +20,9 @@ object Sidebar:
   /** The drawer is open (narrow screens only). */
   val drawerOpen: Var[Boolean] = Var(false)
 
-  private final case class Item(page: Page, text: String, icon: String)
+  /** `badge`: a count shown next to the name (hidden at 0), like the open error groups. */
+  private final case class Item(page: Page, text: String, icon: String,
+      badge: Option[Signal[Int]] = None)
   private final case class Section(title: String, items: List[Item])
 
   // The Cluster page only where there is a cluster; Admin and Audit only for admins.
@@ -33,6 +35,7 @@ object Sidebar:
         Item(Page.Scheduled, "Scheduled", "scheduled"),
         Item(Page.Batches, "Batches", "batches")))),
       Some(Section("Reliability", List(
+        Item(Page.Errors(), "Errors", "errors", Some(ErrorsPage.openCount)),
         Item(Page.Alerts, "Alerts", "alerts"),
         Item(Page.Circuits, "Circuits", "circuits"),
         Item(Page.Schemas, "Schemas", "schemas")))),
@@ -205,8 +208,14 @@ object Sidebar:
       cls := "nav-link",
       cls("active") <-- active,
       aria.current <-- active.map(on => if on then "page" else "false"),
-      title <-- collapsed.signal.map(c => if c then item.text else ""),
-      Icons(item.icon), span(cls := "label", item.text))
+      title <-- collapsed.signal.combineWith(item.badge.getOrElse(Val(0))).map((c, n) =>
+        if !c then "" else if n > 0 then s"${item.text} ($n open)" else item.text),
+      Icons(item.icon), span(cls := "label", item.text),
+      item.badge.map(count =>
+        child <-- count.map(n =>
+          if n <= 0 then emptyNode
+          else span(cls := "nav-badge", aria.label := s"$n open",
+            if n > 99 then "99+" else n.toString))))
 
   private def menuOf(page: Page): Page =
     page match
@@ -214,6 +223,7 @@ object Sidebar:
       case Page.Batch(_)                       => Page.Batches
       case Page.TopicDetail(_)                 => Page.Topics
       case Page.SchemaDetail(_)                => Page.Schemas
+      case Page.Errors(_) | Page.ErrorDetail(_) => Page.Errors()
       case Page.Worker(_)                      => Page.Workers
       case Page.Import(_, _) | Page.Migrate    => Page.Enqueue
       case other                               => other
