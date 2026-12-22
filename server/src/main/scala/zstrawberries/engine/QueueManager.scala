@@ -1,6 +1,7 @@
 // All queues: puts jobs into their queue and runs the queue's workers (`partitions` fibers
 // sharing its waiting jobs). Queues may be added, changed and removed while the engine runs
-// (see reconfigure): running jobs are never interrupted by that.
+// (see reconfigure): running jobs are never interrupted by that. An external queue has no
+// workers in the server: pull workers lease its jobs (see lease and Leases).
 package zstrawberries.engine
 
 import java.util.concurrent.atomic.AtomicReference
@@ -23,7 +24,8 @@ final class QueueManager(
     tracks: Ref[Map[String, (Saturation.Track, QueueSaturation)]],
     workerScope: Ref[Option[Scope]], // the engine's scope: workers run there (set by startWorkers)
     changing: Semaphore,             // one change of the queues at a time
-    circuits: Circuits               // jobs whose host's circuit is open are held there
+    circuits: Circuits,              // jobs whose host's circuit is open are held there
+    leases: Leases                   // the jobs of external queues that pull workers run
 ):
   private def all: List[JobQueue] = queues.get.values.toList
 
@@ -151,8 +153,10 @@ final class QueueManager(
                    s        = Saturation.Sample(now, c.partitions, busy.min(c.partitions), waiting,
                                 held, oldest, paused.isDefined, c.rateLimit.map(_.describe))
                    track   <- tracks.get.map(_.get(c.name).fold(Saturation.Track())(_._1).next(s))
+                   // Pull workers are not the server's to add: no hint for an external queue.
+                   hint     = if c.external then None else Saturation.hint(s, track)
                    view     = QueueSaturation(s.workers, s.busy, waiting, oldest / 1000,
-                                track.saturatedMillis(now) / 1000, Saturation.hint(s, track))
+                                track.saturatedMillis(now) / 1000, hint)
                    _       <- tracks.update(_.updated(c.name, track -> view))
                    _       <- gauges(c.name, s, view)
                  yield ()
@@ -184,7 +188,10 @@ final class QueueManager(
   /** Starts the workers of every queue, in the engine's scope. */
   def startWorkers: URIO[Scope, Unit] =
     ZIO.scope.flatMap(scope => workerScope.set(Some(scope))) *>
-      ZIO.foreachDiscard(all)(q => resize(q, q.config.partitions))
+      ZIO.foreachDiscard(all)(q => resize(q, workersOf(q.config)))
+
+  // An external queue's jobs are run by pull workers: it has no worker fibers.
+  private def workersOf(c: QueueConfig): Int = if c.external then 0 else c.partitions
 
   // Starts workers up to `n`, or tells the ones above `n` to stop: such a worker ends once
   // it has finished the job it runs (or holds), so no running job is interrupted.
@@ -227,7 +234,7 @@ final class QueueManager(
                  q <- JobQueue.make(c)
                  _ <- clearPause(c.name, "it was added again")
                  _ <- ZIO.succeed(queues.updateAndGet(_ + (c.name -> q)))
-                 _ <- resize(q, c.partitions)
+                 _ <- resize(q, workersOf(c))
                  _ <- ZIO.logInfo(s"queue ${c.name} of project ${labels.project} added")
                yield ()
              }
@@ -235,7 +242,7 @@ final class QueueManager(
                val q = now(c.name)
                ZIO.logInfo(s"queue ${c.name} of project ${labels.project} changed, without a " +
                  s"restart: ${QueueManager.differences(q.config, c)}") *>
-                 q.change(c) *> resize(q, c.partitions)
+                 q.change(c) *> resize(q, workersOf(c))
              }
         _ <- ZIO.foreachDiscard(removed)(remove)
       yield ()
@@ -317,6 +324,159 @@ final class QueueManager(
       case _ => ZIO.unit
     }
 
+  /**
+   * A pull worker's lease call (docs/workers.md): up to `max` jobs of these external queues,
+   * checked in the order given, waiting up to `waitSeconds` for the first one. A job is
+   * taken as a worker of the server takes it (priority, key order, pause, quiet, rate limit,
+   * circuits), then started: it is Running, and its attempt hands it to this call.
+   */
+  def lease(req: LeaseRequest): IO[ApiError, List[LeasedJob]] =
+    val worker = req.worker.trim
+    val names  = req.queues.map(_.trim).filter(_.nonEmpty).distinct
+    val bad    = (m: String) => ZIO.fail(BadRequest(m))
+    for
+      _      <- ZIO.when(worker.isEmpty || worker.length > 200)(
+                  bad("worker names the worker in 1 to 200 characters, like host-1:4242"))
+      _      <- ZIO.when(names.isEmpty)(bad("queues lists the external queues to lease from"))
+      _      <- ZIO.foreachDiscard(names)(n => config(n) match
+                  case None                     => ZIO.fail(NotFound(s"no queue named '$n'"))
+                  case Some(c) if !c.external   =>
+                    bad(s"queue $n is not external: the server runs its jobs itself")
+                  case _                        => ZIO.unit)
+      max     = req.max.getOrElse(1)
+      _      <- ZIO.when(max < 1 || max > Leases.maxJobs)(bad(s"max is 1 to ${Leases.maxJobs}"))
+      seconds = req.leaseSeconds.getOrElse(60L)
+      _      <- ZIO.fromEither(Leases.checkLease(seconds)).mapError {
+                  case Leases.Problem.Api(e) => e
+                  case Leases.Problem.Lost(l) => BadRequest(l.message)
+                }
+      wait    = req.waitSeconds.getOrElse(20L)
+      _      <- ZIO.when(wait < 0)(bad("waitSeconds can not be negative"))
+      now    <- Time.now
+      until   = now + wait.min(Leases.maxWaitSeconds) * 1000
+      jobs   <- leases.polling(worker, names)(poll(names, worker, max, seconds * 1000, until))
+    yield jobs
+
+  // Rounds until a job is leased or the time is up. Between rounds the call waits for a job
+  // to arrive (or a retry to wait), or briefly when jobs wait but may not start yet.
+  private def poll(names: List[String], worker: String, max: Int, leaseMillis: Long,
+      until: Long): UIO[List[LeasedJob]] =
+    round(names, worker, max, leaseMillis).flatMap { (got, blocked) =>
+      if got.nonEmpty then ZIO.succeed(got)
+      else
+        Time.now.flatMap { now =>
+          val left = (until - now).min(250L)
+          if left <= 0 then ZIO.succeed(Nil)
+          else
+            val pause = if blocked then ZIO.sleep(Duration.fromMillis(left))
+                        else arrival(names).commit.timeout(Duration.fromMillis(left)).unit
+            pause *> poll(names, worker, max, leaseMillis, until)
+        }
+    }
+
+  private def arrival(names: List[String]): USTM[Unit] =
+    ZSTM.foreach(names.flatMap(queues.get.get))(q =>
+      q.hasNext.zipWith(leases.retryWaits(q.config.name))(_ || _))
+      .flatMap(ready => if ready.contains(true) then STM.unit else STM.retry)
+
+  // One pass over the queues: retries that wait first, then new jobs, each queue until it
+  // has none that may start or `max` are leased. `blocked`: jobs wait but may not start now
+  // (the server is quiet, the queue is paused, the rate limit).
+  private def round(names: List[String], worker: String, max: Int, leaseMillis: Long)
+      : UIO[(List[LeasedJob], Boolean)] =
+    work.isQuiet.flatMap { quiet =>
+      if quiet then ZIO.succeed((Nil, true))
+      else
+        ZIO.foldLeft(names)((List.empty[LeasedJob], false)) { case ((got, blocked), name) =>
+          queues.get.get(name).filter(_.config.external) match
+            case None => ZIO.succeed((got, blocked))
+            case Some(q) =>
+              def more(acc: List[LeasedJob], stuck: Boolean): UIO[(List[LeasedJob], Boolean)] =
+                if acc.size >= max then ZIO.succeed((acc, stuck))
+                else next(q, worker, leaseMillis).flatMap {
+                  case Next.Leased(job) => more(acc :+ job, stuck)
+                  case Next.Skipped     => more(acc, stuck)
+                  case Next.Blocked     => ZIO.succeed((acc, true))
+                  case Next.Empty       => ZIO.succeed((acc, stuck))
+                }
+              more(got, blocked)
+        }
+    }
+
+  private enum Next:
+    case Leased(job: LeasedJob)
+    case Skipped // one job did not start (held by a circuit, deleted): try the next
+    case Blocked // jobs wait but may not start now
+    case Empty
+
+  private def next(q: JobQueue, worker: String, leaseMillis: Long): UIO[Next] =
+    val c = q.config
+    q.pausedSince.flatMap { paused =>
+      for
+        retry <- leases.retryWaits(c.name).commit
+        fresh <- q.hasNext.commit
+        out   <- if !retry && !fresh then ZIO.succeed(Next.Empty)
+                 else if paused.isDefined then ZIO.succeed(Next.Blocked)
+                 else q.tryRate.flatMap { free =>
+                   if !free then ZIO.succeed(Next.Blocked)
+                   else if retry then
+                     leases.takeRetry(c.name).flatMap {
+                       case Some(w) => leaseRetry(q, w, worker, leaseMillis)
+                       case None    => ZIO.succeed(Next.Skipped)
+                     }
+                   else q.tryTake.flatMap {
+                     case Some(job) => leaseNew(q, job, worker, leaseMillis)
+                     case None      => ZIO.succeed(Next.Skipped)
+                   }
+                 }
+      yield out
+    }
+
+  // A new job: started like a worker of the server starts it, with the lease's handler.
+  private def leaseNew(q: JobQueue, job: Job, worker: String, leaseMillis: Long): UIO[Next] =
+    val c        = q.config
+    val external = ZIO.succeed(config(c.name).exists(_.external))
+    val done     = q.release(job) *> circuits.done(job.id)
+    bytesGauge(q) *> store.get(job.id).flatMap {
+      case Some(current) if current.status == JobStatus.Enqueued =>
+        circuits.admit(current, c).flatMap { blocked =>
+          if blocked.nonEmpty then
+            circuits.hostsOf(current, c).flatMap(all => circuits.park(current, all)) *>
+              done.as(Next.Skipped)
+          else
+            for
+              grant <- leases.claim(job.id, worker, leaseMillis, c.timeoutSeconds, c.maxAttempts)
+              run    = runner.run(current, c, StopMode.Interrupt,
+                         work.awake *> q.unpaused *> leases.awaitRetry(current, external),
+                         Some(leases.handler(current, external)))
+                         .ignore.ensuring(done *> leases.unclaim(job.id))
+              scope <- workerScope.get
+              _     <- scope.fold(run.forkDaemon)(run.forkIn(_))
+              out   <- delivered(job.id, grant)
+            yield out
+        }
+      case _ => done.as(Next.Skipped) // deleted or cancelled while it waited
+    }
+
+  // A retry that waited for a lease: its run goes on with this worker.
+  private def leaseRetry(q: JobQueue, w: Leases.Waiter, worker: String, leaseMillis: Long)
+      : UIO[Next] =
+    val c = q.config
+    for
+      grant <- leases.claim(w.jobId, worker, leaseMillis, c.timeoutSeconds, c.maxAttempts)
+      _     <- w.ready.succeed(())
+      out   <- delivered(w.jobId, grant)
+    yield out
+
+  // The attempt hands the job over at once; one that does not start (held by a circuit on
+  // its retry, ended meanwhile) gives nothing.
+  private def delivered(jobId: String, grant: LeaseGrant): UIO[Next] =
+    grant.deliver.await.timeout(10.seconds).flatMap {
+      case Some(Some(job)) => ZIO.succeed(Next.Leased(job))
+      case Some(None)      => ZIO.succeed(Next.Skipped)
+      case None            => leases.unclaim(jobId).as(Next.Skipped)
+    }
+
   private def markDropped(job: Job, why: String): UIO[Unit] =
     val dropped = job.copy(status = JobStatus.Dropped, error = Some(why))
     store.update(dropped) *> recorder.event(job.id, EventKind.Dropped, why) *> completions.touched(dropped)
@@ -339,7 +499,8 @@ object QueueManager:
       work: WorkSwitch,
       labels: JobMetrics.Labels,
       clusterVersion: () => Int,
-      circuits: Circuits
+      circuits: Circuits,
+      leases: Leases
   ): UIO[QueueManager] =
     for
       pairs  <- ZIO.foreach(configs)(c => JobQueue.make(c).map(c.name -> _))
@@ -354,7 +515,7 @@ object QueueManager:
       scope  <- Ref.make(Option.empty[Scope])
       lock   <- Semaphore.make(1)
     yield QueueManager(AtomicReference(pairs.toMap), store, recorder, runner, running, completions,
-      work, labels, clusterVersion, tracks, scope, lock, circuits)
+      work, labels, clusterVersion, tracks, scope, lock, circuits, leases)
 
   /** What changed between two settings of a queue, in words, for the log. */
   def differences(a: QueueConfig, b: QueueConfig): String =

@@ -77,6 +77,7 @@ final class ClusterProjects(
     for
       _   <- onMetaLeader
       _   <- checkNew(req, cluster.registry.current.projects.map(_.name))
+      _   <- externalAllowed(req.queues)
       now <- Time.now
       p    = SavedProject(req.name, title(req.title, req.name), now, req.queues)
       _   <- commit(RegistryMachine.Change.Put(p))
@@ -89,6 +90,7 @@ final class ClusterProjects(
       m    <- member(name)
       open  = m.toList.flatMap(_.node.machine.current.jobs.values.filter(j => !j.status.isFinished))
       next <- checkChange(old, change, ZIO.succeed(open))
+      _    <- externalAllowed(next.queues.filterNot(old.queues.contains))
       _    <- commit(RegistryMachine.Change.Put(next))
       info <- project(name).orElseSucceed(infoOf(next, zstrawberries.store.MemoryState.empty(1), None))
     yield info.copy(title = next.title, queues = next.queues)
@@ -99,6 +101,14 @@ final class ClusterProjects(
       _ <- ownProject(cluster.registry.current, name)
       _ <- commit(RegistryMachine.Change.Remove(name))
     yield Ack(s"project $name removed with its jobs (every node leaves its Raft group)")
+
+  // An external queue is saved once every node runs a build that knows pull workers: an
+  // older leader would run its jobs itself (see Protocol.pullWorkers).
+  private def externalAllowed(queues: List[QueueConfig]): IO[ApiError, Unit] =
+    val reached = cluster.registry.current.clusterVersion
+    ZIO.when(queues.exists(_.external) && reached < Protocol.pullWorkers)(ZIO.fail(Conflict(
+      "the cluster is being upgraded: external queues work once every node runs 0.15.0 or " +
+        s"newer (cluster version ${Protocol.pullWorkers}, now $reached)"))).unit
 
   private def onMetaLeader: IO[ApiError, Unit] =
     ZIO.unlessZIO(cluster.metaLeaderReady)(ZIO.fail(Conflict("this node does not lead the project list; retry"))).unit

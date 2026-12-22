@@ -17,9 +17,10 @@ object RetryPolicy:
   /** The code retry rules match: a JobError's code, "timeout", or the exception's class name. */
   def codeOf(error: Throwable): String =
     error match
-      case e: JobError    => e.code
-      case _: JobTimedOut => "timeout"
-      case other          => other.getClass.getSimpleName
+      case e: JobError        => e.code
+      case r: ReportedFailure => r.report.errorClass
+      case _: JobTimedOut     => "timeout"
+      case other              => other.getClass.getSimpleName
 
   /** The first matching rule: the job's own rules, then the queue's. */
   def ruleFor(job: Job, config: QueueConfig, error: Throwable): Option[RetryRule] =
@@ -58,14 +59,18 @@ object RetryPolicy:
     Duration.fromMillis(ms).min(longest)
 
   /** Checks rules before they are used. A FixThenRetry follow-up must use another queue:
-    * the failed job keeps its lane while it waits, so the same queue could wait forever. */
+    * the failed job keeps its lane while it waits, so the same queue could wait forever.
+    * `external`: the queues whose jobs pull workers run (their handlers are not checked). */
   def check(rules: List[RetryRule], queue: String, queueExists: String => Boolean,
-      handlerExists: String => Boolean): Either[String, Unit] =
+      handlerExists: String => Boolean, external: String => Boolean = _ => false)
+      : Either[String, Unit] =
     rules.foldLeft[Either[String, Unit]](Right(())) { (ok, r) =>
       ok.flatMap { _ =>
         val followUp = r.followUp.map { f =>
           if !queueExists(f.queue) then Left(s"retry rule '${r.error}': no queue named '${f.queue}'")
-          else if !handlerExists(f.handler) then Left(s"retry rule '${r.error}': no handler named '${f.handler}'")
+          // A pull worker runs a job of an external queue: any handler name is its own.
+          else if !handlerExists(f.handler) && !external(f.queue) then
+            Left(s"retry rule '${r.error}': no handler named '${f.handler}'")
           else if r.action == OnError.FixThenRetry && f.queue == queue then
             Left(s"retry rule '${r.error}': the fix job must use another queue than '$queue'")
           else Right(())

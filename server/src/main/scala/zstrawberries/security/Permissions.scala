@@ -18,7 +18,10 @@ enum Reach:
   case Org      // the role in the whole organization
   case Project  // the role in the project the request is for
 
-final case class Need(role: Role, scope: Reach, action: String, audit: Boolean)
+/** `also`: a second role that is enough on its own (GET /workers: viewers and workers). */
+final case class Need(role: Role, scope: Reach, action: String, audit: Boolean,
+    also: Option[Role] = None):
+  def roles: List[Role] = role :: also.toList
 
 final case class Rule(method: String, pattern: String, need: Need):
   val segments: List[String] = Permissions.split(pattern)
@@ -28,15 +31,16 @@ final case class Decision(need: Need, project: Option[String], target: String)
 
 object Permissions:
   private def r(spec: String, role: Role, scope: Reach, action: String,
-      audit: Option[Boolean] = None): Rule =
+      audit: Option[Boolean] = None, also: Option[Role] = None): Rule =
     val (method, path) = spec.span(_ != ' ')
-    Rule(method, path.trim, Need(role, scope, action, audit.getOrElse(method != "GET")))
+    Rule(method, path.trim, Need(role, scope, action, audit.getOrElse(method != "GET"), also))
 
   val mcpAction = "mcp.call"
 
   private val V = Viewer
   private val O = Operator
   private val A = Admin
+  private val W = Worker
   import Reach.*
 
   /** Routes of the organization and of this node, matched against the whole path. */
@@ -213,7 +217,16 @@ object Permissions:
     r("PUT /schemas/{handler}/settings", O, Project, "schemas.settings"),
     r("DELETE /schemas/{handler}/settings", O, Project, "schemas.settings-reset"),
     // The console runs commands with the server's own key, so only admins may use it.
-    r("POST /console", A, Project, "console.run")
+    r("POST /console", A, Project, "console.run"),
+    // Pull workers (docs/workers.md): the worker role (and operators and admins) lease and
+    // run the jobs of external queues. A lease call waits up to 30 s and runs all the time,
+    // and complete and fail come once per job, like a job the server runs itself: none of
+    // them is audited. The job's own timeline records every lease, report and expiry.
+    r("POST /workers/lease", W, Project, "workers.lease", Some(false)),
+    r("POST /jobs/{id}/heartbeat", W, Project, "jobs.heartbeat", Some(false)),
+    r("POST /jobs/{id}/complete", W, Project, "jobs.complete", Some(false)),
+    r("POST /jobs/{id}/fail", W, Project, "jobs.fail", Some(false)),
+    r("GET /workers", V, Project, "workers.list", also = Some(W))
   )
 
   def split(path: String): List[String] = path.split('/').toList.filter(_.nonEmpty)

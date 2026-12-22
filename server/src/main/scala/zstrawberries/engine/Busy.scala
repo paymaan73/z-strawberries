@@ -1,5 +1,6 @@
 // What one engine runs right now, for the Busy page: every running job with its start,
-// attempt, progress, newest timeline line and the CPU and memory it used so far.
+// attempt, progress, newest timeline line and the CPU and memory it used so far, and the
+// pull worker that holds it when it is a job of an external queue.
 package zstrawberries.engine
 
 import zio.*
@@ -18,6 +19,7 @@ object Busy:
                   line  <- engine.store.timeline(started.id)
                   last  <- r.activity.get
                   stuck <- r.stuckSince.get
+                  held  <- engine.leases.workerOf(started.id)
                 yield
                   val u   = used.get(started.id)
                   // Progress has its own column: "doing now" is the newest other line.
@@ -47,7 +49,8 @@ object Busy:
                     stuck = stuck.isDefined,
                     stuckAfterSeconds = StuckWatch.limitOf(job, engine.queues.config(job.queue)),
                     maxRuntimeSeconds = job.maxRuntimeSeconds
-                      .orElse(engine.queues.config(job.queue).flatMap(_.maxRuntimeSeconds))
+                      .orElse(engine.queues.config(job.queue).flatMap(_.maxRuntimeSeconds)),
+                    worker = held
                   )
               }
     yield rows.sortBy(r => (-r.runningMillis, r.id))

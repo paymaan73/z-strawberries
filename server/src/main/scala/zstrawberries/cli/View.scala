@@ -13,7 +13,8 @@ object View:
       List("QUEUE", "LIMIT", "WHEN FULL", "LANES", "RATE", "MEMORY", "RUNNING", "WAITING", "WAITING PER LANE", "JOBS"),
       list.map { q =>
         val c = q.config
-        val name = c.name + (if q.paused then " (paused)" else "")
+        val name = c.name + (if c.external then " (external)" else "") +
+          (if q.paused then " (paused)" else "")
         List(name, c.capacity.fold("unbounded")(_.toString),
           c.strategy.toString, c.partitions.toString,
           c.rateLimit.fold("-")(_.describe),
@@ -49,7 +50,8 @@ object View:
       else render(
         List("JOB", "PROJECT", "QUEUE", "HANDLER", "NODE", "STARTED", "RUNNING", "ATTEMPT", "CPU",
           "MEMORY", "DOING"),
-        r.jobs.map(j => List(j.id.take(8), j.project, j.queue, j.handler, j.node, date(j.startedAt),
+        r.jobs.map(j => List(j.id.take(8), j.project, j.queue, j.handler,
+          j.node + j.worker.fold("")(w => s" ($w)"), date(j.startedAt),
           took(j.runningMillis), s"${j.attempt}/${j.maxAttempts}", s"${j.cpuMillis} ms",
           mb(j.memoryBytes),
           (if j.stuck then s"STUCK, idle ${took(j.idleSeconds * 1000)}: " else "") +
@@ -58,6 +60,18 @@ object View:
       s"${count(r.jobs.count(_.stuck), "job")} stuck (no activity for longer than its limit): " +
         "stop it, or `z-strawberries kill ID` if it does not respond")
     (List(head) ++ missing ++ paused.toList ++ stuck.toList ++ List("", table)).mkString("\n")
+
+  /** The pull workers of a project (docs/workers.md). */
+  def pullWorkers(list: List[ExternalWorker]): String =
+    if list.isEmpty then "no pull worker has called lately"
+    else
+      render(
+        List("WORKER", "QUEUES", "LAST SEEN", "WAITING", "JOBS"),
+        list.map(w => List(w.name, w.queues.mkString(", "), date(w.lastSeenAt),
+          if w.polling then "yes" else "no",
+          if w.jobs.isEmpty then "-"
+          else w.jobs.map(j => s"${j.id.take(8)} ${j.handler}").mkString(", ")))
+      )
 
   def org(o: OrgInfo): String =
     val where = if o.cluster then "cluster" else "single server"

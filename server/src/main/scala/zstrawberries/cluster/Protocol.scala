@@ -29,8 +29,12 @@ object Protocol:
     * 9: 0.13.0: CallRecorded (a job's outside calls, for replays, docs/replay.md) in project
     *    logs.
     * 10: 0.13.0: SchemaChanged (payload schema settings, pins and versions) in project logs,
-    *    and the SchemaDrift alert rule kind (docs/schemas.md). */
-  val version: Int = 10
+    *    and the SchemaDrift alert rule kind (docs/schemas.md).
+    * 12: 0.15.0: pull workers (docs/workers.md): the Worker role in grants of the meta
+    *    group's security state, and external queues (`external` on a queue: an older leader
+    *    would run their jobs itself, under handler names it does not know). Leases are not
+    *    replicated: they live on the project's leader only. */
+  val version: Int = 12
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -65,6 +69,10 @@ object Protocol:
   /** The version that brought payload schemas and the SchemaDrift alert kind. Before it,
     * schemas are still learned and checked in memory, but nothing about them is written. */
   val schemas: Int = 10
+  /** The version that brought pull workers: the Worker role and external queues. Before it,
+    * a grant of the Worker role and a queue with `external` answer 409. */
+  val pullWorkers: Int = 12
+
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =
     Option.when(clusterVersion > version)(

@@ -78,7 +78,7 @@ object ApiRoutes:
       Endpoints.publish.implement((name, req) => engine.topics.publish(name, req.payload)),
       Endpoints.race.implement(req => engine.races.start(req)),
       Endpoints.flow.implement(req => engine.flows.start(req))
-    ) ++ circuits(engine) ++ replays(engine)
+    ) ++ circuits(engine) ++ replays(engine) ++ WorkerRoutes.routes(engine)
 
   /** Circuit breakers per downstream host (docs/circuit-breaker.md). */
   def circuits(engine: Engine): Routes[Any, Response] =
