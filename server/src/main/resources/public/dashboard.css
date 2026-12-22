@@ -839,27 +839,55 @@ td.nowrap, td .kind-tag { white-space: nowrap; overflow-wrap: normal; }
 
 /* Usage: the jobs that used the most CPU and memory, two lists side by side. */
 .notice.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
-.usage-toggle { display: flex; align-items: center; gap: 8px; height: 36px; margin-bottom: 14px; cursor: pointer;
-  font-weight: 600; font-size: 13px; }
-.usage-toggle input { min-width: 0; width: 18px; height: 18px; margin: 0; }
-.usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
-.usage-grid > * { min-width: 0; }
-.usage-panel h2 { margin: 0; }
-.usage-panel .usage-none { margin: 10px 0 0; }
-.usage-table td .clip { max-width: 140px; }
-/* The value column has its own width, so every bar has the same track and the fills compare. */
-.usage-cell { min-width: 120px; width: 34%; }
-.usage-value { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-.usage-bar.progress { height: 6px; width: 100%; margin-top: 4px; }
-.usage-live { font-size: 11px; font-weight: 600; color: var(--status-color, var(--info)); border: 1px solid currentColor;
-  border-radius: 999px; padding: 0 6px; }
-@media (max-width: 1000px) { .usage-grid { grid-template-columns: 1fr; } }
+/* Usage: four tiles (the three measure tiles switch the table), then one card with the
+   measure switch, the filters and a full-width table. */
+.usage-page .page-heading { margin-bottom: 18px; }
+.kpis.usage-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.kpis.usage-kpis > .kpi { grid-column: auto; width: auto; }
+button.usage-kpi { font: inherit; text-align: left; cursor: pointer; }
+.usage-kpi .kpi-value { font-size: 24px; }
+.usage-kpi.on { border-color: var(--info); box-shadow: inset 0 -3px 0 var(--info), var(--shadow-sm); }
+.usage-kpi.static { cursor: default; }
+.usage-kpi.static:hover { border-color: var(--border); box-shadow: var(--shadow-sm); }
+.card.usage-card { padding: 0; overflow: hidden; }
+.usage-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+  padding: 14px 20px 0; }
+.seg-count { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--surface-3); color: var(--text-3);
+  font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.seg.on .seg-count { background: var(--surface-2); color: var(--text-2); }
+.usage-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.usage-select { height: 34px; min-width: 0; width: auto; padding-right: 28px; }
+.usage-toggle { display: inline-flex; align-items: center; gap: 8px; height: 34px; margin: 0; cursor: pointer;
+  font-weight: 500; font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.usage-toggle input { min-width: 0; width: 16px; height: 16px; margin: 0; }
+.card.usage-card .usage-hint { margin: 10px 20px 12px; }
+.usage-card .table-scroll { border-top: 1px solid var(--border); }
+.usage-card .jobs-table { border: 0; border-radius: 0; box-shadow: none; margin: 0; }
+.usage-card .empty-state { border-top: 1px solid var(--border); }
+.usage-table td .clip { max-width: 260px; }
+/* The value column has a fixed width, so every bar has the same track and the fills compare. */
+.usage-table th.usage-col, .usage-table td.usage-cell { width: 260px; min-width: 200px; }
+.usage-value { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.usage-value strong { font-variant-numeric: tabular-nums; font-weight: 600; }
+.usage-bar.progress { height: 6px; width: 100%; margin-top: 6px; }
+.usage-live { font-size: 11px; font-weight: 600; line-height: 16px; color: var(--status-color, var(--info));
+  border: 1px solid currentColor; border-radius: 999px; padding: 0 6px; }
+@media (max-width: 1100px) { .kpis.usage-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .usage-toolbar { padding: 14px 14px 0; }
+  .card.usage-card .usage-hint { margin: 10px 14px 12px; }
+  .usage-filters { width: 100%; }
+  .usage-select { flex: 1 1 auto; }
+}
 /* On a phone a usage row is a card: id and status, the handler, then the value and its bar
    across the whole card. */
 @media (max-width: 640px) {
   .usage-table td:nth-child(3) { order: 3; flex-basis: 100%; color: var(--muted); }
   .usage-table td:nth-child(3) .clip { max-width: none; }
-  .usage-table td.usage-cell { order: 4; flex-basis: 100%; width: auto; }
+  .usage-table td.usage-cell { order: 4; flex-basis: 100%; width: auto; min-width: 0; }
+  .usage-card .usage-table tr { padding: 10px 14px; gap: 4px 10px; }
+  .usage-card .usage-table td { padding: 0; }
+  .usage-toggle { flex: 1 1 100%; }
 }
 
 /* Busy: what runs now. Actions stay on one line; the newest timeline line is cut short. */
