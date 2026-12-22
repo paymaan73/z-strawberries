@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-22
+
+### Fixed
+- The Usage page no longer falls apart. Its three lists sat in a grid where an empty list
+  stood as a short card next to a long one and the third list dropped below, leaving a
+  large gap; the "so far" mark pushed running rows taller than the others. The page now
+  has four tiles (jobs measured, and the heaviest job by CPU, peak memory and allocation,
+  which also choose the list), one card with the measure switch (with a count each), the
+  queue and size filters and Running only, and one full-width table whose value column has
+  a fixed width, so every bar has the same track. An empty measure shows an empty state
+  that says what is measured. On a phone each row is a card.
+
 ## [0.14.0] - 2026-12-22
 
 ### Changed
