@@ -70,6 +70,29 @@ All notable changes to this project are documented here. The format follows
 - The Ruby client: `lease`, `heartbeat`, `complete`, `fail_job`, `release` and `workers`,
   and the `LeaseLost` error.
 
+- `clients/rails`: the `z_strawberries-rails` gem 0.1.0 (Ruby 3.1+, Rails 7.0 to 8.1), an
+  ActiveJob adapter for z-strawberries. `config.active_job.queue_adapter = :z_strawberries`
+  enqueues each job on the queue of the same name with its job id as idempotency key,
+  its priority mapped to 0..9 and `provider_job_id` set to the server's job id
+  (`enqueue`, `enqueue_at`, `enqueue_all`, `enqueue_after_transaction_commit?`,
+  `stopping?`). Push queues use the `webhook` handler and a perform endpoint mounted at
+  `/z_strawberries/perform` that verifies `X-ZS-Signature` (several secrets for rotation,
+  300 s tolerance) and answers a failure with its class, message, backtrace (app frames
+  first), service and `retry` flag. Pull queues (`external: true`) are run by
+  `z_strawberries-worker` (also `rake z_strawberries:work`): long-poll leases, a thread
+  per job up to the concurrency, heartbeats, `stop: true`, lost leases and graceful
+  shutdown that hands back unfinished jobs.
+- `zs_service "name"` for the circuit of an upstream service and `zs_permanent` /
+  `config.permanent_exceptions` / `ZStrawberries::Rails::PermanentError` for errors that
+  are not retried.
+- Optional Sidekiq compatibility: plain Sidekiq workers (`perform_async`, `perform_in`,
+  `perform_at`, `set`, `perform_bulk`) enqueue on z-strawberries and run in the endpoint or
+  the worker.
+- Rake tasks `z_strawberries:queues:sync` (adds the app's queues to the project, never
+  removes), `z_strawberries:schedules:sync` (sidekiq-scheduler and sidekiq-cron schedules
+  as recurring jobs with the key `schedule:<name>`, rescheduled or replaced when they
+  change, dry run and prune), `z_strawberries:sidekiq:migrate` (copies the jobs waiting in
+  Sidekiq's queues, scheduled and retry sets) and `z_strawberries:check`.
 ### Changed
 - Cluster protocol version 11: failures, error group statuses and webhook secrets are
   replicated (`AttemptFailed`, `FailureKept`, `ErrorChanged`, `WebhookChanged`). Until

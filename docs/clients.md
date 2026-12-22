@@ -8,7 +8,13 @@ and delete jobs. The included clients have no third-party dependencies:
 | Node.js | `clients/node/z-strawberries.mjs` (or `npm install ./clients/node`) | Node.js 18+ (built-in `fetch`); also Deno, Bun and browsers |
 | Python | `clients/python/z_strawberries.py` | Python 3.8+, standard library only |
 | Ruby | `clients/ruby/z_strawberries.rb` | standard library only; see [docs/rails.md](rails.md) |
+| Rails (ActiveJob adapter) | `clients/rails` (gem `z_strawberries-rails`) | Ruby 3.1+, Rails 7.0 to 8.1; see [clients/rails/README.md](../clients/rails/README.md) |
 | Go | `github.com/paymaan73/z-strawberries/clients/go` | standard library only |
+
+A Rails app does not need the client to move its jobs: the `z_strawberries-rails` gem is an
+ActiveJob adapter (`config.active_job.queue_adapter = :z_strawberries`) with a signed perform
+endpoint, a pull worker, Sidekiq compatibility and rake tasks for queues, schedules and the
+jobs still in Sidekiq ([clients/rails/README.md](../clients/rails/README.md)).
 
 For anything else, call the [HTTP API](api.md) or generate a client from
 `/openapi.json`. There are two ways to integrate:

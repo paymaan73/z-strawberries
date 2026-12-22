@@ -1,0 +1,69 @@
+AllCops:
+  TargetRubyVersion: 3.1
+  NewCops: enable
+  SuggestExtensions: false
+  Exclude:
+    - "vendor/**/*"
+    - "gemfiles/vendor/**/*"
+    - "test/dummy/tmp/**/*"
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+
+Style/StringLiteralsInInterpolation:
+  EnforcedStyle: double_quotes
+
+Layout/LineLength:
+  Max: 130
+
+Style/Documentation:
+  Exclude:
+    - "test/**/*"
+
+Metrics/BlockLength:
+  Exclude:
+    - "test/**/*"
+    - "lib/tasks/*.rake"
+    - "*.gemspec"
+
+Metrics/MethodLength:
+  Max: 25
+  Exclude:
+    - "test/**/*"
+
+Metrics/AbcSize:
+  Max: 35
+  Exclude:
+    - "test/**/*"
+
+Metrics/CyclomaticComplexity:
+  Max: 12
+  Exclude:
+    - "test/support/*"
+
+Metrics/PerceivedComplexity:
+  Max: 12
+  Exclude:
+    - "test/support/*"
+
+Naming/FileName:
+  Exclude:
+    - "lib/z_strawberries-rails.rb"
+
+Metrics/ClassLength:
+  Max: 300
+  Exclude:
+    - "test/**/*"
+
+Metrics/ParameterLists:
+  CountKeywordArgs: false
+
+# verify! answers true or raises.
+Naming/PredicateMethod:
+  Exclude:
+    - "lib/z_strawberries/rails/signature.rb"
+
+# The fake mirrors Sidekiq's API (get_sidekiq_options).
+Naming/AccessorMethodName:
+  Exclude:
+    - "test/support/fake_sidekiq.rb"
