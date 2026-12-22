@@ -104,7 +104,9 @@ that recorded calls. For each call, in this order:
    instead (**live**); a live call is not recorded on the job and has no undo.
 
 A matched call gets the recorded answer: the response body, the row count or the rows, or,
-for a call that failed, a failure with the recorded error message. A call whose recording
+for a call that failed, a failure with the recorded error message (an HTTP call that got a
+non-2xx answer fails with the same status, so its error code is the one of the original
+run). A call whose recording
 was cut (over the limits) can not answer; it is blocked (or live).
 
 Because bodies are compared exactly, a body with a timestamp or a random value never
@@ -140,6 +142,26 @@ steps, or without them when the replay was `fresh`. Only a replay that succeeded
 edited payload or another handler can be promoted, once; the job must be one that can be
 run again (`409` otherwise). The job's timeline says which replay it came from and which
 payload keys changed.
+
+The promoted payload is checked against the handler's payload schema like an enqueue
+([schemas.md](schemas.md)): when the handler (or project) is in mode `Enforce` and the
+payload breaks the schema, promote answers `422` with the problems and the job does not
+run. The replay itself is not checked, so a payload the schema would refuse can still be
+tried in the sandbox (and the job's own payload can always be replayed, even if it was
+enqueued before the schema existed).
+
+## Replays, circuit breakers and schemas
+
+A replay is not a real run, so the other features ignore it:
+
+- **Circuit breakers** ([circuit-breaker.md](circuit-breaker.md)). A replay's calls, also a
+  recorded failure (a 503 played back) and live calls with `allowLive`, are not counted
+  for any host's circuit, and an open circuit does not hold a replay: it runs at once,
+  answered from the recording. A promoted job is a real run again: it is held while a
+  circuit of its hosts is open, and its calls count.
+- **Payload schemas** ([schemas.md](schemas.md)). Schemas are learned from enqueues only:
+  neither a replay nor a promote (which is a run again of an existing job) is learned from
+  or counted as drift. A promote is still refused in mode `Enforce` (above).
 
 ## Access and audit
 

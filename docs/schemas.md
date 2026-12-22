@@ -97,6 +97,11 @@ before any job is enqueued: one bad row refuses the request (`row 7: ...`). Flow
 are checked like single jobs; recurring runs of a scheduled job are not (their payload was
 checked when it was scheduled).
 
+Replays ([replay.md](replay.md)) run in a sandbox and are neither checked nor learned from.
+Promoting a replay runs the job for real with the replay's payload: that payload is checked
+like an enqueue (`422` in mode `Enforce`), but not learned from or counted as drift, as for
+any run again of an existing job.
+
 ## Versions, pin, edit, import, export
 
 Every change of a schema is a new version with its source (`Learned`, `Pinned`, `Edited`,

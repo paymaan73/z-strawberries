@@ -45,6 +45,10 @@ object CallRecording:
 
   def errorOf(t: Throwable): String = Option(t.getMessage).getOrElse(t.toString)
 
+  /** The HTTP status of a call that failed with a non-2xx answer (HttpStatusError). */
+  def statusOf(exit: Exit[Throwable, ?]): Option[Int] =
+    exit.causeOption.flatMap(_.failureOption).collect { case h: HttpStatusError => h.status }
+
 /** The recorder of one run of one job. `base` is the highest attempt number recorded
   * before this run, so attempts count on over runs. */
 final class CallLog private (
@@ -100,7 +104,7 @@ final class CallLog private (
                         .getOrElse(c.prettyPrint.linesIterator.nextOption.getOrElse("died")))
                       store.recordCall(RecordedCall(job.id, seq, n, kind, method, url, req,
                         Option.when(exit.isSuccess)(answer._1), exit.isSuccess, failed, start,
-                        millis, inEffect, inUndo, c1 || c2 || answer._2))
+                        millis, inEffect, inUndo, c1 || c2 || answer._2, statusOf(exit)))
                     case None =>
                       // Say it once per attempt: its later calls are not kept.
                       state.modify(s => (!s.told, s.copy(told = true))).flatMap(first =>

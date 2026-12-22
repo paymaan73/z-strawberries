@@ -51,7 +51,11 @@ final class Sandbox private (
                         .mapError(e => RuntimeException(s"the recorded answer can not be read: $e"))
                       (back, how, Some(rc), None)
                     else
-                      val failure = RuntimeException(rc.error.getOrElse("failed"))
+                      // A recorded non-2xx answer fails as it did (HttpStatusError, same
+                      // message). The replay feeds no circuit breaker (docs/replay.md).
+                      val message = rc.error.getOrElse("failed")
+                      val failure: Throwable = rc.status.fold(RuntimeException(message))(
+                        code => HttpStatusError(code, message))
                       (ZIO.fail(failure), how, Some(rc), None)
                   case None => blockedOr(real, CallMatch.Blocked, None, "")
       (run, how, rc, note) = plan

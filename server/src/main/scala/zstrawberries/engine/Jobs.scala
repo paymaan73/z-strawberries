@@ -178,7 +178,9 @@ final class Jobs(
     retryAs(id, identity, job => s"run again by hand after it ended ${job.status}")
 
   /** Runs an ended job again with another payload (and handler): the promote of a replay
-    * (docs/replay.md). `fresh` forgets the steps it saved, as the replay did. */
+    * (docs/replay.md). `fresh` forgets the steps it saved, as the replay did. The payload is
+    * checked against the handler's schema like an enqueue (422 in mode Enforce), but not
+    * learned from (docs/schemas.md). */
   def retryWith(id: String, payload: Map[String, String], handler: String, fresh: Boolean,
       why: String): IO[ApiError, Job] =
     for
@@ -186,6 +188,7 @@ final class Jobs(
       _   <- ZIO.when(handlers.get(handler).isEmpty)(
                ZIO.fail(BadRequest(s"no handler named '$handler'")))
       _   <- ZIO.fromEither(fits(job.queue, payload)).mapError(BadRequest(_))
+      _   <- schemas.admit(handler, payload, record = false)
       out <- retryAs(id, j => j.copy(payload = payload, handler = handler,
                checkpoints = if fresh then Map.empty else j.checkpoints), _ => why)
     yield out

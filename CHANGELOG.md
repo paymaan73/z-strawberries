@@ -62,6 +62,10 @@ All notable changes to this project are documented here. The format follows
   of the last 200 jobs since 10:42 UTC", resolved when the drift is gone.
 - Permissions: reading schemas needs viewer; pin, edit, import and the mode need operator.
   Changes are in the audit log.
+- Replays, circuit breakers and schemas together: a replay (also its live calls) never
+  counts for a circuit and is never held by one; a recorded non-2xx answer replays with
+  its status. Promoting a replay checks the payload against the handler's schema like an
+  enqueue (422 in mode `Enforce`); neither a replay nor a promote is learned from.
 
 ### Changed
 - Cluster protocol version 8: circuit settings and forced states (`CircuitChanged`) in

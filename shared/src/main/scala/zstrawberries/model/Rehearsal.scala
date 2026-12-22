@@ -12,7 +12,9 @@ import zio.schema.annotation.simpleEnum
   * its answer. `attempt` counts over every run of the job (a retry by hand goes on
   * counting), so the calls of the last attempt are those with the highest number. `effect`
   * is the side effect (ctx.http or ctx.sql) the call ran in, if any; `undo` marks calls made
-  * by an undo. Texts longer than the recording limits are cut and `truncated` is set. */
+  * by an undo. Texts longer than the recording limits are cut and `truncated` is set.
+  * `status`: the HTTP status of a call that failed with a non-2xx answer, so a replay fails
+  * it the same way (and the error code compares with the original run). */
 final case class RecordedCall(
     jobId: String,
     n: Int,             // 1, 2, 3... in the order the job made them, over all its runs
@@ -28,7 +30,8 @@ final case class RecordedCall(
     durationMs: Long,
     effect: Option[Int] = None,
     undo: Boolean = false,
-    truncated: Boolean = false
+    truncated: Boolean = false,
+    status: Option[Int] = None
 ) derives JsonCodec, Schema:
   /** What a replayed call must equal to get this call's answer. */
   def key: String = RecordedCall.key(kind, method, target, body)

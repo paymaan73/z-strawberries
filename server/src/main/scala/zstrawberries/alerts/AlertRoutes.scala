@@ -22,18 +22,17 @@ object AlertRoutes:
     def queues = engine.queues.infos.map(_.map(_.config.name).toSet)
 
     def saveRule(r: AlertRule): IO[ApiError, AlertRule] =
-      val circuits = zstrawberries.cluster.Protocol.circuits
+      // A new alert kind is a new value in the log: only once every node knows it.
+      val needed = r.kind match
+        case AlertKind.CircuitOpen => Some(zstrawberries.cluster.Protocol.circuits)
+        case AlertKind.SchemaDrift => Some(zstrawberries.cluster.Protocol.schemas)
+        case _                     => None
       for
         _     <- gate
-        // A new alert kind is a new value in the log: only once every node knows it.
-        _     <- ZIO.when(r.kind == AlertKind.CircuitOpen)(
-                   ZIO.unlessZIO(alerting.reached(circuits))(ZIO.fail(Conflict(
-                     "the cluster is being upgraded: CircuitOpen rules can be saved once every " +
-                       s"node runs a build with cluster version $circuits or newer"))))
-        _     <- ZIO.when(r.kind == AlertKind.SchemaDrift && !engine.schemas.mayWrite)(
-                   ZIO.fail(Conflict("the cluster is being upgraded: SchemaDrift rules work " +
-                     "once every node runs a build with cluster version " +
-                     s"${zstrawberries.cluster.Protocol.schemas} or newer")))
+        _     <- ZIO.foreachDiscard(needed)(v =>
+                   ZIO.unlessZIO(alerting.reached(v))(ZIO.fail(Conflict(
+                     s"the cluster is being upgraded: ${r.kind} rules can be saved once every " +
+                       s"node runs a build with cluster version $v or newer"))))
         state <- store.alerts
         names <- queues
         ok    <- ZIO.fromEither(Validate.rule(r, names, state.channels.keySet))

@@ -147,3 +147,6 @@ state works at any version.
   force the circuit by hand if needed.
 - At most 1000 hosts are remembered per project; closed hosts called longest ago are
   forgotten first.
+- Replays ([replay.md](replay.md)) are not real calls: a replay's calls, also live calls
+  with `allowLive`, do not count for any circuit, and an open circuit does not hold a
+  replay. A promoted replay is a real run again and is held and counted as usual.

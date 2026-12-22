@@ -13,6 +13,7 @@ object ReplayEndpoints:
   private val notFound   = HttpCodec.error[NotFound](Status.NotFound)
   private val badRequest = HttpCodec.error[BadRequest](Status.BadRequest)
   private val conflict   = HttpCodec.error[Conflict](Status.Conflict)
+  private val invalid    = HttpCodec.error[Invalid](Status.UnprocessableEntity)
 
   private val unreadable: HttpCodec[HttpCodecType.ResponseType, HttpCodecError] =
     HttpCodec.error[BadRequest](Status.BadRequest)
@@ -51,11 +52,12 @@ object ReplayEndpoints:
   val promote =
     endpoint(Method.POST / "jobs" / string("id") / "replays" / string("replayId") / "promote")
       .out[Job]
-      .outErrors[ApiError](notFound, badRequest, conflict)
+      .outErrors[ApiError](notFound, badRequest, conflict, invalid)
       ?? Doc.p("Run the job again for real with the payload (and handler) of a replay that " +
         "succeeded with an edited payload or another handler. Like a retry, from the first " +
         "attempt; a fresh replay also forgets the saved steps. 409 when the replay failed, " +
-        "used the job's own payload, was promoted already, or the job can not run again.")
+        "used the job's own payload, was promoted already, or the job can not run again; 422 " +
+        "when the payload breaks the handler's enforced schema (docs/schemas.md).")
 
   val calls =
     endpoint(Method.GET / "jobs" / string("id") / "calls")

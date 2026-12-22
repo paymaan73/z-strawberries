@@ -162,7 +162,8 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
   [Encryption at rest](docs/encryption.md)
 - [Asking in plain language (MCP and assistant)](docs/ai.md)
 - [Alerts and notifications](docs/alerts.md) and [Slack](docs/slack.md)
-- [Payload schemas and drift](docs/schemas.md)
+- [Circuit breakers per host](docs/circuit-breaker.md),
+  [Replaying a job](docs/replay.md) and [Payload schemas and drift](docs/schemas.md)
 - [Architecture](docs/architecture.md)
 - [Migrating from Sidekiq, Bull or Resque](docs/migration.md)
 
