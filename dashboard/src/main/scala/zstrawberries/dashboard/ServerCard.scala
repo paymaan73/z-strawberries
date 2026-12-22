@@ -1,26 +1,37 @@
-// The server card on the Overview: what runs where, since when.
+// The server card on the Overview: what runs where and since when, in short; the rest
+// (Java, system, data directory, machine, readings) one click away.
 package zstrawberries.dashboard
 
 import com.raquo.laminar.api.L.*
 import zstrawberries.model.SystemInfo
 
 object ServerCard:
-  def view(info: SystemInfo): HtmlElement =
+  def view(info: Signal[SystemInfo]): HtmlElement =
     div(
-      cls := "card panel",
-      div(cls := "panel-head", h2("Server"), span(cls := "pill", info.mode), Quiet.toggle),
+      cls := "card server-card",
+      div(cls := "card-title-row",
+        h2(cls := "card-title", "Server"),
+        span(cls := "pill", text <-- info.map(_.mode))),
       dl(
         cls := "facts",
-        fact("Uptime", s"${Format.span(info.now - info.startedAt)} (since ${Format.stamp(info.startedAt)})"),
-        fact("Version", info.version),
-        fact("Host", s"${info.host}, process ${info.pid}"),
-        fact("Java", info.java),
-        fact("System", s"${info.os}, ${Format.plural(info.cpus, "core")}"),
-        fact("Data", s"${info.dataDir} (${Format.bytes(info.dataBytes)})"),
-        fact("Machine", s"${Format.bytes(info.memoryTotal)} memory, ${Format.bytes(info.diskTotal)} disk"),
-        fact("Readings", "every 5 s, the last 10 minutes are kept")
+        fact("Version", info.map(_.version)),
+        fact("Uptime", info.map(i => Format.span(i.now - i.startedAt))),
+        fact("Started", info.map(i => Format.stamp(i.startedAt))),
+        fact("Host", info.map(i => s"${i.host}, process ${i.pid}"))
+      ),
+      htmlTag("details")(
+        cls := "more",
+        htmlTag("summary")("System details"),
+        dl(
+          cls := "facts",
+          fact("Java", info.map(_.java)),
+          fact("System", info.map(i => s"${i.os}, ${Format.plural(i.cpus, "core")}")),
+          fact("Data", info.map(i => s"${i.dataDir} (${Format.bytes(i.dataBytes)})")),
+          fact("Machine", info.map(i => s"${Format.bytes(i.memoryTotal)} memory, ${Format.bytes(i.diskTotal)} disk")),
+          fact("Readings", Val("every 5 s, the last 10 minutes are kept"))
+        )
       )
     )
 
-  private def fact(name: String, value: String): List[HtmlElement] =
-    List(dt(name), dd(value))
+  private def fact(name: String, value: Signal[String]): List[HtmlElement] =
+    List(dt(name), dd(text <-- value))

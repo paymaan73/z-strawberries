@@ -9,6 +9,8 @@ import zstrawberries.model.*
 
 object AlertsApi:
   def overview: EventStream[Reply[AlertOverview]] = Http.get("/alerts")
+  /** The open incidents only, for the Overview's "Needs attention". */
+  def openIncidents: EventStream[Reply[List[Incident]]] = Http.get("/alerts/incidents?open=true&limit=50")
   def ack(id: String): EventStream[Reply[Incident]] =
     Http.post(s"/alerts/incidents/${enc(id)}/ack", AckRequest(Some("dashboard")).toJson)
   def saveRule(r: AlertRule): EventStream[Reply[AlertRule]] =
