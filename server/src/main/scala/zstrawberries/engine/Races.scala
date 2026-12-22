@@ -19,6 +19,10 @@ final class Races(
     for
       a <- jobs.buildPart(req.a)
       b <- jobs.buildPart(req.b)
+      // Both jobs must start at the same moment in the server: a pull worker can not race.
+      _ <- ZIO.foreachDiscard(List(a, b).filter(j => queues.config(j.queue).exists(_.external)))(j =>
+             ZIO.fail(ApiError.BadRequest(s"queue ${j.queue} is external: a race runs both " +
+               "jobs in the server; race jobs of internal queues")))
       _ <- store.save(a).orDie *> recorder.event(a.id, EventKind.Enqueued, s"races ${b.id}")
       _ <- store.save(b).orDie *> recorder.event(b.id, EventKind.Enqueued, s"races ${a.id}")
       _ <- race(a, b).forkDaemon

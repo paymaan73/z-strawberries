@@ -31,11 +31,12 @@ final class Jobs(
       _   <- ZIO.when(queues.config(req.queue).isEmpty)(
                ZIO.fail(NotFound(s"no queue named '${req.queue}'"))
              )
-      _   <- ZIO.when(handlers.get(req.handler).isEmpty)(
+      _   <- ZIO.when(!known(req.queue, req.handler))(
                ZIO.fail(BadRequest(s"no handler named '${req.handler}'"))
              )
       _   <- ZIO.fromEither(RetryPolicy.check(req.retry, req.queue, queues.config(_).isDefined,
-               handlers.get(_).isDefined)).mapError(BadRequest(_))
+               handlers.get(_).isDefined, queues.config(_).exists(_.external)))
+               .mapError(BadRequest(_))
       _   <- ZIO.fromEither(fits(req.queue, req.payload)).mapError(BadRequest(_))
       _   <- ZIO.fromEither(limits(req)).mapError(BadRequest(_))
       job <- JobFactory.fromRequest(withKey(req)).mapError(BadRequest(_))
@@ -45,6 +46,12 @@ final class Jobs(
                  s"${Protocol.uniqueAndStuck}, now ${clusterVersion()})")))
       _   <- schemas.admit(req.handler, req.payload, record)
     yield job
+
+  // A job of an external queue names the worker's job class: any name is a handler there
+  // (docs/workers.md). Elsewhere the server must know it.
+  private def known(queue: String, handler: String): Boolean =
+    handlers.get(handler).isDefined || queues.config(queue).exists(_.external) &&
+      handler.trim.nonEmpty && handler.length <= 200
 
   /** A job of a flow or a race: like `build`, but without a unique key (those are only
     * checked by a plain enqueue). */
@@ -135,7 +142,7 @@ final class Jobs(
                  ZIO.fromEither(fits(req.queue, p)).mapError(e => BadRequest(s"row ${i + 1}: $e")))
       _     <- ZIO.foreachDiscard(req.onComplete)(cb =>
                  ZIO.when(queues.config(cb.queue).isEmpty)(ZIO.fail(BadRequest(s"onComplete: no queue named '${cb.queue}'"))) *>
-                   ZIO.when(handlers.get(cb.handler).isEmpty)(ZIO.fail(BadRequest(s"onComplete: no handler named '${cb.handler}'"))))
+                   ZIO.when(!known(cb.queue, cb.handler))(ZIO.fail(BadRequest(s"onComplete: no handler named '${cb.handler}'"))))
       fresh <- Random.nextUUID.map(_.toString.take(8))
       prefix = req.idempotencyPrefix.map(_.trim).filter(_.nonEmpty)
       tag    = JobBatch(prefix.fold(s"batch-$fresh")(p => s"batch-$p"),
@@ -185,7 +192,7 @@ final class Jobs(
       why: String): IO[ApiError, Job] =
     for
       job <- find(id)
-      _   <- ZIO.when(handlers.get(handler).isEmpty)(
+      _   <- ZIO.when(!known(job.queue, handler))(
                ZIO.fail(BadRequest(s"no handler named '$handler'")))
       _   <- ZIO.fromEither(fits(job.queue, payload)).mapError(BadRequest(_))
       _   <- schemas.admit(handler, payload, record = false)
@@ -293,7 +300,8 @@ final class Jobs(
       timeline <- store.timeline(id)
       effects  <- store.sideEffects(id)
       children <- store.children(id)
-    yield JobDetails(job, timeline, effects, children)
+      failures <- store.failures(id)
+    yield JobDetails(job, timeline, effects, children, failures)
 
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]] =
     store.list(queue, status, limit)

@@ -98,6 +98,23 @@ final class JobContext(
 
   def log(message: String): UIO[Unit] = recorder.event(job.id, EventKind.Log, message)
 
+  /** The secrets that sign this project's webhook calls, newest first: the project's own
+    * (docs/rails.md), else the server's ZSTRAWBERRIES_WEBHOOK_SECRET, else none. Before
+    * cluster version 11 only the server's. */
+  def webhookSecrets: UIO[List[String]] =
+    val own =
+      if tools.clusterVersion() >= zstrawberries.cluster.Protocol.errorGroups then
+        store.webhooks.map(_.active.map(_.secret))
+      else ZIO.succeed(Nil)
+    own.map(list => if list.nonEmpty then list else tools.webhookSecret.toList)
+
+  /** The attempt ran outside the server (a pull worker, docs/workers.md) and ended: `failure`
+    * None when it worked. It counts like one call for the circuit of the service the failure
+    * names, else of the service the job's payload names, as a webhook's answer would. */
+  def ranOutside(failure: Option[AppError]): UIO[Unit] =
+    val key = failure.flatMap(JobContext.serviceOf).orElse(JobContext.circuitOf(job, ""))
+    ZIO.foreachDiscard(key.zip(circuits))((k, c) => c.record(job.id, k, failure))
+
   /** Says the job is alive without writing a timeline line: a long step that writes nothing
     * calls it now and then, so the job is not marked stuck (see stuckAfterSeconds). */
   def heartbeat: UIO[Unit] = recorder.heartbeat(job.id)
@@ -112,8 +129,12 @@ final class JobContext(
 
   def paramOr(key: String, default: String): String = job.payload.getOrElse(key, default)
 
-  // Record the start, run the call, record the result, and push the undo on the stack.
-  private def track[A](kind: String, name: String, call: Task[A], undo: A => Task[Unit]) =
+  // Record the start, run the call, record the result, and push the undo on the stack. The
+  // name is kept with its secrets redacted (a URL's ?token=...). An HTTP call counts for the
+  // circuit of the service the job names (payload `service`), else of the URL's host; a
+  // failure in which the app names a service counts for that service (circuit-breaker.md).
+  private def track[A](kind: String, rawName: String, call: Task[A], undo: A => Task[Unit]) =
+    val name = Redact.text(rawName)
     for
       seq    <- counter.updateAndGet(_ + 1)
       start  <- Time.now
@@ -121,16 +142,19 @@ final class JobContext(
       replay <- CallRecording.replaying.get
       attrs   = Telemetry.attrs(List("zs.side_effect.kind" -> kind, "zs.side_effect.seq" -> seq) ++
                   Option.when(replay)("zs.replay" -> true)*)
-      host    = if kind == "http" then circuits.flatMap(_ => HostNames.inText(name)) else None
+      host    = if kind == "http" then circuits.flatMap(_ => JobContext.circuitOf(job, name)) else None
       _      <- inFlight.set(host)
       result <- tools.telemetry.span(s"$kind $name", SpanKind.CLIENT, attributes = attrs)(
                   CallRecording.effect.locally(Some(seq))(call)).exit
       _      <- inFlight.set(None)
-      _      <- ZIO.foreachDiscard(host.zip(circuits))((h, c) =>
-                  c.record(job.id, h, result.causeOption.map(_.squash)))
+      failure = result.causeOption.map(_.squash)
+      counted = if kind != "http" then None
+                else failure.flatMap(JobContext.serviceOf).orElse(host)
+      _      <- ZIO.foreachDiscard(counted.zip(circuits))((h, c) => c.record(job.id, h, failure))
       end    <- Time.now
       effect  = SideEffect(job.id, seq, kind, name, start, end - start, result.isSuccess,
-                  result.causeOption.map(_.squash.getMessage), UndoStatus.NotNeeded)
+                  failure.map(e => Redact.text(Option(e.getMessage).getOrElse(e.toString))),
+                  UndoStatus.NotNeeded)
       saved   = if result.isSuccess then effect.copy(undo = UndoStatus.Pending) else effect
       _      <- store.saveSideEffect(saved)
       status  = if result.isSuccess then "ok" else "failed"
@@ -179,6 +203,17 @@ final class JobContext(
     }
 
 object JobContext:
+  /** The circuit an HTTP call of the job counts for: the service the job names, else the
+    * host of the URL in the call's name. */
+  def circuitOf(job: Job, name: String): Option[String] =
+    job.payload.get("service").flatMap(HostNames.service).orElse(HostNames.inText(name))
+
+  /** The service a failure names (an app's failure answer), as a circuit key. */
+  def serviceOf(error: Throwable): Option[String] =
+    error match
+      case a: AppError => a.failure.service.flatMap(HostNames.service)
+      case _           => None
+
   /** A context for one run of the job. With `record` (a real run) the calls made through
     * `tools` are recorded for replays; a replay passes its own sandboxed tools instead.
     * `circuits`: the circuit breakers that learn from its HTTP calls (a real run only: a

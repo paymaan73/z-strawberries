@@ -26,7 +26,8 @@ object PermissionsSpec extends ZIOSpecDefault:
     "circuits.host-settings", "circuits.host-settings-remove", "circuits.open",
     "circuits.close", "circuits.reset", "jobs.replay", "jobs.replay-promote", "schemas.edit",
     "schemas.import", "schemas.pin", "schemas.unpin", "schemas.settings",
-    "schemas.settings-reset")
+    "schemas.settings-reset", "errors.resolve", "errors.ignore", "errors.reopen",
+    "errors.retry")
 
   val adminActions = Set("projects.create", "projects.update", "projects.delete",
     "assistant.context.update", "keys.list", "keys.create", "keys.read", "keys.rotate",
@@ -36,12 +37,18 @@ object PermissionsSpec extends ZIOSpecDefault:
     "migrate.run", "topics.create", "topics.update", "topics.delete", "topics.subscribe",
     "topics.resubscribe", "topics.unsubscribe", "backup.download", "backup.restore",
     "console.run", "alerts.rule-create", "alerts.rule-update", "alerts.rule-delete",
-    "alerts.channel-save", "alerts.channel-delete", "alerts.channel-test")
+    "alerts.channel-save", "alerts.channel-delete", "alerts.channel-test",
+    "webhooks.secrets-list", "webhooks.secret-add", "webhooks.secret-remove")
+
+  /** Pull workers (docs/workers.md): the worker role, which operators and admins cover. */
+  val workerActions = Set("workers.lease", "jobs.heartbeat", "jobs.complete", "jobs.fail",
+    "jobs.release")
 
   val rules = Permissions.org ++ Permissions.project
 
   def expected(action: String): Role =
-    if adminActions(action) then Admin else if operatorActions(action) then Operator else Viewer
+    if adminActions(action) then Admin else if operatorActions(action) then Operator
+    else if workerActions(action) then Worker else Viewer
 
   /** Every route set a single server serves, built for real. */
   val singleServer
@@ -102,7 +109,8 @@ object PermissionsSpec extends ZIOSpecDefault:
       val missing = (Endpoints.all.map(_.route.render) ++ SecurityEndpoints.all.map(_.route.render)
         ++ AlertEndpoints.all.map(_.route.render) ++ ReplayEndpoints.all.map(_.route.render)
         ++ zstrawberries.schemas.SchemaEndpoints.all.map(_.route.render)
-        ++ zstrawberries.api.CircuitEndpoints.all.map(_.route.render))
+        ++ zstrawberries.api.CircuitEndpoints.all.map(_.route.render)
+        ++ zstrawberries.api.ErrorEndpoints.all.map(_.route.render))
         .filterNot(r => Permissions.covered(r, rules))
       assertTrue(missing.isEmpty)
     },
@@ -126,7 +134,7 @@ object PermissionsSpec extends ZIOSpecDefault:
         .filter(r => r.need.audit !=
           (r.method != "GET" || Set("backup.download", "audit.export")(r.need.action)))
         .map(_.need.action).toSet
-      assertTrue(audited == Set(Permissions.mcpAction, "assistant.chat", "mcp.end"))
+      assertTrue(audited == Set(Permissions.mcpAction, "assistant.chat", "mcp.end") ++ workerActions)
     },
     test("the permission matrix: each role, in the organization or one project") {
       val people = List(
@@ -134,7 +142,9 @@ object PermissionsSpec extends ZIOSpecDefault:
         "admin@org" -> principal(Grant(Admin)),
         "viewer@shop" -> principal(Grant(Viewer, Some("shop"))),
         "operator@shop" -> principal(Grant(Operator, Some("shop"))),
-        "admin@shop" -> principal(Grant(Admin, Some("shop"))), "nobody" -> principal())
+        "admin@shop" -> principal(Grant(Admin, Some("shop"))),
+        "worker@org" -> principal(Grant(Worker)),
+        "worker@shop" -> principal(Grant(Worker, Some("shop"))), "nobody" -> principal())
       def should(who: String, r: Rule, project: String): Boolean =
         val (where, role) = who match
           case "nobody" => ("-", Viewer)
@@ -142,10 +152,10 @@ object PermissionsSpec extends ZIOSpecDefault:
         r.need.scope match
           case Reach.Public | Reach.Signed | Reach.SignedIn => true
           case _ if where == "-"             => false
-          case Reach.Org                     => where == "org" && role.covers(r.need.role)
-          case Reach.Anywhere                => role.covers(r.need.role)
+          case Reach.Org                     => where == "org" && r.need.roles.exists(role.covers)
+          case Reach.Anywhere                => r.need.roles.exists(role.covers)
           case Reach.Project =>
-            (where == "org" || where == project) && role.covers(r.need.role)
+            (where == "org" || where == project) && r.need.roles.exists(role.covers)
       val wrong =
         for
           r            <- rules
@@ -154,6 +164,32 @@ object PermissionsSpec extends ZIOSpecDefault:
           if Access.allowed(p, decision(r, Some(project))) != should(who, r, project)
         yield s"$who ${r.method} ${r.pattern} in $project"
       assertTrue(wrong.isEmpty)
+    },
+    test("the worker role leases and runs jobs in its project and reads nothing else") {
+      val worker = principal(Grant(Worker, Some("shop")))
+      val allowed = rules.filter(r => r.need.scope != Reach.Public && r.need.scope != Reach.Signed &&
+        r.need.scope != Reach.SignedIn && Access.allowed(worker, decision(r, Some("shop"))))
+        .map(_.need.action).toSet
+      val viewer   = principal(Grant(Viewer, Some("shop")))
+      val operator = principal(Grant(Operator, Some("shop")))
+      val lease    = rules.find(_.need.action == "workers.lease").get
+      val list     = rules.find(_.need.action == "workers.list").get
+      val enqueue  = rules.find(_.need.action == "jobs.enqueue").get
+      val both     = principal(Grant(Viewer, Some("shop")), Grant(Worker, Some("shop")))
+      assertTrue(
+        // Enqueue too: a job run by a pull worker often enqueues follow-ups.
+        allowed == workerActions + "workers.list" + "jobs.enqueue",
+        Access.allowed(worker, decision(enqueue, Some("shop"))),
+        !Access.allowed(worker, decision(enqueue, Some("default"))),
+        !Access.allowed(viewer, decision(enqueue, Some("shop"))),
+        enqueue.need.audit,
+        !Access.allowed(worker, decision(lease, Some("default"))),
+        !Access.allowed(viewer, decision(lease, Some("shop"))),
+        Access.allowed(viewer, decision(list, Some("shop"))),
+        Access.allowed(operator, decision(lease, Some("shop"))),
+        Access.allowed(both, decision(lease, Some("shop"))),
+        both.roleIn("shop").contains(Viewer),
+        worker.roleIn("shop").contains(Worker))
     },
     test("the project of a call comes from the path, the X-Project header or the cookie") {
       val inPath   = Permissions.decide(Request.post("/projects/shop/jobs/abc/retry", Body.empty))

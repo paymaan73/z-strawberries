@@ -18,7 +18,7 @@ import zio.*
 import zio.json.*
 import zio.json.ast.Json
 import zstrawberries.engine.Projects.Saved
-import zstrawberries.model.{ApiError, AuditRecord}
+import zstrawberries.model.{ApiError, AuditRecord, Role}
 import zstrawberries.model.ApiError.Conflict
 import zstrawberries.security.{SecurityChange, SecurityState, SecurityStore}
 import zstrawberries.store.LineCipher
@@ -27,8 +27,19 @@ final class ClusterSecurityStore(server: ClusterServer, meta: MetaClient) extend
   def state: UIO[SecurityState] = ZIO.succeed(server.registry.security)
 
   def change(c: SecurityChange): IO[ApiError, Unit] =
-    gate *> submit(c).mapError(e =>
+    gate *> workerGate(c) *> submit(c).mapError(e =>
       Conflict(s"the change was not committed: ${e.getMessage}; retry"))
+
+  // The Worker role is a new value in grants: older nodes could not read it.
+  private def workerGate(c: SecurityChange): IO[ApiError, Unit] =
+    val grants = c match
+      case SecurityChange.KeyPut(k)  => k.info.grants
+      case SecurityChange.UserPut(u) => u.grants
+      case _                         => Nil
+    val reached = server.registry.current.clusterVersion
+    ZIO.when(grants.exists(_.role == Role.Worker) && reached < Protocol.pullWorkers)(
+      ZIO.fail(Conflict("the cluster is being upgraded: the worker role works once every " +
+        s"node runs 0.15.0 or newer (cluster version ${Protocol.pullWorkers}, now $reached)"))).unit
 
   def audit(entries: Chunk[AuditRecord]): Task[Unit] =
     ZIO.when(entries.nonEmpty)(

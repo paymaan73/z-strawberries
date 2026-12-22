@@ -178,6 +178,10 @@ object AlertsPage:
       case AlertKind.SchemaDrift =>
         val who = if r.handlers.isEmpty then "a handler" else r.handlers.mkString(", ")
         s"payloads of $who break the schema in ${r.percent}% of the last ${r.lastJobs} jobs"
+      case AlertKind.NewError =>
+        s"an error group$where is new or failing again after it was resolved"
+      case AlertKind.ErrorSpike =>
+        s"an error group$where fails ${r.minFailures} times or more in ${r.windowMinutes} min"
     val quiet = r.quietHours.fold("")(q => s"; quiet ${q.from}-${q.to} ${q.timeZone}")
     s"$what; ${r.cooldownMinutes} min cooldown$quiet"
 
@@ -253,6 +257,7 @@ object AlertsPage:
     val window = Var(r.windowMinutes.toString)
     val minJobs = Var(r.minJobs.toString)
     val lastJobs = Var(r.lastJobs.toString)
+    val minFailures = Var(r.minFailures.toString)
     val seconds = Var(r.seconds.fold("")(_.toString))
     val saturated = Var(r.saturated)
     val idle = Var(r.idleSeconds.fold("")(_.toString))
@@ -273,6 +278,7 @@ object AlertsPage:
       hosts = csv(hosts.now()),
       lastAttemptOnly = lastOnly.now(), percent = int(percent, 20),
       windowMinutes = int(window, 15), minJobs = int(minJobs, 10), lastJobs = int(lastJobs, 200),
+      minFailures = int(minFailures, 10),
       seconds = long(seconds),
       saturated = saturated.now(), idleSeconds = long(idle), cooldownMinutes = int(cooldown, 30),
       resolveAfterMinutes = int(resolve, 5), remindEveryMinutes = remind.now().trim.toIntOption,
@@ -301,13 +307,20 @@ object AlertsPage:
           Field("Queues", "Comma separated; empty: every queue",
             Field.textBox(queues, "payments"))),
         when(k => k == AlertKind.JobFailed || k == AlertKind.JobStuck ||
-            k == AlertKind.SchemaDrift)(
+            k == AlertKind.SchemaDrift || k == AlertKind.NewError || k == AlertKind.ErrorSpike)(
           Field("Handlers", "Comma separated; empty: every handler",
             Field.textBox(handlers, "charge_card"))),
         when(_ == AlertKind.JobFailed)(
           Field("Error codes", "Comma separated; empty: every error",
             Field.textBox(codes, "card_declined, timeout")),
           check(lastOnly, "Only when the job gave up (after its last attempt)")),
+        when(k => k == AlertKind.NewError || k == AlertKind.ErrorSpike)(
+          Field("Error classes", "Comma separated; empty: every error class",
+            Field.textBox(codes, "ActiveRecord::RecordNotFound"))),
+        when(_ == AlertKind.ErrorSpike)(
+          Field("Failures", "Fires when one error group fails this often in the window",
+            Field.number(minFailures, "10")),
+          Field("Window (minutes)", "The failures counted", Field.number(window, "15"))),
         when(_ == AlertKind.FailureRate)(
           Field("Percent", "Fires at this share of failed jobs", Field.number(percent, "20")),
           Field("Window (minutes)", "Jobs that ended in this time", Field.number(window, "15")),

@@ -34,7 +34,16 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 - **Retry rules by error code.** Backoff, fail at once, or run a fix job first.
 - **Batches, flows, races and topics.**
 - **Handlers in any language.** Scala, JavaScript, Python or Ruby, or your own service
-  through the `webhook` handler. Clients for Node.js, Python, Ruby and Go.
+  through the `webhook` handler, whose calls carry an HMAC signature (two secrets for
+  rotation). Clients for Node.js, Python, Ruby and Go.
+- **Rails without code changes.** The `z_strawberries-rails` gem is an ActiveJob adapter:
+  `config.active_job.queue_adapter = :z_strawberries` moves an app off Sidekiq. Jobs run in
+  the app through a signed endpoint or in `z_strawberries-worker` processes; plain Sidekiq
+  workers, `sidekiq-scheduler` and `sidekiq-cron` schedules and the jobs waiting in Redis
+  come along. Rails 7.0 to 8.1. See [clients/rails](clients/rails/README.md).
+- **Pull workers.** A queue marked external is run by workers outside the server that
+  lease jobs over HTTP (long poll, heartbeats, complete, fail, release), with priorities,
+  key order, rate limits, circuits, retries, stop and timeouts as for any job.
 - **Quiet and graceful restarts.** Like Sidekiq's quiet: no new job starts, running jobs
   end. A stop signal does this by itself, so restarts and rolling updates cut no job off.
 - **Worker management.** A Busy page (and `z-strawberries busy`) with every running job of
@@ -53,12 +62,17 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
   cooldown, grouping and quiet hours. One incident sends one message and one when it is
   resolved, to Slack, a signed webhook, email or Microsoft Teams. In a cluster the project's
   leader alone runs them, with no duplicate message across a failover.
-- **Circuit breakers per host.** Hosts are learned from the HTTP calls jobs make. When one
+- **Circuit breakers per host or service.** Hosts are learned from the HTTP calls jobs make,
+  and a job can name the service it depends on. When one
   keeps failing (a failure rate or failures in a row; 5xx, 429, timeouts and connection
   errors by default), its circuit opens and the jobs that call it are held instead of
   burning retries; after a cool-down a trial job goes through, and on success they all
   resume. Force open, close or reset from the API, CLI or dashboard; `CircuitOpen` alerts
   and Prometheus gauges.
+- **Error groups.** Failed attempts are grouped by job class, error class and message with
+  ids and numbers taken out, with counts, first and last seen, a 24 hour sparkline, the
+  backtrace and the jobs; resolve, ignore or retry a whole group, and `NewError` and
+  `ErrorSpike` alerts. Secrets in URLs are masked wherever an error is shown.
 - **Learned payload schemas.** The shape of each handler's payload is learned from the jobs
   that arrive (fields, types, how often), versioned, and watched for drift: a bad deploy
   that drops a field or turns a number into a string raises a SchemaDrift alert, and mode
@@ -155,14 +169,15 @@ takes about 3,600 jobs per second. See [Deployment](docs/deployment.md#performan
 - [Handlers](docs/handlers.md)
 - [HTTP API](docs/api.md)
 - [Command line](docs/cli.md)
-- [Clients](docs/clients.md)
+- [Clients](docs/clients.md) and [Pull workers](docs/workers.md) (jobs run by a Rails, Node,
+  Python or PHP app)
 - [Deployment](docs/deployment.md) and [Operations](docs/operations.md)
 - [Cluster mode](docs/cluster.md) and the [Helm chart](deploy/helm/z-strawberries/README.md)
 - [Tracing](docs/tracing.md), [Backups](docs/backups.md) and
   [Encryption at rest](docs/encryption.md)
 - [Asking in plain language (MCP and assistant)](docs/ai.md)
 - [Alerts and notifications](docs/alerts.md) and [Slack](docs/slack.md)
-- [Circuit breakers per host](docs/circuit-breaker.md),
+- [Error groups](docs/errors.md), [Circuit breakers per host or service](docs/circuit-breaker.md),
   [Replaying a job](docs/replay.md) and [Payload schemas and drift](docs/schemas.md)
 - [Architecture](docs/architecture.md)
 - [Migrating from Sidekiq, Bull or Resque](docs/migration.md)

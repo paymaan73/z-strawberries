@@ -62,6 +62,17 @@ final class JobQueue(
           case None              => STM.retry)
     }.commit
 
+  /** The next job to start if there is one now, without waiting (a pull worker's lease). */
+  def tryTake: UIO[Option[Job]] =
+    state.modify(w => w.take.fold((Option.empty[Job], w))((job, next) => (Some(job), next))).commit
+
+  /** True once a job could be taken: retries until then (STM), for a lease that waits. */
+  def hasNext: USTM[Boolean] = state.get.map(_.take.isDefined)
+
+  /** Reserves a start under the rate limit if one is free now; false (nothing reserved) if
+    * the next free start is later. Always true without a rate limit. */
+  def tryRate: UIO[Boolean] = gateRef.get.flatMap(_._1.fold(ZIO.succeed(true))(_.tryPass))
+
   /** The worker is done with this job: the next job of its key may start. */
   def release(job: Job): UIO[Unit] =
     ZIO.foreachDiscard(job.key)(k => state.update(_.release(k)).commit)
@@ -150,6 +161,16 @@ final class RateGate(limit: RateLimit, starts: Ref[Vector[Long]]): // the latest
           (at - now, times.tail :+ at)
       }
     }.flatMap(wait => ZIO.sleep(Duration.fromNanos(wait)).when(wait > 0).unit)
+
+  /** Takes a start only when it is free now: true, and the start is counted; else false. */
+  def tryPass: UIO[Boolean] =
+    Clock.nanoTime.flatMap { now =>
+      starts.modify { times =>
+        if times.size < most then (true, times :+ now)
+        else if times.head + window <= now then (true, times.tail :+ now)
+        else (false, times)
+      }
+    }
 
 object RateGate:
   def make(limit: RateLimit): UIO[RateGate] = Ref.make(Vector.empty[Long]).map(RateGate(limit, _))

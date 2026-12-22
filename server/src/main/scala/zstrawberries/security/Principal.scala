@@ -4,7 +4,7 @@
 package zstrawberries.security
 
 import zstrawberries.model.{Grant, Role}
-import zstrawberries.model.Role.covers
+import zstrawberries.model.Role.{covers, rank}
 
 final case class Principal(
     id: String,           // stable: key id, user email, env-key-<fingerprint>, anonymous
@@ -25,8 +25,11 @@ final case class Principal(
   /** May it see this project at all? */
   def sees(project: String): Boolean = roleIn(project).isDefined
 
+  /** Any grant that applies here covers the role (Worker is not covered by Viewer, so one
+    * grant of each is not the same as the higher one). */
   def may(role: Role, project: Option[String]): Boolean =
-    project.fold(orgRole)(roleIn).exists(_.covers(role))
+    grants.filter(g => g.project.isEmpty || project.exists(g.project.contains))
+      .exists(_.role.covers(role))
 
   /** Does it hold this role somewhere (the organization or any project)? */
   def anywhere(role: Role): Boolean = grants.exists(_.role.covers(role))
@@ -35,7 +38,7 @@ final case class Principal(
   def roleLabel(project: Option[String]): String =
     project.fold(orgRole)(roleIn).orElse(best(grants)).fold("")(_.toString.toLowerCase)
 
-  private def best(gs: List[Grant]): Option[Role] = gs.map(_.role).maxByOption(_.ordinal)
+  private def best(gs: List[Grant]): Option[Role] = gs.map(_.role).maxByOption(_.rank)
 
 object Principal:
   private val admin = List(Grant(Role.Admin))

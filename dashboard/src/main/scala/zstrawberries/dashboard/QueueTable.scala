@@ -96,6 +96,10 @@ object QueueTable:
       td(
         cls := "queue-name",
         Router.link(Page.Jobs(queue = name), name),
+        child <-- q.map(_.config.external).distinct.map(on =>
+          if on then span(cls := "pill external-pill",
+            title := "Pull workers outside the server lease its jobs", "external")
+          else emptyNode),
         child <-- paused.map(on => if on then QueueCard.pausedPill else emptyNode),
         child <-- q.map(_.stuck).distinct.map(n =>
           if n == 0 then emptyNode else span(cls := "pill warn-pill", s"$n stuck"))

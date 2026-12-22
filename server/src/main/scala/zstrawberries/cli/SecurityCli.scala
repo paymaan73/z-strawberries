@@ -17,7 +17,9 @@ object SecurityCli:
       |  keys                                        named API keys (no secrets)
       |  key create NAME --grants ROLE[:PROJECT],... [--expires-days N]
       |                                              a new key; its token is shown only once
-      |                                              (roles: viewer, operator, admin)
+      |                                              (roles: viewer, operator, admin, worker;
+      |                                              worker only leases and runs the jobs of
+      |                                              external queues, docs/workers.md)
       |  key rotate ID [--grace SEC]                 a new token for the key; the old one works
       |                                              for --grace seconds more (default 0)
       |  key revoke ID --yes                         the key stops working at once
@@ -147,7 +149,7 @@ object SecurityCli:
     val parts = text.split(',').toList.map(_.trim).filter(_.nonEmpty)
     val read  = parts.map { part =>
       val (role, project) = part.span(_ != ':')
-      Role.parse(role).toRight(CliError(s"unknown role '$role' (viewer, operator, admin)", 2))
+      Role.parse(role).toRight(CliError(s"unknown role '$role' (viewer, operator, admin, worker)", 2))
         .map(r => Grant(r, Option(project.drop(1).trim).filter(_.nonEmpty)))
     }
     read.collectFirst { case Left(e) => e }.toLeft(read.collect { case Right(g) => g })

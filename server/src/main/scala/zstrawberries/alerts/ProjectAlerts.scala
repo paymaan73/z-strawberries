@@ -58,8 +58,7 @@ final class ProjectAlerts(
         plan     = Incidents.plan(state, signals, rules.map(_.id).toSet, before, now,
                      () => java.util.UUID.randomUUID.toString)
         cursors  = rules.filter(r => Rules.counts(r.kind))
-                     .map(r => r.id ->
-                       cut(r, snap, state).failures.map(_.at).maxOption.getOrElse(0L))
+                     .map(r => r.id -> newest(cut(r, snap, state)))
                      .toMap
         _       <- ZIO.when(may)(ZIO.foreachDiscard(plan.changed)(i =>
                      store.saveAlert(AlertChange.IncidentSaved(i, cursors.getOrElse(i.ruleId, 0L))))
@@ -76,12 +75,17 @@ final class ProjectAlerts(
   private def evaluates(r: AlertRule, view: Option[ClusterOverview]): Boolean =
     !Rules.clusterWide(r.kind) || (project == Projects.builtInName && view.isDefined)
 
-  // A rule sees only the failures it has not counted before (its cursor is in the log).
+  // A rule sees only the failures (and new error groups) it has not counted before (its
+  // cursor is in the log).
   private def cut(r: AlertRule, s: Snapshot, state: AlertState): Snapshot =
     if !Rules.counts(r.kind) then s
     else
       val from = state.cursors.getOrElse(r.id, 0L)
-      s.copy(failures = s.failures.filter(_.at > from))
+      s.copy(failures = s.failures.filter(_.at > from), newErrors = s.newErrors.filter(_._2 > from))
+
+  // The time of what a counting rule saw last, for its cursor.
+  private def newest(s: Snapshot): Long =
+    (s.failures.map(_.at) ++ s.newErrors.map(_._2)).maxOption.getOrElse(0L)
 
   private def snapshot(state: AlertState, now: Long, view: Option[ClusterOverview])
       : UIO[Snapshot] =
@@ -98,10 +102,22 @@ final class ProjectAlerts(
       circuits <- if kinds(AlertKind.CircuitOpen) then engine.circuits.views else ZIO.succeed(Nil)
       drift    <- if kinds(AlertKind.SchemaDrift) then engine.schemas.recent
                   else ZIO.succeed(Map.empty)
+      book     <- if kinds(AlertKind.NewError) || kinds(AlertKind.ErrorSpike) then
+                    store.errors.map(Some(_))
+                  else ZIO.none
+      groups    = book.toList.flatMap(_.groups.values)
+      // Seen first or regressed in the last 10 minutes (the rule's cursor drops the ones it
+      // counted already); ignored groups never alert.
+      fresh     = groups.filter(_.status == ErrorStatus.open).flatMap { g =>
+                    val at = g.regressedAt.filter(_ >= g.firstSeen).getOrElse(g.firstSeen)
+                    Option.when(at > now - ProjectAlerts.newErrorWindow)(g.view(now) -> at)
+                  }
+      spiking   = groups.filter(_.status == ErrorStatus.open).map(g => g.view(now) -> g.recent)
       since    <- down.updateAndGet(old =>
                     view.fold(Map.empty[String, Long])(v =>
                       Rules.downKeys(v).map(k => k -> old.getOrElse(k, now)).toMap))
-    yield Snapshot(project, now, failures, ended, queues, running, view, since, circuits, drift)
+    yield Snapshot(project, now, failures, ended, queues, running, view, since, circuits, drift,
+      fresh, spiking)
 
   // Failed attempts come from the timeline as they happen; jobs that gave up from the
   // store (so none is missed when the live stream drops events under load).
@@ -203,6 +219,9 @@ object ProjectAlerts:
 
   /** On a new leader: failures of this long ago may not have been looked at yet. */
   val lookback: Long = 120000L
+
+  /** A NewError rule looks at error groups that were new (or regressed) this long ago. */
+  val newErrorWindow: Long = 10 * 60000L
 
   /** One message to one channel: incident id, message number, channel name. */
   type Send = (String, Int, String)

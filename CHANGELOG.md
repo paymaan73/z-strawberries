@@ -6,6 +6,118 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-22
+
+### Added
+- Error groups: every failed attempt is grouped by job kind (the payload's `job_class` or
+  the handler), error class and message with ids, numbers, quoted strings, emails, UUIDs
+  and query strings left out. A group counts failed attempts and distinct jobs, keeps 24
+  hourly counts, its recent jobs and the newest backtrace, and is open, resolved or
+  ignored; a resolved group that fails again opens again as a regression. API
+  `GET /errors`, `GET /errors/{errorId}`, `POST /errors/{errorId}/resolve|ignore|reopen|retry`;
+  `GET /jobs/{id}` has the job's last failed attempts in `failures`; command line
+  `errors` and `error`. See docs/errors.md.
+- Dashboard: an Errors page (groups by status with a 24 hour chart, counts and last seen; a
+  group's page with the message, backtrace, hourly counts, recent jobs and Resolve, Ignore,
+  Reopen and Retry), the number of open groups in the sidebar, failed attempts with their
+  backtraces on the job page, and Webhook signing on the Projects page for admins.
+- Alert kinds `NewError` (a new or regressed group) and `ErrorSpike` (an open group failed
+  `minFailures` times in `windowMinutes`), with the `error` label.
+- Webhook v2: the `webhook` handler sends `Content-Type: application/json; charset=utf-8`,
+  `User-Agent: z-strawberries/<version>`, `X-ZS-Job-Id`, `X-ZS-Attempt`, `X-ZS-Project`,
+  `X-ZS-Timestamp` and, with a signing secret, `X-ZS-Signature: v1=<HMAC-SHA256 of
+  "timestamp.body">`. The body has `attempt` and `queue` next to `job_id`. Signing secrets
+  per project (`GET/POST /webhooks/secrets`, `DELETE /webhooks/secrets/{secretId}`, admins;
+  `webhook-secret add|remove`), at most two at a time so a rotation signs with both;
+  `ZSTRAWBERRIES_WEBHOOK_SECRET` signs the projects without one. docs/rails.md shows how
+  to verify a signature in Rails.
+- Failure answers: a non-2xx webhook answer with a JSON body (`error_class`, `error`,
+  `backtrace`, `retry`, `service`) becomes the attempt's error and error code, keeps the
+  backtrace, and with `retry: false` fails the job without further attempts.
+- Circuit breakers per service: a payload `service`, a failure answer's `service` or an
+  `X-ZS-Service` header count calls for the circuit `service:<name>` instead of the URL's
+  host, so one failing downstream service does not hold every job of the same app.
+  Queues can list `service:<name>` in `hosts`.
+- Pull workers and external queues (docs/workers.md). A queue with `external: true` (API,
+  `queue add|update --external true`, the dashboard's queue editor; it changes live) is run
+  by workers outside the server, such as a Rails, Node, Python or PHP app: they lease its
+  jobs with `POST /workers/lease` (a long-poll of up to 30 s for up to 100 jobs of the
+  queues named, in order), extend the lease with `POST /jobs/{id}/heartbeat` (with
+  progress), and report with `POST /jobs/{id}/complete` (any JSON result, kept as the
+  checkpoint `result`) or `POST /jobs/{id}/fail` (`error_class`, `error`, `backtrace`,
+  `retry`, `service`). A leased job is `Running` like any other: priorities, key order,
+  pause, quiet mode, rate limits, circuits, schedules, retry rules, timeouts and the runtime
+  limit apply, and it is on the Busy page with its worker. A lease that is not renewed in
+  time fails the attempt with `LeaseExpired`; a stop, interrupt, kill or timeout answers the
+  worker's next heartbeat with `stop: true`; a lease that is no longer the caller's answers
+  `409 {"error":"lease_lost"}`. `fail` takes the same path as a webhook's failure answer:
+  it is grouped on the Errors page, its backtrace is kept with the attempt (job page),
+  `retry: false` fails the job without further attempts, `service` counts for the circuit
+  `service:<name>`, the error class is the error code retry rules match, and the job's
+  error reads `ErrorClass: message`. An expired lease is grouped as `LeaseExpired`.
+  `POST /jobs/{id}/release` hands a leased job back (a worker that shuts down): the attempt
+  does not count and the job is `Enqueued` in its queue again. A lease call whose
+  connection closes before it answers hands its jobs back the same way. A job of an
+  external queue may name any handler (the worker's job class, or `activejob`).
+- `GET /workers`, `z-strawberries workers` and a Pull workers card on the dashboard's
+  Workers page: the workers that called lately, their queues, whether they wait in a lease
+  call, and the jobs they hold. External queues are marked in the queue table and the
+  command line's queue list.
+- The `worker` role: lease, heartbeat, complete, fail and release jobs, list the pull
+  workers and enqueue jobs (a job often enqueues follow-ups), in its project (or every
+  project), and nothing else. Operators and admins may do the same; viewers may list the
+  pull workers. These calls, except enqueue, are not written to the audit log.
+- Metrics `zstrawberries_jobs_leased`, `zstrawberries_leases_total`,
+  `zstrawberries_lease_expired_total` and `zstrawberries_pull_workers`.
+- The Ruby client: `lease`, `heartbeat`, `complete`, `fail_job`, `release` and `workers`,
+  and the `LeaseLost` error.
+
+- `clients/rails`: the `z_strawberries-rails` gem 0.1.0 (Ruby 3.1+, Rails 7.0 to 8.1), an
+  ActiveJob adapter for z-strawberries. `config.active_job.queue_adapter = :z_strawberries`
+  enqueues each job on the queue of the same name with its job id as idempotency key,
+  its priority mapped to 0..9 and `provider_job_id` set to the server's job id
+  (`enqueue`, `enqueue_at`, `enqueue_all`, `enqueue_after_transaction_commit?`,
+  `stopping?`). Push queues use the `webhook` handler and a perform endpoint mounted at
+  `/z_strawberries/perform` that verifies `X-ZS-Signature` (several secrets for rotation,
+  300 s tolerance) and answers a failure with its class, message, backtrace (app frames
+  first), service and `retry` flag. Pull queues (`external: true`) are run by
+  `z_strawberries-worker` (also `rake z_strawberries:work`): long-poll leases, a thread
+  per job up to the concurrency, heartbeats, `stop: true`, lost leases and graceful
+  shutdown that hands back unfinished jobs.
+- `zs_service "name"` for the circuit of an upstream service and `zs_permanent` /
+  `config.permanent_exceptions` / `ZStrawberries::Rails::PermanentError` for errors that
+  are not retried.
+- Optional Sidekiq compatibility: plain Sidekiq workers (`perform_async`, `perform_in`,
+  `perform_at`, `set`, `perform_bulk`) enqueue on z-strawberries and run in the endpoint or
+  the worker.
+- Rake tasks `z_strawberries:queues:sync` (adds the app's queues to the project, never
+  removes), `z_strawberries:schedules:sync` (sidekiq-scheduler and sidekiq-cron schedules
+  as recurring jobs with the key `schedule:<name>`, rescheduled or replaced when they
+  change, dry run and prune), `z_strawberries:sidekiq:migrate` (copies the jobs waiting in
+  Sidekiq's queues, scheduled and retry sets) and `z_strawberries:check`.
+
+### Changed
+- Cluster protocol version 11: failures, error group statuses and webhook secrets are
+  replicated (`AttemptFailed`, `FailureKept`, `ErrorChanged`, `WebhookChanged`). Until
+  every node runs this version nothing is grouped and changes answer 409.
+- A replay runs as the job's last attempt (`ctx.attempt`), so a webhook body with
+  `attempt` matches its recording.
+- The calls of jobs (`ctx.http`, the `webhook` handler) have no idle timeout of their own
+  any more: the queue's `timeoutSeconds` bounds them (before, a receiver that sent nothing
+  for 50 s cut the call whatever the timeout); connecting gives up after 10 s.
+- Cluster protocol version 12: until every node runs this release, a queue with
+  `external: true` and a grant of the `worker` role answer 409. Leases are kept on the
+  project's leader only; after a failover the new leader runs leased jobs again and their
+  old leases answer `409 lease_lost`.
+
+### Fixed
+- The `webhook` handler sent its JSON body without a Content-Type, so Rails parsed it as a
+  form and `params` missed the fields.
+- Secrets in URLs (query parameters such as `token`, `key`, `secret`, `signature`, and user
+  info) appeared in job errors, timelines, side effects, recorded calls, circuit
+  `lastError`, alert messages and the audit log. They are shown as `***` now; recordings
+  made before are matched after the same redaction.
+
 ## [0.14.1] - 2026-12-22
 
 ### Fixed

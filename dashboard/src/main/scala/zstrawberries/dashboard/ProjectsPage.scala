@@ -41,7 +41,9 @@ object ProjectsPage:
           )
         )
       },
-      div(cls := "pj-forms one", newProjectForm(reload))
+      div(cls := "pj-forms one", newProjectForm(reload)),
+      // Webhook signing secrets are for admins (docs/rails.md).
+      child <-- SecurityApi.isAdmin.map(admin => if admin then WebhookSecretsCard.view else emptyNode)
     )
 
   private def projectRow(name: String, info: Signal[ProjectInfo], reload: () => Unit): HtmlElement =
@@ -160,7 +162,8 @@ object ProjectsPage:
 /** One queue in the editor, as the user types it. `base` keeps what the editor does not show. */
 final case class QueueRow(key: Int, name: String, lanes: String, attempts: String, timeout: String,
     capacity: String, strategy: String, base: Option[QueueConfig], rateJobs: String = "", ratePer: String = "",
-    maxKb: String = "", memoryMb: String = "", maxRuntime: String = "", stuckAfter: String = "")
+    maxKb: String = "", memoryMb: String = "", maxRuntime: String = "", stuckAfter: String = "",
+    external: Boolean = false)
 
 object QueueRow:
   private var next = 0
@@ -173,11 +176,12 @@ object QueueRow:
       q.capacity.fold("")(_.toString), q.strategy.toString, Some(q),
       q.rateLimit.fold("")(_.jobs.toString), q.rateLimit.fold("")(_.perSeconds.toString),
       q.maxPayloadKb.fold("")(_.toString), q.memoryMb.fold("")(_.toString),
-      q.maxRuntimeSeconds.fold("")(_.toString), q.stuckAfterSeconds.fold("")(_.toString))
+      q.maxRuntimeSeconds.fold("")(_.toString), q.stuckAfterSeconds.fold("")(_.toString),
+      q.external)
 
   /** "2 lanes, 100 a minute, payloads up to 64 KB, 256 MB": for the list of a project's queues. */
   def summary(q: QueueConfig): String =
-    (Format.plural(q.partitions, "lane") :: List(
+    ((if q.external then "external (pull workers)" else Format.plural(q.partitions, "lane")) :: List(
       q.rateLimit.map(_.describe),
       q.maxPayloadKb.map(kb => s"payloads up to $kb KB"),
       q.memoryMb.map(mb => s"$mb MB"),
@@ -216,7 +220,8 @@ object QueueRow:
           timeoutSeconds = timeout.toLong, capacity = capacity,
           strategy = FullStrategy.values.find(_.toString == r.strategy).getOrElse(FullStrategy.BackPressure),
           rateLimit = rate, maxPayloadKb = maxKb, memoryMb = memory,
-          maxRuntimeSeconds = runtime.map(_.toLong), stuckAfterSeconds = stuck.map(_.toLong))
+          maxRuntimeSeconds = runtime.map(_.toLong), stuckAfterSeconds = stuck.map(_.toLong),
+          external = r.external)
     }
 
   // What happens when a queue with a limit is full, in words (as on the queue cards).
@@ -280,7 +285,15 @@ object QueueRow:
                   limit(_.maxRuntime, (x, v) => x.copy(maxRuntime = v), "Runtime limit", "none",
                     "s, all attempts"),
                   limit(_.stuckAfter, (x, v) => x.copy(stuckAfter = v), "Stuck after", "never",
-                    "s without activity")))
+                    "s without activity"),
+                  label(cls := "pj-limit pj-external",
+                    title := "The server runs none of its jobs: workers outside it lease them " +
+                      "over HTTP (Rails, Node, Python, PHP); see docs/workers.md",
+                    input(typ := "checkbox", checked := r.external,
+                      onChange.mapToChecked --> (on =>
+                        rows.update(_.map(x => if x.key == r.key then x.copy(external = on) else x)))),
+                    span(cls := "pj-limit-name", "External"),
+                    span(cls := "muted small", "pull workers lease its jobs"))))
             )
           )
         }

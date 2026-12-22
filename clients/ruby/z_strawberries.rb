@@ -24,6 +24,7 @@ module ZStrawberries
   class NotFound < Error; end   # 404: no such job, queue or topic
   class Conflict < Error; end   # 409: e.g. deleting a running job, a unique key in use
   class Rejected < Error; end   # 429: a full Dropping queue dropped the job
+  class LeaseLost < Conflict; end # 409 lease_lost: stop working on the job (docs/workers.md)
 
   class Client
     # api_key is needed when the server has ZSTRAWBERRIES_API_KEYS set.
@@ -118,6 +119,43 @@ module ZStrawberries
       get("/queues")
     end
 
+    # Pull workers (docs/workers.md). Leases up to max jobs of external queues, waiting up
+    # to wait_seconds (at most 30) for the first; returns the list of leased jobs.
+    def lease(worker:, queues:, max: 1, lease_seconds: 60, wait_seconds: 20)
+      post("/workers/lease", { worker: worker, queues: Array(queues), max: max,
+                               leaseSeconds: lease_seconds, waitSeconds: wait_seconds })["jobs"]
+    end
+
+    # Extends the lease; the answer's "stop" is true when the job was stopped: abort it.
+    # Raises LeaseLost when the lease is no longer this worker's.
+    def heartbeat(id, token, lease_seconds: nil, progress: nil)
+      post("/jobs/#{id}/heartbeat", { leaseToken: token, leaseSeconds: lease_seconds,
+                                      progress: progress }.compact)
+    end
+
+    def complete(id, token, result: nil)
+      post("/jobs/#{id}/complete", { leaseToken: token, result: result }.compact)
+    end
+
+    # retryable: false sends retry false: the job fails now, without further attempts.
+    # service: names the upstream that failed.
+    def fail_job(id, token, error_class:, error:, backtrace: [], retryable: true, service: nil)
+      post("/jobs/#{id}/fail", { leaseToken: token, error_class: error_class, error: error,
+                                 backtrace: Array(backtrace).first(50), retry: retryable,
+                                 service: service }.compact)
+    end
+
+    # Hands the job back without finishing it (on shutdown): the attempt does not count and
+    # the job goes back to its queue. Raises LeaseLost when the lease is no longer this
+    # worker's.
+    def release(id, token)
+      post("/jobs/#{id}/release", { leaseToken: token })
+    end
+
+    def workers
+      get("/workers")
+    end
+
     private
 
     def request_from(hash)
@@ -176,6 +214,7 @@ module ZStrawberries
       message = data.is_a?(Hash) ? data["message"] : res.body
       job_id = data.is_a?(Hash) ? data["jobId"] : nil
       error = { 401 => Unauthorized, 404 => NotFound, 409 => Conflict, 429 => Rejected }.fetch(res.code.to_i, Error)
+      error = LeaseLost if data.is_a?(Hash) && data["error"] == "lease_lost"
       raise error.new(res.code.to_i, message, job_id)
     end
   end

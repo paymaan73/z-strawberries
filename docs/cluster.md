@@ -201,11 +201,22 @@ answer. Give every node its own persistent volume.
   node reaches cluster version 6 (0.12.0), creating API keys or SSO users answers 409 and
   audit records wait in memory, see [security.md](security.md#in-a-cluster); until cluster
   version 7 (0.12.0), Raft changes and snapshots are written plain even with encryption at
-  rest on, see [encryption.md](encryption.md#cluster)). A node older than the cluster version refuses to start. A node that
+  rest on, see [encryption.md](encryption.md#cluster); until cluster version 11 (0.15.0),
+  failed attempts are not grouped and changes of error group statuses and webhook signing
+  secrets answer 409, see [errors.md](errors.md#in-a-cluster); until cluster version 12
+  (0.15.0), a
+  queue with `external: true` and a grant of the `worker` role answer 409, see
+  [workers.md](workers.md#cluster-mode)). A node older than the cluster version refuses to start. A node that
   meets a change it can not read skips only that change, logs a warning and counts it in
   `unreadableEntries`.
 - **Changing the member list** (adding or replacing nodes) needs a restart of all nodes with
   the new list today; online membership changes are not supported yet.
+
+- **Pull workers.** The worker routes (`/workers/lease`, `/jobs/{id}/heartbeat`,
+  `/complete`, `/fail`, `GET /workers`) are answered by the project's leader; other nodes
+  forward them like every job route. Leases live in the leader's memory only: after a
+  failover the new leader runs the leased jobs again (they were `Running`) and the old
+  leases answer `409 lease_lost` ([workers.md](workers.md#cluster-mode)).
 
 ## Limits and guarantees
 

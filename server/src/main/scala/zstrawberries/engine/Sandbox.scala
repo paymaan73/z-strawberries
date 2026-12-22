@@ -32,7 +32,8 @@ final class Sandbox private (
     * answer into the recorded text and back. */
   def answer[A](kind: String, method: String, target: String, body: String)(
       real: Option[Task[A]])(show: A => String, read: String => Either[String, A]): Task[A] =
-    val url  = cut(target, maxRequestChars)._1
+    // Recorded URLs are redacted (CallRecording): match on the redacted URL too.
+    val url  = cut(if kind == "http" then Redact.text(target) else target, maxRequestChars)._1
     val text = cut(body, maxRequestChars)._1
     val key  = RecordedCall.key(kind, method, url, text)
     for
@@ -55,7 +56,7 @@ final class Sandbox private (
                       // message). The replay feeds no circuit breaker (docs/replay.md).
                       val message = rc.error.getOrElse("failed")
                       val failure: Throwable = rc.status.fold(RuntimeException(message))(
-                        code => HttpStatusError(code, message))
+                        code => HttpStatusError(code, message, Sandbox.answerOf(message)))
                       (ZIO.fail(failure), how, Some(rc), None)
                   case None => blockedOr(real, CallMatch.Blocked, None, "")
       (run, how, rc, note) = plan
@@ -87,6 +88,13 @@ object Sandbox:
   /** The error code of a call the replay blocked. */
   val blockedCode = "replay_blocked"
 
+  private val statusLine = "^POST \\S+ -> \\d+: ".r
+
+  /** The answer's body in a recorded HTTP error ("POST <url> -> 500: <body>"), so a replay
+    * reads the app's failure (error class, retry: false) as the original run did. */
+  def answerOf(message: String): String =
+    statusLine.findFirstMatchIn(message).fold("")(m => message.drop(m.end))
+
   /** `live`: the server's real tools, for allowed live calls. */
   def make(calls: List[RecordedCall], live: Option[Tools]): UIO[Sandbox] =
     for
@@ -98,6 +106,11 @@ final class SandboxHttp(box: Sandbox) extends HttpCalls:
   def post(url: String, body: String): Task[String] =
     box.answer("http", "POST", url, body)(box.realHttp.map(_.post(url, body)))(identity,
       Right(_))
+
+  // A recorded answer has its body only: status 200, no headers.
+  override def send(url: String, body: String, headers: List[(String, String)]): Task[HttpReply] =
+    box.answer("http", "POST", url, body)(box.realHttp.map(_.send(url, body, headers)))(_.body,
+      t => Right(HttpReply(200, t)))
 
 final class SandboxDb(box: Sandbox) extends AppDb:
   import CallRecording.*

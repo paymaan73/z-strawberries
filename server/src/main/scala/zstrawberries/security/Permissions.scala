@@ -18,7 +18,10 @@ enum Reach:
   case Org      // the role in the whole organization
   case Project  // the role in the project the request is for
 
-final case class Need(role: Role, scope: Reach, action: String, audit: Boolean)
+/** `also`: a second role that is enough on its own (GET /workers: viewers and workers). */
+final case class Need(role: Role, scope: Reach, action: String, audit: Boolean,
+    also: Option[Role] = None):
+  def roles: List[Role] = role :: also.toList
 
 final case class Rule(method: String, pattern: String, need: Need):
   val segments: List[String] = Permissions.split(pattern)
@@ -28,15 +31,16 @@ final case class Decision(need: Need, project: Option[String], target: String)
 
 object Permissions:
   private def r(spec: String, role: Role, scope: Reach, action: String,
-      audit: Option[Boolean] = None): Rule =
+      audit: Option[Boolean] = None, also: Option[Role] = None): Rule =
     val (method, path) = spec.span(_ != ' ')
-    Rule(method, path.trim, Need(role, scope, action, audit.getOrElse(method != "GET")))
+    Rule(method, path.trim, Need(role, scope, action, audit.getOrElse(method != "GET"), also))
 
   val mcpAction = "mcp.call"
 
   private val V = Viewer
   private val O = Operator
   private val A = Admin
+  private val W = Worker
   import Reach.*
 
   /** Routes of the organization and of this node, matched against the whole path. */
@@ -124,7 +128,9 @@ object Permissions:
 
   /** Routes of one project, matched against the path inside the project. */
   val project: List[Rule] = List(
-    r("POST /jobs", O, Project, "jobs.enqueue"),
+    // A pull worker's job often enqueues follow-ups (ActiveJob perform_later inside a job):
+    // the worker role may enqueue in its project too (docs/security.md).
+    r("POST /jobs", O, Project, "jobs.enqueue", also = Some(W)),
     r("GET /jobs", V, Project, "jobs.list"),
     r("POST /jobs/bulk", O, Project, "jobs.enqueue-bulk"),
     r("POST /jobs/retry", O, Project, "jobs.retry-many"),
@@ -177,6 +183,18 @@ object Permissions:
     // A backup holds every payload; a restore replaces everything.
     r("GET /backup", A, Project, "backup.download", Some(true)),
     r("POST /restore", A, Project, "backup.restore"),
+    // Error groups (docs/errors.md): reading is for viewers (messages and backtraces are
+    // redacted); resolving, ignoring, reopening and running the failed jobs again are for
+    // operators. Webhook signing secrets are for admins; the list shows their last 4 only.
+    r("GET /errors", V, Project, "errors.list"),
+    r("GET /errors/{errorId}", V, Project, "errors.read"),
+    r("POST /errors/{errorId}/resolve", O, Project, "errors.resolve"),
+    r("POST /errors/{errorId}/ignore", O, Project, "errors.ignore"),
+    r("POST /errors/{errorId}/reopen", O, Project, "errors.reopen"),
+    r("POST /errors/{errorId}/retry", O, Project, "errors.retry"),
+    r("GET /webhooks/secrets", A, Project, "webhooks.secrets-list"),
+    r("POST /webhooks/secrets", A, Project, "webhooks.secret-add"),
+    r("DELETE /webhooks/secrets/{secretId}", A, Project, "webhooks.secret-remove"),
     r("GET /events", V, Project, "events.watch"),
     // Alerts: reading and acknowledging incidents is everyday work; rules and channels (which
     // hold webhook URLs, tokens and SMTP passwords) are for admins.
@@ -213,7 +231,17 @@ object Permissions:
     r("PUT /schemas/{handler}/settings", O, Project, "schemas.settings"),
     r("DELETE /schemas/{handler}/settings", O, Project, "schemas.settings-reset"),
     // The console runs commands with the server's own key, so only admins may use it.
-    r("POST /console", A, Project, "console.run")
+    r("POST /console", A, Project, "console.run"),
+    // Pull workers (docs/workers.md): the worker role (and operators and admins) lease and
+    // run the jobs of external queues. A lease call waits up to 30 s and runs all the time,
+    // and complete, fail and release come once per job, like a job the server runs itself: none of
+    // them is audited. The job's own timeline records every lease, report and expiry.
+    r("POST /workers/lease", W, Project, "workers.lease", Some(false)),
+    r("POST /jobs/{id}/heartbeat", W, Project, "jobs.heartbeat", Some(false)),
+    r("POST /jobs/{id}/complete", W, Project, "jobs.complete", Some(false)),
+    r("POST /jobs/{id}/fail", W, Project, "jobs.fail", Some(false)),
+    r("POST /jobs/{id}/release", W, Project, "jobs.release", Some(false)),
+    r("GET /workers", V, Project, "workers.list", also = Some(W))
   )
 
   def split(path: String): List[String] = path.split('/').toList.filter(_.nonEmpty)

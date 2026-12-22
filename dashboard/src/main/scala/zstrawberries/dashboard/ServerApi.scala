@@ -10,6 +10,9 @@ import zstrawberries.model.*
 object ServerApi:
   def queues: EventStream[Reply[List[QueueInfo]]] = Http.get("/queues")
 
+  /** The pull workers of the project (docs/workers.md). */
+  def pullWorkers: EventStream[Reply[List[ExternalWorker]]] = Http.get("/workers")
+
   /** Only the names of the queues (no names if the call failed). For drop-down lists. */
   def queueNames: EventStream[List[String]] =
     queues.map(_.toOption.toList.flatten.map(_.config.name))
@@ -63,6 +66,30 @@ object ServerApi:
 
   def saveCircuitDefaults(s: CircuitSettings): EventStream[Reply[CircuitSettings]] =
     Http.put("/circuits/settings", s.toJson)
+
+  /** Error groups (docs/errors.md), newest first; status open, resolved, ignored or all. */
+  def errorGroups(status: String, limit: Int = 200): EventStream[Reply[List[ErrorGroup]]] =
+    Http.get(s"/errors?status=${encodeURIComponent(status)}&limit=$limit")
+
+  def errorGroup(id: String): EventStream[Reply[ErrorGroupDetails]] =
+    Http.get(s"/errors/${encodeURIComponent(id)}")
+
+  /** Resolve, ignore or reopen an error group ("resolve", "ignore", "reopen"). */
+  def errorAction(id: String, verb: String): EventStream[Reply[ErrorGroup]] =
+    Http.post(s"/errors/${encodeURIComponent(id)}/$verb", ErrorStatusRequest().toJson)
+
+  /** Runs the failed jobs of an error group again. */
+  def retryErrorGroup(id: String): EventStream[Reply[RetryResult]] =
+    Http.post(s"/errors/${encodeURIComponent(id)}/retry", "")
+
+  /** The project's webhook signing secrets (last 4 characters only). */
+  def webhookSecrets: EventStream[Reply[WebhookSecrets]] = Http.get("/webhooks/secrets")
+
+  def addWebhookSecret(secret: Option[String]): EventStream[Reply[CreatedWebhookSecret]] =
+    Http.post("/webhooks/secrets", NewWebhookSecret(secret).toJson)
+
+  def removeWebhookSecret(id: String): EventStream[Reply[WebhookSecrets]] =
+    Http.delete(s"/webhooks/secrets/${encodeURIComponent(id)}")
 
   /** Every cluster node as it reports itself (404 on a single server). */
   def clusterOverview: EventStream[Reply[ClusterOverview]] = Http.get("/cluster/overview")

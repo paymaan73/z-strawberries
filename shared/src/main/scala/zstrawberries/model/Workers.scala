@@ -28,7 +28,8 @@ final case class BusyJob(
     idleSeconds: Long = 0,      // since its last activity (a timeline line or a heartbeat)
     stuck: Boolean = false,     // no activity for longer than its stuck limit
     stuckAfterSeconds: Option[Long] = None,
-    maxRuntimeSeconds: Option[Long] = None
+    maxRuntimeSeconds: Option[Long] = None,
+    worker: Option[String] = None // the pull worker that holds its lease (external queues)
 ) derives JsonCodec, Schema:
   /** The memory number to show: resident memory for script workers, else allocations. */
   def memoryBytes: Long = if peakRssBytes > 0 then peakRssBytes else allocatedBytes

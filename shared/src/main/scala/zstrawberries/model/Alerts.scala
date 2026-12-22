@@ -19,6 +19,8 @@ enum AlertKind derives JsonCodec, Schema:
   case ProjectLeaderless // cluster: a project has had no leader longer than `seconds`
   case CircuitOpen       // a host's circuit breaker is open (or half-open) over `seconds`
   case SchemaDrift       // a handler's payloads break its learned schema (docs/schemas.md)
+  case NewError          // an error group is seen for the first time, or regressed (docs/errors.md)
+  case ErrorSpike        // an error group failed minFailures times in windowMinutes
 
 @simpleEnum
 enum Severity derives JsonCodec, Schema:
@@ -42,7 +44,7 @@ final case class AlertRule(
     errorCodes: List[String] = Nil,  // JobFailed: only these error codes (empty: all)
     lastAttemptOnly: Boolean = false, // JobFailed: only when a job gave up (status Failed)
     percent: Double = 20,            // FailureRate: fire at this failed share or more
-    windowMinutes: Int = 15,         // FailureRate: jobs that ended in this window
+    windowMinutes: Int = 15,         // FailureRate: jobs that ended in this window; ErrorSpike
     minJobs: Int = 10,               // FailureRate, SchemaDrift: at least this many jobs
     lastJobs: Int = 200,             // SchemaDrift: the share is of this many newest jobs
     seconds: Option[Long] = None,    // the time limit of the duration rules
@@ -53,7 +55,8 @@ final case class AlertRule(
     resolveAfterMinutes: Int = 5,    // resolved after the condition is gone this long
     remindEveryMinutes: Option[Int] = None, // repeat the message while open (default: never)
     channels: List[String] = Nil,    // channel names (empty: every enabled channel)
-    quietHours: Option[QuietHours] = None
+    quietHours: Option[QuietHours] = None,
+    minFailures: Int = 10            // ErrorSpike: failures of one error group in windowMinutes
 ) derives JsonCodec, Schema
 
 @simpleEnum

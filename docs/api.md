@@ -104,6 +104,9 @@ A queue (in a project's `queues`, or the server's setup) takes three optional li
 | `maxPayloadKb` | `64` | A job whose payload JSON is bigger is refused with 400 (a bulk enqueue names the row) |
 | `memoryMb` | `256` | The payloads of the waiting jobs use at most this much. When it is used up the queue's `strategy` decides: wait (`BackPressure`), drop the new job with 429 (`Dropping`) or drop the oldest waiting jobs (`Sliding`) |
 
+`external: true` makes a queue external: pull workers outside the server lease its jobs and
+the server runs none of them ([Pull workers](#pull-workers)).
+
 The runtime, stuck and kill settings are in [Stuck jobs, runtime limits and force
 kill](#stuck-jobs-runtime-limits-and-force-kill), `agingSeconds` in [Priority and order in a
 queue](#priority-and-order-in-a-queue).
@@ -133,8 +136,31 @@ without interrupting a running job:
   finish (or delete them), then remove it. A job that comes in during the removal fails with
   a message that says so.
 
+- `external` switches a queue between the server's workers and pull workers: internal to
+  external lets the server's workers end after their current job, and the waiting jobs wait
+  for a lease; external to internal starts the server's workers for the waiting jobs. A
+  leased job finishes under its lease ([workers.md](workers.md#external-queues)).
+
 In a cluster the change is committed to the project list and the project's leader applies
 it the same way, within a quarter of a second.
+
+## Pull workers
+
+A queue with `external: true` is run by workers outside the server (a Rails, Node, Python or
+PHP app) that lease its jobs; [workers.md](workers.md) has the protocol, the lease semantics
+and an example worker loop.
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| POST | `/workers/lease` | `{"worker":"host-1:4242","queues":["default","mailers"],"max":5,"leaseSeconds":60,"waitSeconds":20}`: long-poll for up to `max` jobs of these external queues; answers as soon as one is leased, or after `waitSeconds` (at most 30) with `{"jobs":[]}`. Each job has `id`, `queue`, `handler`, `payload`, `attempt`, `maxAttempts`, `leaseToken`, `leaseExpiresAt` and `timeoutSeconds`; it is `Running` | 400 a queue that is not external or a bad value, 404 unknown queue |
+| POST | `/jobs/{id}/heartbeat` | `{"leaseToken":"...","leaseSeconds":60,"progress":42}`: extends the lease; answers `{"ok":true,"stop":false,"leaseExpiresAt":...}`, `stop` true when the job was stopped (abort it and fail it) | 400, 409 `lease_lost` |
+| POST | `/jobs/{id}/complete` | `{"leaseToken":"...","result":{...}}`: the attempt succeeded; `result` is kept as the checkpoint `result` | 409 `lease_lost` (also when the job was stopped meanwhile) |
+| POST | `/jobs/{id}/fail` | `{"leaseToken":"...","error_class":"RuntimeError","error":"boom","backtrace":[...],"retry":true,"service":"urmcore"}`: the attempt failed with `RuntimeError: boom` (code `RuntimeError` for retry rules); grouped like a webhook's failure answer, with the backtrace kept in the job's `failures`; `retry: false` fails the job now; `service` counts for the circuit `service:<name>` | 409 `lease_lost` |
+| POST | `/jobs/{id}/release` | `{"leaseToken":"..."}`: hands the job back (a worker that shuts down): the attempt does not count and the job is `Enqueued` in its queue again | 409 `lease_lost` |
+| GET | `/workers` | The pull workers that called lately: `name`, `queues`, `firstSeenAt`, `lastSeenAt`, `polling`, and the `jobs` each holds | |
+
+A lease that is not extended in time fails the attempt with the error class `LeaseExpired`.
+The 409 of these calls is `{"error":"lease_lost","message":"..."}`.
 
 ## Priority and order in a queue
 
@@ -253,8 +279,9 @@ knows alerts yet).
 
 ## Circuit breakers
 
-One circuit breaker per host the project's jobs call; see
-[circuit-breaker.md](circuit-breaker.md). `{host}` is a host name like `api.stripe.com`.
+One circuit breaker per host the project's jobs call, or per named service; see
+[circuit-breaker.md](circuit-breaker.md). `{host}` is a host name like `api.stripe.com` or a
+service key like `service:billing`.
 Changing settings and forcing a state answer 409 while a cluster is being upgraded (not
 every node runs 0.13.0 yet).
 
@@ -271,6 +298,38 @@ every node runs 0.13.0 yet).
 
 A queue's `hosts` (in `QueueConfig`) names hosts its jobs call: they are held while one of
 those circuits is open. `GET /queues` counts held jobs in `waiting` and `heldByCircuit`.
+
+## Error groups
+
+Every failed attempt is grouped by job kind, error class and normalized message (ids,
+numbers and quoted strings left out); see [errors.md](errors.md). Reading needs viewer,
+changing a status and retrying need operator. Changes answer 409 while a cluster is being
+upgraded (not every node runs 0.15.0 yet).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/errors?status=open&limit=100` | Error groups, newest `lastSeen` first. `status`: `open` (default), `resolved`, `ignored` or `all`; `limit` 1 to 1000. Each `ErrorGroup`: `id`, `project`, `jobKind`, `errorClass`, `message` (the latest), `normalized`, `count` (failed attempts), `jobs` (distinct jobs), `firstSeen`, `lastSeen`, `lastJobId`, `recentJobs`, `status`, `hourly` (24 counts, the current hour last), `queue`, `handler`, `service`, `statusAt`, `statusBy`, `regressedAt`, `regressions` | 400 bad status or limit |
+| GET | `/errors/{errorId}` | `ErrorGroupDetails`: `group`, the recent `jobs` still kept, the `latest` failure and its `backtrace` | 404 |
+| POST | `/errors/{errorId}/resolve` | Mark it resolved (body `{"by":"ann"}` optional; the caller's name otherwise). A new failure in the group opens it again and counts a regression | 404, 409 |
+| POST | `/errors/{errorId}/ignore` | Ignore it: it stays ignored when it fails again and raises no alert | 404, 409 |
+| POST | `/errors/{errorId}/reopen` | Open it again | 404, 409 |
+| POST | `/errors/{errorId}/retry` | Run again the group's jobs that ended `Failed` with their last failure in the group; answers a `RetryResult` | 404 |
+
+`GET /jobs/{id}` has the job's last failed attempts in `failures` (at most 10): `attempt`,
+`at`, `errorClass`, `message`, `group`, `backtrace`, `service` and `retry`.
+
+## Webhook signing secrets
+
+The secrets that sign the project's webhook calls (`X-ZS-Signature`, see
+[rails.md](rails.md)). Admins only. The secret itself is answered once, when it is added;
+afterwards only its last 4 characters are shown. Stored encrypted like other secrets when
+`ZSTRAWBERRIES_ENCRYPTION_KEY` is set ([encryption.md](encryption.md)).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/webhooks/secrets` | `secrets` (each `id`, `last4`, `createdAt`, `primary` for the newest), `fromEnvironment` (no secret of its own, `ZSTRAWBERRIES_WEBHOOK_SECRET` signs), `max` (2) | |
+| POST | `/webhooks/secrets` | Add one: body `{"secret":"..."}` (16 to 256 printable ASCII characters) or `{}` for a random one. Answers `info` and `secret` | 400 bad secret, 409 two secrets already, the same secret, or an upgrade |
+| DELETE | `/webhooks/secrets/{secretId}` | Remove one; answers the list | 404, 409 |
 
 ## Replays
 
@@ -459,7 +518,7 @@ application/json"}` (for `curl -d` without `-H 'Content-Type: application/json'`
 | 400 | invalid request: unknown handler, bad cron expression, a body that is not JSON or misses a field, a query parameter that is not a number |
 | 401 | missing or invalid API key |
 | 404 | unknown job, queue or topic |
-| 409 | the action conflicts with the job's state; a unique key another job holds (the answer has its `jobId`) |
+| 409 | the action conflicts with the job's state; a unique key another job holds (the answer has its `jobId`); a pull worker's lease that is no longer its own (`{"error":"lease_lost","message":...}`, [workers.md](workers.md)) |
 | 422 | the payload breaks its handler's schema in mode `Enforce` ([schemas.md](schemas.md)); the answer has `problems`, each with `kind`, `path`, `expected`, `got` and `message` |
 | 429 | a full `Dropping` queue rejected the job |
 | 503 | the disk is behind: the store's write queue is full. Sent only to requests that add jobs, with `Retry-After` (seconds); try again then |

@@ -131,9 +131,9 @@ object Access:
   def allowed(p: Principal, d: Decision): Boolean =
     d.need.scope match
       case Reach.Public | Reach.Signed | Reach.SignedIn => true
-      case Reach.Anywhere                => p.anywhere(d.need.role)
-      case Reach.Org                     => p.may(d.need.role, None)
-      case Reach.Project                 => p.may(d.need.role, d.project)
+      case Reach.Anywhere                => d.need.roles.exists(p.anywhere)
+      case Reach.Org                     => d.need.roles.exists(p.may(_, None))
+      case Reach.Project                 => d.need.roles.exists(p.may(_, d.project))
 
   private def denial(p: Principal, d: Decision): String =
     val where = d.need.scope match
@@ -250,14 +250,15 @@ object Access:
       action = d.need.action,
       method = req.method.toString,
       path = req.path.encode.take(300),
-      target = d.target.take(200),
+      // No secret from a URL in the audit log (docs/errors.md, "Redaction").
+      target = zstrawberries.engine.Redact.text(d.target).take(200),
       project = d.project.getOrElse(""),
       result = resultOf(status),
       status = status,
       ip = clientIp(sec, req),
       requestId = rid,
       node = sec.config.node,
-      detail = detail.take(300))
+      detail = zstrawberries.engine.Redact.text(detail).take(300))
 
   def resultOf(status: Int): String =
     if status == 401 || status == 403 then "denied" else if status >= 400 then "error" else "ok"

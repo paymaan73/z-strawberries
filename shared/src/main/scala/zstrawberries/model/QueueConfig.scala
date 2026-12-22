@@ -31,7 +31,8 @@ final case class QueueConfig(
     stuckAfterSeconds: Option[Long] = None, // a running job without activity this long is stuck
     killAfterSeconds: Long = 30,         // a stop waits this long, then the job is force killed
     agingSeconds: Long = 60,             // a job gains one priority level per this much waiting
-    hosts: List[String] = Nil            // hosts its jobs call: held while a circuit is open
+    hosts: List[String] = Nil,           // hosts its jobs call: held while a circuit is open
+    external: Boolean = false            // its jobs are leased by pull workers (docs/workers.md)
 ) derives JsonCodec, Schema
 
 /** At most `jobs` jobs of the queue start in any `perSeconds` seconds, over all its lanes

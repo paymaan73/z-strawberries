@@ -32,6 +32,16 @@ enum LogEntry derives JsonCodec:
   case CallRecorded(call: RecordedCall)
   // Payload schema settings, pins and versions (docs/schemas.md). From cluster version 10.
   case SchemaChanged(change: zstrawberries.schemas.SchemaChange)
+  // A failed attempt: kept with its job and counted in its error group (docs/errors.md).
+  // From cluster version 11, as are the three below.
+  case AttemptFailed(failure: AttemptFailure)
+  // A failed attempt kept with its job as a snapshot writes it: counted in no group (the
+  // snapshot writes the groups whole).
+  case FailureKept(failure: AttemptFailure)
+  // An error group's status set by hand, or a whole group (snapshot).
+  case ErrorChanged(change: zstrawberries.engine.ErrorChange)
+  // The project's webhook signing secrets (docs/rails.md).
+  case WebhookChanged(change: zstrawberries.engine.WebhookChange)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -54,6 +64,10 @@ object LogEntry:
     case CircuitChanged(c) => state.copy(circuits = state.circuits.applied(c))
     case CallRecorded(c) => state.recordCall(c)
     case SchemaChanged(c) => state.copy(schemas = state.schemas.applied(c))
+    case AttemptFailed(f) => state.attemptFailed(f)
+    case FailureKept(f) => state.keepFailure(f)
+    case ErrorChanged(c) => state.copy(errors = state.errors.applied(c))
+    case WebhookChanged(c) => state.copy(webhooks = state.webhooks.applied(c))
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
@@ -68,5 +82,9 @@ object LogEntry:
     val alerts  = state.alerts.changes.map(AlertChanged(_))
     val circuits = state.circuits.changes.map(CircuitChanged(_))
     val schemas  = state.schemas.changes.map(SchemaChanged(_))
-    topics ++ scripts ++ context ++ paused ++ alerts ++ circuits ++ schemas ++ jobs ++ events ++
-      effects ++ calls
+    val webhooks = state.webhooks.changes.map(WebhookChanged(_))
+    // The failures kept with jobs after the jobs; the groups after those, whole.
+    val failures = state.failures.valuesIterator.flatten.map(FailureKept(_))
+    val errors   = state.errors.changes.map(ErrorChanged(_))
+    topics ++ scripts ++ context ++ paused ++ alerts ++ circuits ++ schemas ++ webhooks ++ jobs ++
+      events ++ effects ++ calls ++ failures ++ errors

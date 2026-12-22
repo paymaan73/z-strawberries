@@ -37,12 +37,14 @@ final case class Outgoing(project: String, incident: Incident, kind: NoticeKind,
       case AlertKind.CircuitOpen => page("circuits", Nil)
       case AlertKind.SchemaDrift =>
         l.get("handler").fold(page("schemas", Nil))(h => page(s"schemas/${enc(h)}", Nil))
+      case AlertKind.NewError | AlertKind.ErrorSpike =>
+        l.get("error").fold(page("errors", Nil))(id => page(s"errors/${enc(id)}", Nil))
 
   def facts: List[(String, String)] =
     val l = incident.labels
     List("Project" -> project) ++
       List("queue" -> "Queue", "handler" -> "Handler", "errorCode" -> "Error code",
-        "node" -> "Node", "host" -> "Host", "field" -> "Field")
+        "node" -> "Node", "host" -> "Host", "field" -> "Field", "error" -> "Error group")
         .flatMap((k, name) => l.get(k).filter(_.nonEmpty).map(name -> _)) ++
       Option.when(incident.count > 1)("Count" -> incident.count.toString) ++
       List("Rule" -> incident.ruleName, "Opened" -> Messages.stamp(incident.openedAt)) ++

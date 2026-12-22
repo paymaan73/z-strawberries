@@ -17,6 +17,11 @@ final class JobTimedOut(seconds: Long) extends Exception(s"timed out after $seco
 final class CircuitHeld(val hosts: Set[String])
     extends Exception(s"held: the circuit for ${hosts.toList.sorted.mkString(", ")} is open")
 
+/** A pull worker handed its leased job back (POST /jobs/{id}/release, docs/workers.md): the
+  * attempt does not count and the job goes back to its queue. */
+final class LeaseReleased(val worker: String)
+    extends Exception(s"handed back by pull worker $worker")
+
 final class Runner(
     store: JobStore,
     recorder: Recorder,
@@ -25,16 +30,21 @@ final class Runner(
     handlers: Handlers,
     tools: Tools,
     jobsLater: Promise[Nothing, Jobs], // Jobs is built after the runner; used for follow-ups
-    circuits: Circuits
+    circuits: Circuits,
+    errors: ErrorGroups                // every failed attempt is grouped (docs/errors.md)
 ):
   /**
    * Runs the job until it has a final status. Succeeds only if the job Succeeded.
    * `whenInterrupted` says what an interruption means when nobody called stop/interrupt.
    */
   def run(job: Job, config: QueueConfig, whenInterrupted: StopMode,
-      beforeRetry: UIO[Unit] = ZIO.unit): IO[String, Unit] =
-    handlers.get(job.handler) match
-      case None          => close(job, Failed, Some(s"unknown handler '${job.handler}'"), 0)
+      beforeRetry: UIO[Unit] = ZIO.unit, remote: Option[JobHandler] = None): IO[String, Unit] =
+    // `remote`: a job of an external queue, run by a pull worker (see Leases).
+    remote.orElse(handlers.get(job.handler)) match
+      case None          =>
+        val text = s"unknown handler '${job.handler}'"
+        errors.ended(job, job.attempts.max(1), "unknown_handler", text) *>
+          close(job, Failed, Some(text), 0)
       case Some(handler) =>
         traced(job)(runHandler(job, handler, config, whenInterrupted, beforeRetry)) @@
           ZIOAspect.annotated("job_id", job.id)
@@ -69,6 +79,8 @@ final class Runner(
       result <- (limit, left) match
                   // Run again after a restart, but its time is up already: do not start it.
                   case (Some(s), Some(ms)) if ms <= 0 =>
+                    errors.ended(started, job.attempts.max(1), Runner.limitCode,
+                      Runner.limitText(s)) *>
                     close(started, Failed, Some(Runner.limitText(s)), job.attempts,
                       Some(Runner.limitCode))
                   case _ => runWatched(started, handler, config, when, beforeRetry, limit.zip(left))
@@ -113,6 +125,9 @@ final class Runner(
                         case Some(hosts) =>
                           held(started, hosts, n, config)
                             .ensuring(running.remove(job.id) *> finished.succeed(()))
+                        case None if releasedBy(exit, chosen).isDefined =>
+                          handedBack(started, n, releasedBy(exit, chosen).getOrElse(""))
+                            .ensuring(running.remove(job.id) *> finished.succeed(()))
                         case None =>
                           ended(started, exit, chosen, when, limit, ctx, code, n, end - start)
                             .ensuring(running.remove(job.id) *> finished.succeed(()))
@@ -122,6 +137,25 @@ final class Runner(
   private def heldBy(exit: Exit[Throwable, Unit], chosen: Option[StopMode]): Option[Set[String]] =
     if chosen.isDefined then None
     else exit.causeOption.flatMap(_.failureOption).collect { case h: CircuitHeld => h.hosts }
+
+  // A pull worker handed the job back and no stop was asked for: the worker's name.
+  private def releasedBy(exit: Exit[Throwable, Unit], chosen: Option[StopMode]): Option[String] =
+    if chosen.isDefined then None
+    else exit.causeOption.flatMap(_.failureOption).collect { case r: LeaseReleased => r.worker }
+
+  // Back to Enqueued with the attempts before the released one; the caller (QueueManager)
+  // puts it back in its queue once its lane is free.
+  private def handedBack(job: Job, tries: Int, worker: String) =
+    for
+      _      <- JobMetrics.jobHeld(tools.labels, job.queue)
+      _      <- ResourceUse.finish(job.id)
+      now    <- Time.now
+      latest <- store.get(job.id).map(_.getOrElse(job))
+      _      <- store.update(latest.copy(status = Enqueued, attempts = tries, updatedAt = now))
+      _      <- recorder.event(job.id, EventKind.Log, s"pull worker $worker handed the job back " +
+                  "before it finished: back in its queue, the attempt does not count")
+      _      <- ZIO.fail(Runner.handedBack(job.id))
+    yield ()
 
   // Back to Enqueued with its attempts as they were, held by the circuits until they let it
   // through (docs/circuit-breaker.md). Its saved steps stay; the next run goes on counting.
@@ -147,9 +181,11 @@ final class Runner(
       chosen.contains(StopMode.Limit) && exit.causeOption.exists(_.isInterruptedOnly)
     val error   =
       if byLimit then limit.map((s, _) => Runner.limitText(s))
-      else exit.causeOption.filterNot(_.isInterruptedOnly).map(messageOf)
+      else exit.causeOption.filterNot(_.isInterruptedOnly).map(c => Redact.text(messageOf(c)))
     for
       _        <- JobMetrics.jobFinished(tools.labels, job.queue, status, millis)
+      _        <- ZIO.when(byLimit)(ZIO.foreachDiscard(limit)((s, _) =>
+                    errors.ended(job, n.max(1), Runner.limitCode, Runner.limitText(s))))
       // A revert undoes this run's side effects; the steps it saved go with them.
       _        <- ZIO.when(status == Stopped || status == Cancelled)(telemetry.span("revert")(
                     ctx.revert).flatMap(undone => ZIO.when(undone > 0)(ctx.forgetThisRun)))
@@ -196,6 +232,7 @@ final class Runner(
                     ZIO.logInfo(s"the fiber of killed job ${job.id} has ended")).forkDaemon
       _      <- if gated then recorder.event(job.id, EventKind.Killed, text)
                 else recorder.event(job.id, EventKind.Log, s"killed: $text")
+      _      <- errors.ended(job, tries.max(1), why.code, why.message)
       result <- close(job, Failed, Some(why.message), tries, Some(why.code))
                   .ensuring(running.remove(job.id) *> finished.succeed(()))
     yield result
@@ -233,22 +270,37 @@ final class Runner(
                   case Exit.Success(_) => ZIO.unit
                   case Exit.Failure(cause) =>
                     cause.failureOption match
+                      // Handed back by its pull worker: not a failure, and not counted.
+                      case Some(r: LeaseReleased) if !cause.isInterrupted =>
+                        tries.set(n - 1) *> ZIO.fail(r)
                       case Some(error) if !cause.isInterrupted => afterFailure(error, n)
                       case _                                   => ZIO.failCause(cause)
       yield ()
 
     def afterFailure(error: Throwable, n: Int): Task[Unit] =
       val errorCode = RetryPolicy.codeOf(error)
-      val message   = Option(error.getMessage).getOrElse(error.toString)
+      val message   = Redact.text(Option(error.getMessage).getOrElse(error.toString))
       val rule      = RetryPolicy.ruleFor(job, c, error)
       val max       = RetryPolicy.maxAttempts(rule, c)
-      val why       = s"attempt $n of $max failed with $errorCode: $message" +
+      val why       = s"attempt $n of $max failed with ${Runner.withCode(errorCode, message)}" +
                         rule.fold("")(r => s" (rule: ${RetryPolicy.describe(r)})")
+      // The app said the failure is permanent (retry: false in a webhook's failure answer or
+      // a pull worker's fail call): no further attempt. A matching rule's follow-up job is
+      // still enqueued (not a fix job: nothing is retried).
+      val permanent = RetryPolicy.permanent(error)
+      val decision  =
+        if permanent then
+          RetryPolicy.Decision.GiveUp(rule.filter(_.action != OnError.FixThenRetry).flatMap(_.followUp))
+        else RetryPolicy.decide(rule, c, n)
       code.set(Some(errorCode)) *>
+        errors.attemptFailed(job, n, error) *>
         ZIO.when(error.isInstanceOf[JobTimedOut])(
           recorder.event(job.id, EventKind.TimedOut, message) *>
-            ctx.callTimedOut(c.timeoutSeconds)) *> {
-          RetryPolicy.decide(rule, c, n) match
+            ctx.callTimedOut(c.timeoutSeconds)) *>
+        ZIO.when(permanent)(recorder.event(job.id, EventKind.Log,
+          s"attempt $n failed with $errorCode and the app said retry: false; no further " +
+            "attempt")) *> {
+          decision match
             case RetryPolicy.Decision.RetryAfter(wait) =>
               recorder.event(job.id, EventKind.Retrying, s"$why; next attempt in ${wait.render}") *>
                 ZIO.sleep(wait) *> again
@@ -305,7 +357,7 @@ final class Runner(
                   telemetry.annotate("zs.attempts", tries.toLong)
       _      <- ZIO.when(status == Failed)(telemetry.markError(error.getOrElse("failed")))
       // A failure names its code too ("memory_limit: ..."), like the retry rules see it.
-      text    = error.fold(s"after ${count(tries, "attempt")}")(e => code.fold(e)(c => s"$c: $e"))
+      text    = error.fold(s"after ${count(tries, "attempt")}")(e => code.fold(e)(Runner.withCode(_, e)))
       _      <- recorder.event(job.id, eventOf(status), text)
       _      <- completions.finished(done)
       _      <- ZIO.when(status != Succeeded)(ZIO.fail(s"${job.id} ended $status"))
@@ -335,8 +387,16 @@ final class Runner(
     case _           => EventKind.Failed
 
 object Runner:
+  /** What `run` fails with when a pull worker handed the job back (it is Enqueued again). */
+  def handedBack(jobId: String): String = s"$jobId was handed back to its queue"
+
   /** The error code of a job that ran longer than its total runtime limit. */
   val limitCode = "runtime_limit"
+
+  /** "code: message", without saying the code twice when the message starts with it (a
+    * reported failure's error reads "ErrorClass: message" and its code is ErrorClass). */
+  def withCode(code: String, message: String): String =
+    if message == code || message.startsWith(s"$code: ") then message else s"$code: $message"
 
   def limitText(seconds: Long): String =
     s"ran longer than its runtime limit of $seconds s (all attempts together)"

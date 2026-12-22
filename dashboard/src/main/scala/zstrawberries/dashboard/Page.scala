@@ -46,6 +46,10 @@ enum Page:
   case Schemas
   /** One handler's schema: #/schemas/send_email. */
   case SchemaDetail(handler: String)
+  /** Failed attempts grouped by job kind, error class and message: #/errors?status=open. */
+  case Errors(status: String = "open")
+  /** One error group: #/errors/3f2a9c1d0e4b5a67. */
+  case ErrorDetail(id: String)
   /** API keys, SSO users and audit settings (admins of the organization). */
   case Admin
   /** The audit log: who did what, when, from where. */
@@ -89,6 +93,8 @@ object Page:
       case List("circuits")  => Circuits
       case List("schemas")   => Schemas
       case List("schemas", h) => SchemaDetail(decodeURIComponent(h))
+      case List("errors")    => Errors(params.getOrElse("status", "open"))
+      case List("errors", id) => ErrorDetail(decodeURIComponent(id))
       case List("admin")     => Admin
       case List("audit")     => Audit
       case List("import")    => Import(params.getOrElse("handler", ""), params.getOrElse("queue", ""))
@@ -124,6 +130,9 @@ object Page:
       case Circuits         => "#/circuits"
       case Schemas          => "#/schemas"
       case SchemaDetail(h)  => s"#/schemas/${encodeURIComponent(h)}"
+      case Errors("open")   => "#/errors"
+      case Errors(st)       => s"#/errors?status=${encodeURIComponent(st)}"
+      case ErrorDetail(id)  => s"#/errors/${encodeURIComponent(id)}"
       case Admin            => "#/admin"
       case Audit            => "#/audit"
       case NotFound(path)   => s"#/$path"

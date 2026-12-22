@@ -32,6 +32,12 @@ its number in the job (`n`), its attempt, the side effect (`ctx.http` or `ctx.sq
 in, if any, and whether an undo made it. Attempts are counted over every run of the job: a
 job run again by hand goes on counting, so the last attempt is always the highest number.
 
+Secrets are not recorded: secret query parameters in a URL (`token`, `key`, `secret`,
+`signature` and similar) and user info (`https://user:pass@...`) are kept as `***`, and
+request headers, the webhook signature among them, are not part of a recording, so a
+replay matches a signed call whatever its timestamp ([errors.md](errors.md)). Recordings
+made before 0.15.0 are matched after the same redaction.
+
 `GET /jobs/{id}/calls` and `z-strawberries calls ID` list them.
 
 Limits, per attempt: 200 calls and 1 MB of text. A request text (URL, body, statement,
@@ -65,8 +71,9 @@ process), and a Scala handler that calls a service with its own client instead o
 - `allowLive`: a call that no recording answers really runs (see below).
 
 Only a job that has ended can be replayed (`409` otherwise). The handler runs once: one
-attempt, with the queue's timeout, no retry rules and no follow-up jobs. `ctx.attempt` is 1,
-as in the first attempt of a retry by hand. The request waits for the result.
+attempt, with the queue's timeout, no retry rules and no follow-up jobs. `ctx.attempt` is the
+job's last attempt, the one the replay follows, so a webhook body (which carries `attempt`)
+matches its recording. The request waits for the result.
 
 The replay runs in a sandbox:
 

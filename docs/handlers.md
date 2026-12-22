@@ -84,7 +84,7 @@ val handlers = List(chargeCard)
 
 | Handler | What it does |
 |---|---|
-| `webhook` | POSTs the payload to `url`; on stop, POSTs it to `undo_url` (see [rails.md](rails.md)) |
+| `webhook` | POSTs the payload as JSON to `url`, signed when the project has a webhook secret; a JSON failure answer gives the error class, message, backtrace, `retry` and `service`; on stop, POSTs it to `undo_url` (see [rails.md](rails.md)) |
 | `send_email` | sample email sender, partitioned by `app_id` |
 | `charge_card` | sample payment with refund as undo |
 | `import_users` | sample import: one SQL insert per user, deleted again on stop |
