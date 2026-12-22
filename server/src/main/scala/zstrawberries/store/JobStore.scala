@@ -17,6 +17,9 @@ trait JobStore:
   def addEvent(event: TimelineEvent): UIO[Unit]
   def saveSideEffect(effect: SideEffect): UIO[Unit]
 
+  /** Keeps an outside call of a job for replays (in the background, like an event). */
+  def recordCall(call: RecordedCall): UIO[Unit]
+
   def get(id: String): UIO[Option[Job]]
   /** The job enqueued with this idempotency key, if it still exists. */
   def byIdempotencyKey(key: String): UIO[Option[Job]]
@@ -26,6 +29,8 @@ trait JobStore:
   def children(parentId: String): UIO[List[Job]]
   def timeline(id: String): UIO[List[TimelineEvent]]
   def sideEffects(id: String): UIO[List[SideEffect]]
+  /** The recorded outside calls of a job, in the order it made them. */
+  def recordedCalls(id: String): UIO[List[RecordedCall]]
 
   /** Jobs that still have work to do: used for crash recovery on start. */
   def unfinished: UIO[List[Job]]

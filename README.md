@@ -16,6 +16,10 @@ POST /jobs   ->   fsynced to the log   ->   run on a fiber   ->   stop: undo, ne
 
 - **Stop and revert.** HTTP calls and SQL queries a job makes are recorded with their undo.
   Stopping a running job undoes them in reverse order; interrupting keeps them.
+- **Replay a failed job.** Run it again in a sandbox where its recorded HTTP calls and SQL
+  queries answer from the recording: nothing reaches your services, the job does not
+  change. Edit the payload (or try a new handler version), compare every call and the
+  result with the original run, then run it for real with the fix in one click.
 - **Resumable jobs.** Finished steps are saved, so a retry or a run after a crash continues
   from the step that failed.
 - **Durable by default.** A job is on disk before the API answers, with many jobs per fsync.

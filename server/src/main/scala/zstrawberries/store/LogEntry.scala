@@ -27,6 +27,9 @@ enum LogEntry derives JsonCodec:
   // Circuit breaker settings and states set by hand (docs/circuit-breaker.md). From cluster
   // version 8.
   case CircuitChanged(change: zstrawberries.engine.CircuitChange)
+  // An outside call a job made, with its answer, for replays (docs/replay.md). From cluster
+  // version 9 (see cluster/Protocol).
+  case CallRecorded(call: RecordedCall)
 
 object LogEntry:
   /** Replaying the log = applying every entry, in order, to the state. */
@@ -47,16 +50,19 @@ object LogEntry:
       state.copy(pausedQueues = paused)
     case AlertChanged(c) => state.copy(alerts = state.alerts.applied(c))
     case CircuitChanged(c) => state.copy(circuits = state.circuits.applied(c))
+    case CallRecorded(c) => state.recordCall(c)
 
   /** The whole state as entries: this is what a snapshot file contains. */
   def fromState(state: MemoryState): Iterator[LogEntry] =
     val jobs    = state.jobs.values.toVector.sortBy(_.updatedAt).iterator.map(JobSaved(_))
     val events  = state.timelines.valuesIterator.flatten.map(EventAdded(_))
     val effects = state.effects.valuesIterator.flatten.map(EffectSaved(_))
+    val calls   = state.calls.valuesIterator.flatten.map(CallRecorded(_))
     val topics  = state.topics.iterator.flatMap(all => Iterator(TopicsSeeded(0L)) ++ all.values.map(TopicSaved(_)))
     val scripts = state.scripts.valuesIterator.map(ScriptSaved(_))
     val context = state.aiContext.iterator.map(AiContextSaved(_))
     val paused  = state.pausedQueues.iterator.map((q, at) => QueuePaused(q, paused = true, at))
     val alerts  = state.alerts.changes.map(AlertChanged(_))
     val circuits = state.circuits.changes.map(CircuitChanged(_))
-    topics ++ scripts ++ context ++ paused ++ alerts ++ circuits ++ jobs ++ events ++ effects
+    topics ++ scripts ++ context ++ paused ++ alerts ++ circuits ++ jobs ++ events ++ effects ++
+      calls

@@ -198,6 +198,7 @@ object Cli:
       .replace("\nAssistant (needs",
         s"\nAlerts (see docs/alerts.md)\n${AlertsCli.usage}\n\nCircuit breakers per host " +
           s"(see docs/circuit-breaker.md)\n${CircuitsCli.usage}\n\nAssistant (needs")
+      .replace("\n\n--unique KEY", s"\n${ReplayCli.usage}\n\n--unique KEY")
 
   /** Runs one command and returns the process exit code. */
   def run(args: List[String], defaultUrl: String, serverKey: Option[String] = None): URIO[Client, Int] =
@@ -243,6 +244,9 @@ object Cli:
         else if cmd.headOption.contains("alerts") && cmd.contains("save") then
           ZIO.succeed(
             ConsoleResponse("saving reads a file: use the Alerts page of the dashboard", 2))
+        else if cmd.headOption.contains("replay") && options.contains("payload") then
+          ZIO.succeed(ConsoleResponse(
+            "--payload reads a file on this computer: use the Replay section of the job page", 2))
         else if options.contains("file") then
           ZIO.succeed(ConsoleResponse("--file reads a file on this computer: use the Workers page of the dashboard", 2))
         else
@@ -340,6 +344,8 @@ object Cli:
       case "ask" :: question if question.nonEmpty => Ask.run(api, question.mkString(" "), json)
       case "alerts" :: rest => AlertsCli.run(api, rest, o, json, flags, readFile)
       case ("circuits" | "circuit") :: _ => CircuitsCli.run(api, words, o, json, flags, readFile)
+      case ("replay" | "replays" | "calls") :: _ =>
+        ReplayCli.run(api, words, o, json, flags, readFile, resolve(api, _))
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>
@@ -777,7 +783,8 @@ object Cli:
     }.map(_.toMap)
 
   // --name value options, --json style flags, and the remaining words.
-  private val flagNames = Set("json", "yes", "running", "wait", "all", "no-check", "remove")
+  private val flagNames =
+    Set("json", "yes", "running", "wait", "all", "no-check", "remove", "allow-live", "fresh")
   private def number(o: Map[String, String], key: String, default: Long): Either[CliError, Long] =
     o.get(key).fold(Right(default))(v => v.toLongOption.toRight(CliError(s"--$key must be a number, not '$v'", 2)))
 

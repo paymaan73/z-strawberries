@@ -10,6 +10,7 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
   def delete(id: String): Task[Unit]            = state.update(_.deleteJob(id))
   def addEvent(event: TimelineEvent): UIO[Unit] = state.update(_.addEvent(event))
   def saveSideEffect(s: SideEffect): UIO[Unit]  = state.update(_.saveEffect(s))
+  def recordCall(c: RecordedCall): UIO[Unit]    = state.update(_.recordCall(c))
 
   def get(id: String): UIO[Option[Job]] = state.get.map(_.jobs.get(id))
 
@@ -35,6 +36,9 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
 
   def sideEffects(id: String): UIO[List[SideEffect]] =
     state.get.map(_.effects.getOrElse(id, Vector.empty).toList)
+
+  def recordedCalls(id: String): UIO[List[RecordedCall]] =
+    state.get.map(_.calls.getOrElse(id, Vector.empty).toList)
 
   def unfinished: UIO[List[Job]] =
     state.get.map(_.jobs.values.filterNot(_.status.isFinished).toList.sortBy(_.createdAt))

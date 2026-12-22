@@ -37,6 +37,12 @@ object JobMetrics:
   private val killedAll = Metric.counter("zstrawberries_jobs_killed_total")
   private val zombies  = Metric.gauge("zstrawberries_zombie_fibers")
 
+  // Replays (docs/replay.md): counted apart, never as jobs started, finished or retried.
+  private val replays = Metric.counter("zstrawberries_replays_total")
+
+  def replayed(l: Labels, queue: String, status: String): UIO[Unit] =
+    q(replays, l, queue).tagged("status", status).increment
+
   def stuckFound(l: Labels, queue: String): UIO[Unit] = q(stuckAll, l, queue).increment
   def killed(l: Labels, queue: String, code: String): UIO[Unit] =
     q(killedAll, l, queue).tagged("code", code).increment

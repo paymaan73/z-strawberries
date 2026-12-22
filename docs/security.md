@@ -33,7 +33,7 @@ server itself.
 | Role | May |
 |---|---|
 | viewer | read everything it can see: jobs, queues, batches, topics, scripts, metrics, the cluster, `/events`, the assistant's status, alert rules, channels (secrets masked) and incidents, the off-site backup status |
-| operator | what a viewer may, and run jobs: enqueue, bulk enqueue, retry, stop, interrupt, force kill, delete, reschedule and run now; pause and resume queues; publish to topics; races and flows; quiet and resume the server; drain and undrain cluster nodes; acknowledge alert incidents; back up now (`POST /backups`); confirm the assistant's changes; MCP write tools |
+| operator | what a viewer may, and run jobs: enqueue, bulk enqueue, retry, stop, interrupt, force kill, delete, reschedule and run now; pause and resume queues; publish to topics; races and flows; quiet and resume the server; drain and undrain cluster nodes; acknowledge alert incidents; back up now (`POST /backups`); replay jobs, also with live calls, and promote a replay ([replay.md](replay.md)); confirm the assistant's changes; MCP write tools |
 | admin | what an operator may, and manage: projects, script workers, topics and subscribers, migrations, backup download and restore, alert rules and channels (they hold webhook URLs, tokens and SMTP passwords; sending a test message too), the console, the assistant's business context, API keys, SSO users, the audit settings and the audit log |
 
 A grant is a role in the whole organization, or in one project (`operator:shop`). A

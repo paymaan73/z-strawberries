@@ -25,6 +25,15 @@ z-strawberries jobs --priority 9            # only critical jobs
 z-strawberries delete 1cf0d6ef              # refused while the job runs (exit code 1)
 z-strawberries retry 1cf0d6ef               # run an ended job again
 z-strawberries retry --queue emails --code smtp_down --yes   # many at once (without --yes: count)
+z-strawberries replay 1cf0d6ef              # run an ended job again in a sandbox: calls are
+                                            # answered from its recording; shows each call
+                                            # next to the recorded one (docs/replay.md)
+z-strawberries replay 1cf0d6ef --payload fixed.json [--handler H] [--fresh] [--allow-live]
+                                            # with an edited payload (a JSON object), another
+                                            # handler, without saved steps, or live calls
+z-strawberries replay promote 1cf0d6ef 9b1c2d3e-...   # run it for real with that payload
+z-strawberries replays 1cf0d6ef             # the replays kept (an hour); replay show ID R
+z-strawberries calls 1cf0d6ef               # the calls the job recorded, with their answers
 z-strawberries batches                      # imports and bulk enqueues with their progress
 z-strawberries top [--by cpu|memory|allocated] [--running] [--queue Q] [--limit N]
                                             # most CPU; peak memory (scripts); allocated (Scala)
@@ -122,5 +131,10 @@ watching all jobs (Ctrl+C to stop)
   node's backups in a cluster, `--org O` another org, `--no-check` skips the replay (the
   checksums are always checked). Restore needs an absent or empty `--to` directory. They are
   not offered in the dashboard's console.
+- `replay ID` exits with 0 when the replay ran, also when the replayed job failed: read
+  `result` (or `status` with `--json`). `--payload FILE` reads a JSON object on this
+  computer (values that are not text are kept as their JSON), so the dashboard's console
+  does not offer it; use the Replay section of the job page there. See
+  [replay.md](replay.md).
 - `z-strawberries help` prints the full reference, including projects, script workers,
   import, migrate, backup and topics.

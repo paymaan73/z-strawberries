@@ -1,4 +1,5 @@
-// One job's page: header, action buttons, progress, side effects, timeline and family.
+// One job's page: header, action buttons, progress, side effects, timeline and family, and
+// for an ended job the Replay section (ReplayView).
 // It listens to this job's live events (SSE) and reloads the job after each of them.
 package zstrawberries.dashboard
 
@@ -45,14 +46,15 @@ object JobPage:
       // every 250 ms, and a focused link or button must stay where it is.
       child <-- loaded.map(_.isDefined).distinct.map { has =>
         if !has then emptyNode
-        else body(loaded.map(_.get), queues)
+        else body(loaded.map(_.get), queues, reloads.writer)
       }
     )
 
   // The job without what changes all the time while it runs (progress, used CPU).
   private def steady(job: Job): Job = job.copy(updatedAt = 0L, progress = 0, usage = None)
 
-  private def body(d: Signal[JobDetails], queues: Signal[List[QueueInfo]]): HtmlElement =
+  private def body(d: Signal[JobDetails], queues: Signal[List[QueueInfo]], reload: Observer[Unit])
+      : HtmlElement =
     // Each part is drawn again only when its own data changes.
     def part[K](key: JobDetails => K)(draw: K => HtmlElement): Modifier[HtmlElement] =
       child <-- d.map(key).distinct.map(draw)
@@ -80,7 +82,10 @@ object JobPage:
         h2(text <-- d.map(x => s"Timeline (${Format.plural(x.timeline.size, "event")})")),
         p(cls := "muted small", s"Clock times are in your time zone, ${TimeZones.local}."),
         part(_.timeline)(TimelineView.view)
-      )
+      ),
+      // Drawn again only when the job ends or runs again, so the form keeps what was typed.
+      part(x => Option.when(x.job.status.isFinished)(x.job.copy(updatedAt = 0L, usage = None)))(
+        _.fold(div())(job => ReplayView.view(job, reload)))
     )
 
   // Looks for the job in the other projects, so a link from another project still leads to it.

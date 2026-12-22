@@ -26,12 +26,33 @@ All notable changes to this project are documented here. The format follows
   opens and one when it closes.
 - Metrics `zstrawberries_circuit_state` (0 closed, 1 half-open, 2 open),
   `zstrawberries_circuit_trips_total` and `zstrawberries_circuit_held_jobs`.
+- Replay a job for debugging (docs/replay.md). Every HTTP call and SQL query a handler makes
+  through `ctx.tools` is now recorded with its answer (per attempt, with limits; in the log,
+  so encrypted at rest when that is on; `ZSTRAWBERRIES_RECORD_CALLS=off` turns it off).
+  `POST /jobs/{id}/replays` (`z-strawberries replay ID`, the Replay section of the job page)
+  runs an ended job's handler once in a sandbox: calls that match a recorded call (kind,
+  method, target and body; in order, then out of order, then from an earlier attempt) get
+  the recorded answer, others fail with `replay_blocked` or, with `allowLive`, really run.
+  Nothing is written to the job, its log or the app database, it is no attempt, fires no
+  alert, and is counted in `zstrawberries_replays_total` and traced as `replay <handler>`
+  with `zs.replay=true`. Replay with an edited payload (`--payload FILE`), another handler
+  (`--handler`) or without saved steps (`--fresh`); the result compares every call with the
+  recorded one and the result with the original run, and is kept for an hour on the node
+  that ran it (`GET /jobs/{id}/replays[/{replayId}]`, `replays ID`). A replay that worked
+  with an edited payload can be promoted: `POST /jobs/{id}/replays/{replayId}/promote`
+  (`replay promote ID REPLAY`) runs the job again for real with it. `GET /jobs/{id}/calls`
+  (`calls ID`) lists the recorded calls. Replay and promote need operator (also for
+  `allowLive`), reading viewer; both are audited.
 
 ### Changed
 - Cluster protocol version 8: circuit settings and forced states (`CircuitChanged`) in
   project logs and the `CircuitOpen` alert kind, written only once every node runs 0.13.0.
 - The built-in HTTP client fails a non-2xx answer with `HttpStatusError` (same message as
   before), so the circuit breakers see the status.
+- Cluster protocol version 9: the new `CallRecorded` log entry. Calls are recorded only
+  once every node runs a version that knows it.
+- `AppDb` is now a trait (`JdbcAppDb` is the JDBC one), so handlers' database calls can be
+  recorded and answered by a replay.
 
 ## [0.12.0] - 2026-12-16
 

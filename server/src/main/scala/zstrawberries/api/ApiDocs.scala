@@ -260,7 +260,8 @@ object ApiDocs:
   /** The OpenAPI document as JSON, with everything above added. */
   lazy val json: Json = // lazy: built after every value below is ready
     val generated = OpenAPIGen.fromEndpoints("z-strawberries API", version,
-      Endpoints.all ++ zstrawberries.alerts.AlertEndpoints.all ++ CircuitEndpoints.all ++
+      Endpoints.all ++ ReplayEndpoints.all ++ zstrawberries.alerts.AlertEndpoints.all ++
+        CircuitEndpoints.all ++
         zstrawberries.security.SecurityEndpoints.all).toJson
     generated.fromJson[Json.Obj].fold(e => sys.error(s"openapi: $e"), enrich)
 

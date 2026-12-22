@@ -71,4 +71,4 @@ object Alerting:
                        else "off (no ZSTRAWBERRIES_SMTP_HOST)"))
       yield ZEnvironment[Tools, Alerting](
         Tools(ZioHttpCalls(client), db, baseUrl, scripts, WorkSwitch(), started = a.attach,
-          telemetry = telemetry), a))
+          telemetry = telemetry, recordCalls = Tools.recordCallsFromEnv(sys.env)), a))
