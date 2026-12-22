@@ -177,6 +177,18 @@ object Permissions:
     // A backup holds every payload; a restore replaces everything.
     r("GET /backup", A, Project, "backup.download", Some(true)),
     r("POST /restore", A, Project, "backup.restore"),
+    // Error groups (docs/errors.md): reading is for viewers (messages and backtraces are
+    // redacted); resolving, ignoring, reopening and running the failed jobs again are for
+    // operators. Webhook signing secrets are for admins; the list shows their last 4 only.
+    r("GET /errors", V, Project, "errors.list"),
+    r("GET /errors/{errorId}", V, Project, "errors.read"),
+    r("POST /errors/{errorId}/resolve", O, Project, "errors.resolve"),
+    r("POST /errors/{errorId}/ignore", O, Project, "errors.ignore"),
+    r("POST /errors/{errorId}/reopen", O, Project, "errors.reopen"),
+    r("POST /errors/{errorId}/retry", O, Project, "errors.retry"),
+    r("GET /webhooks/secrets", A, Project, "webhooks.secrets-list"),
+    r("POST /webhooks/secrets", A, Project, "webhooks.secret-add"),
+    r("DELETE /webhooks/secrets/{secretId}", A, Project, "webhooks.secret-remove"),
     r("GET /events", V, Project, "events.watch"),
     // Alerts: reading and acknowledging incidents is everyday work; rules and channels (which
     // hold webhook URLs, tokens and SMTP passwords) are for admins.

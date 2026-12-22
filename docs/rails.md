@@ -80,13 +80,31 @@ ZS.enqueue(queue: "webhooks", handler: "webhook",
                       user_id: user.id })
 ```
 
-- z-strawberries POSTs the payload (without `url` and `undo_url`, plus `job_id`) as JSON to
-  `url`.
+- z-strawberries POSTs a JSON body to `url` with `Content-Type: application/json;
+  charset=utf-8`, so Rails parses it into `params`. The body is the payload's fields without
+  `url` and `undo_url`, plus `job_id`, `attempt` (a number, 1 for the first attempt) and
+  `queue`.
 - Answer with any 2xx when the work is done. Any other status fails the attempt, and the
   queue's retry policy applies (the `webhooks` queue makes 5 attempts with exponential
-  backoff).
+  backoff). A failure answer can say what went wrong (see "Failure answers" below).
 - If the job is stopped, z-strawberries POSTs the same body to `undo_url`.
 - The call, its duration and its result appear in the job's timeline and side effects.
+  Secret query parameters of `url` (`token`, `key`, `secret`, `signature` and similar) and
+  user info (`https://user:pass@...`) are shown as `***` everywhere (docs/errors.md).
+- With a `service` field in the payload, the job's calls count for the circuit of that
+  service (`service:billing`) instead of the URL's host (docs/circuit-breaker.md).
+
+Every call carries these headers:
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/json; charset=utf-8` |
+| `User-Agent` | `z-strawberries/<version>` |
+| `X-ZS-Job-Id` | the job's id |
+| `X-ZS-Attempt` | the attempt number |
+| `X-ZS-Project` | the project |
+| `X-ZS-Timestamp` | Unix time in seconds when the call was signed |
+| `X-ZS-Signature` | `v1=<hex>`, one per signing secret, comma separated; absent without a secret |
 
 ```ruby
 class SyncsController < ActionController::API
@@ -105,3 +123,93 @@ end
 
 Use `job_id` as an idempotency key: delivery is at least once, so the same job can call your
 endpoint again after a retry or a restart.
+
+### Failure answers
+
+A non-2xx answer with a JSON body tells z-strawberries what failed. Every field is optional;
+any other field is ignored.
+
+```json
+{
+  "error_class": "ActiveRecord::RecordNotFound",
+  "error": "Couldn't find User with 'id'=42",
+  "backtrace": ["app/models/user.rb:12:in `find_live'", "app/jobs/sync_job.rb:8:in `perform'"],
+  "retry": false,
+  "service": "crm"
+}
+```
+
+- `error_class` and `error` become the attempt's error (`ActiveRecord::RecordNotFound:
+  Couldn't find User...`) and its error code (`errorCode`, the class), which retry rules and
+  alert filters match. Failures are grouped by job kind, class and message on the Errors
+  page (docs/errors.md).
+- `backtrace` (a list of lines, or one string with newlines) is kept with the attempt: the
+  first 50 lines, 500 characters each. The job page and the error group show it.
+- `retry: false` fails the job now, whatever attempts the queue has left: the failure is
+  permanent (a record that does not exist, a payload that can never be valid). The
+  queue's retry rules and follow-up of a `Fail` rule still apply.
+- `service`, or an `X-ZS-Service` response header, names the downstream service that
+  failed. The failure counts for the circuit of that service (`service:crm`) instead of the
+  webhook's host, so one broken dependency does not hold every job that calls the same
+  Rails app. The body wins over the header.
+
+A body that is not JSON (an HTML error page) is kept as the message, cut to 4000 characters.
+
+```ruby
+class SyncsController < ActionController::API
+  rescue_from StandardError do |e|
+    render status: :internal_server_error, json: {
+      error_class: e.class.name, error: e.message,
+      backtrace: Rails.backtrace_cleaner.clean(e.backtrace || []).first(50)
+    }
+  end
+
+  rescue_from ActiveRecord::RecordNotFound do |e|
+    render status: :unprocessable_entity,
+           json: { error_class: e.class.name, error: e.message, retry: false }
+  end
+end
+```
+
+### Verifying signatures
+
+Give each project a signing secret: on the dashboard (Projects, Webhook signing; admins),
+with `z-strawberries webhook-secret add`, or with `POST /webhooks/secrets`. The secret is
+shown once. `ZSTRAWBERRIES_WEBHOOK_SECRET` on the server signs the calls of every project
+that has no secret of its own.
+
+The signature is `v1=` and the hex HMAC-SHA256 of `"<X-ZS-Timestamp>.<raw body>"` with the
+secret. Check it against the raw body (not `params`), compare in constant time, and refuse
+a timestamp older than 5 minutes so a captured call can not be replayed later:
+
+```ruby
+# app/controllers/concerns/z_strawberries_signature.rb
+module ZStrawberriesSignature
+  extend ActiveSupport::Concern
+  TOLERANCE = 300 # seconds
+
+  included { before_action :verify_z_strawberries_signature }
+
+  private
+
+  def verify_z_strawberries_signature
+    secrets   = ENV.fetch("ZSTRAWBERRIES_WEBHOOK_SECRETS", "").split(",")
+    timestamp = request.headers["X-ZS-Timestamp"].to_i
+    sent      = request.headers["X-ZS-Signature"].to_s.split(",").map(&:strip)
+    body      = request.raw_post
+
+    fresh = (Time.now.to_i - timestamp).abs <= TOLERANCE
+    valid = secrets.product(sent).any? do |secret, signature|
+      expected = "v1=" + OpenSSL::HMAC.hexdigest("SHA256", secret, "#{timestamp}.#{body}")
+      ActiveSupport::SecurityUtils.secure_compare(expected, signature)
+    end
+    head :unauthorized unless fresh && valid
+  end
+end
+```
+
+Rotation: a project holds at most two secrets, and while it has two every call carries two
+signatures (newest first). To rotate, add the new secret, add it to the app's
+`ZSTRAWBERRIES_WEBHOOK_SECRETS` next to the old one and deploy, then remove the old secret
+from z-strawberries and from the app. No call is refused on the way.
+

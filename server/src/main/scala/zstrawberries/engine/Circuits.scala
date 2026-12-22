@@ -1,4 +1,6 @@
-// The circuit breakers of one engine, one per downstream host (docs/circuit-breaker.md).
+// The circuit breakers of one engine, one per downstream host or named service
+// (docs/circuit-breaker.md). A service key ("service:urmcore") stands for a host where a job
+// names the upstream it depends on (payload `service`, or `service` in an app's failure).
 //   - Every HTTP side effect of a job (ctx.http with a URL in its name) is recorded for its
 //     host; failures that count (failOn) may open the host's circuit (see Breaker).
 //   - A job is known to call a host when its queue lists the host (`hosts`), when it is a
@@ -325,11 +327,13 @@ object Circuits:
     yield Circuits(store, recorder, labels, clusterVersion, scope, breakers, parked, sticky, sent,
       push)
 
-  /** The hosts a job declares by where it runs: its queue's, and a webhook's url. */
+  /** The circuits a job declares by where it runs: its queue's `hosts`, and the service its
+    * payload names (`service`), else a webhook's url host. */
   def declared(job: Job, config: QueueConfig): Set[String] =
-    config.hosts.flatMap(HostNames.normal).toSet ++
+    val service = job.payload.get("service").flatMap(HostNames.service)
+    config.hosts.flatMap(HostNames.normal).toSet ++ service.orElse(
       Option.when(job.handler == webhookHandler)(job.payload.get("url").flatMap(HostNames.inText))
-        .flatten
+        .flatten)
 
   /** The state that counts: one set by hand, else the automatic one. */
   def effective(host: String, b: Option[Breaker], book: CircuitBook): CircuitState =
@@ -340,7 +344,8 @@ object Circuits:
 
   def hostName(text: String): IO[ApiError, String] =
     ZIO.fromOption(HostNames.normal(text))
-      .orElseFail(BadRequest(s"'$text' is not a host name; give one like api.stripe.com"))
+      .orElseFail(BadRequest(s"'$text' is not a host name; give one like api.stripe.com, " +
+        "or a service like service:billing"))
 
   def info(host: String, b: Option[Breaker], book: CircuitBook, held: Map[String, Held],
       now: Long): CircuitInfo =
@@ -391,7 +396,7 @@ object Circuits:
     yield s.copy(failOn = s.failOn.distinct)
 
   private def messageOf(e: Throwable): String =
-    Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName).take(300)
+    Redact.text(Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName)).take(300)
 
   // Keeps at most maxHosts: the closed ones called longest ago go first.
   private def trim(all: Map[String, Breaker]): Map[String, Breaker] =

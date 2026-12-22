@@ -93,7 +93,23 @@ object ApiDocs:
     ("/scripts/{script}/test", "post") -> Op("Scripts", "testScript", "Run a script once with a payload"),
     ("/races", "post")              -> Op("Workflows", "startRace", "Race two jobs"),
     ("/flows", "post")              -> Op("Workflows", "startFlow", "Start a flow (parent and children)")
-  ) ++ alertOps ++ circuitOps ++ schemaOps
+  ) ++ alertOps ++ circuitOps ++ schemaOps ++ errorOps
+
+  private def errorOps: Map[(String, String), Op] = Map( // a def: used above, before init
+    ("/errors", "get") -> Op("Errors", "listErrorGroups", "Error groups"),
+    ("/errors/{errorId}", "get") -> Op("Errors", "getErrorGroup", "One error group"),
+    ("/errors/{errorId}/resolve", "post") ->
+      Op("Errors", "resolveErrorGroup", "Mark an error group resolved"),
+    ("/errors/{errorId}/ignore", "post") -> Op("Errors", "ignoreErrorGroup", "Ignore an error group"),
+    ("/errors/{errorId}/reopen", "post") -> Op("Errors", "reopenErrorGroup", "Open an error group again"),
+    ("/errors/{errorId}/retry", "post") ->
+      Op("Errors", "retryErrorGroup", "Run the failed jobs of an error group again"),
+    ("/webhooks/secrets", "get") -> Op("Webhooks", "listWebhookSecrets", "Webhook signing secrets"),
+    ("/webhooks/secrets", "post") ->
+      Op("Webhooks", "addWebhookSecret", "Add a webhook signing secret"),
+    ("/webhooks/secrets/{secretId}", "delete") ->
+      Op("Webhooks", "removeWebhookSecret", "Remove a webhook signing secret")
+  )
 
   private def circuitOps: Map[(String, String), Op] = Map( // a def: used above, before init
     ("/circuits", "get") -> Op("Circuits", "listCircuits", "Circuit breakers per host"),
@@ -157,7 +173,9 @@ object ApiDocs:
     "batch"  -> "Only the jobs of this batch (its id, like batch-1a2b3c4d).",
     "running" -> "true: only the jobs running now.",
     "project" -> "The project name.",
-    "host"    -> "A host the jobs call, like api.stripe.com.",
+    "host"    -> "A host the jobs call, like api.stripe.com, or a service the jobs name, like service:billing.",
+    "errorId" -> "The error group's id (16 hex characters).",
+    "secretId" -> "The webhook signing secret's id.",
     "confirm" -> "The project's name again.",
     "script"  -> "The script worker's name (it is also the handler name jobs use).",
     "queueName" -> "The queue's name.",
@@ -230,6 +248,14 @@ object ApiDocs:
       "missing, a type changed). Pin, edit, import or export a schema as JSON Schema; mode " +
       "Enforce refuses a payload that breaks it with 422. Only paths, types and counts are " +
       "kept, never a value."),
+    tag("Errors", "Error groups: every failed attempt grouped by job kind (payload job_class, " +
+      "else the handler), error class and normalized message (ids, numbers, strings and " +
+      "query strings replaced), with counts, distinct jobs, a sample message, the newest " +
+      "backtrace and failures per hour. Resolve, ignore or reopen a group, or run its failed " +
+      "jobs again; a resolved group that fails again is open again. See docs/errors.md."),
+    tag("Webhooks", "The secrets that sign the calls of the webhook handler (X-ZS-Signature: " +
+      "v1=HMAC-SHA256 of the timestamp and body), two at most for a rotation. Never shown in " +
+      "full after they are created; see docs/rails.md."),
     tag("Access", "Roles (viewer, operator, admin) per organization or project, named API " +
       "keys (shown once, stored hashed), SSO users and the hash-chained audit log of every " +
       "change. Only with access control on; see docs/security.md.")
@@ -286,7 +312,7 @@ object ApiDocs:
   lazy val json: Json = // lazy: built after every value below is ready
     val generated = OpenAPIGen.fromEndpoints("z-strawberries API", version,
       Endpoints.all ++ ReplayEndpoints.all ++ zstrawberries.alerts.AlertEndpoints.all ++
-        CircuitEndpoints.all ++ zstrawberries.schemas.SchemaEndpoints.all ++
+        CircuitEndpoints.all ++ zstrawberries.schemas.SchemaEndpoints.all ++ ErrorEndpoints.all ++
         zstrawberries.security.SecurityEndpoints.all).toJson
     generated.fromJson[Json.Obj].fold(e => sys.error(s"openapi: $e"), enrich)
 

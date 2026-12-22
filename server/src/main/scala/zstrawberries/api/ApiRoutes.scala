@@ -78,7 +78,32 @@ object ApiRoutes:
       Endpoints.publish.implement((name, req) => engine.topics.publish(name, req.payload)),
       Endpoints.race.implement(req => engine.races.start(req)),
       Endpoints.flow.implement(req => engine.flows.start(req))
-    ) ++ circuits(engine) ++ replays(engine)
+    ) ++ circuits(engine) ++ replays(engine) ++ errors(engine)
+
+  /** Error groups (docs/errors.md) and webhook signing secrets (docs/rails.md). */
+  def errors(engine: Engine): Routes[Any, Response] =
+    val e = engine.errors
+    val E = ErrorEndpoints
+    // Who changed a status: the name given, else the caller (when access control is on).
+    def by(req: ErrorStatusRequest): UIO[Option[String]] =
+      Access.caller.map(p => req.by.map(_.trim).filter(_.nonEmpty)
+        .orElse(Option.when(p.kind != "anonymous")(p.name)))
+    Routes(
+      E.list.implement((status, limit) =>
+        e.list(status, limit.getOrElse(zstrawberries.engine.ErrorGroups.defaultLimit))),
+      E.get.implement(id => e.get(id)),
+      E.resolve.implement((id, req) => by(req).flatMap(e.setStatus(id, ErrorStatus.resolved, _))),
+      E.ignore.implement((id, req) => by(req).flatMap(e.setStatus(id, ErrorStatus.ignored, _))),
+      E.reopen.implement((id, req) => by(req).flatMap(e.setStatus(id, ErrorStatus.open, _))),
+      E.retry.implement(id =>
+        e.failedJobs(id).flatMap(ids =>
+          if ids.isEmpty then ZIO.succeed(RetryResult(0, 0, 0, Nil, dryRun = false,
+            s"error group $id has no failed job to run again"))
+          else engine.jobs.retryMany(RetryJobs(ids = ids)))),
+      E.secrets.implement(_ => engine.webhooks.view),
+      E.addSecret.implement(req => engine.webhooks.add(req)),
+      E.removeSecret.implement(id => engine.webhooks.remove(id))
+    )
 
   /** Circuit breakers per downstream host (docs/circuit-breaker.md). */
   def circuits(engine: Engine): Routes[Any, Response] =

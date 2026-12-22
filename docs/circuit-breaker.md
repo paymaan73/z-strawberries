@@ -32,6 +32,24 @@ A side effect without a URL in its name is not counted. The built-in `webhook` h
 names its side effect `POST <url>`, so webhooks are counted too. A handler that uses its
 own HTTP client can fail with `HttpStatusError(status, message)` so the status is seen.
 
+### Circuits per service
+
+A host is not always the thing that fails. Many jobs call one Rails app (one host) that in
+turn calls a CRM, a billing service and a mail provider: when the CRM is down, a circuit
+for the Rails host would hold every job, also those that never touch the CRM. A circuit can
+therefore be keyed by a service name instead of a host, written `service:<name>`
+(lowercase letters, digits, `.`, `_` and `-`, up to 63 characters):
+
+- a job whose payload has `service` (`{"service":"crm"}`) counts its calls for
+  `service:crm` instead of the URL's host;
+- a failure that names a service counts for that service instead: a webhook answer with
+  `"service":"crm"` in its JSON body or an `X-ZS-Service: crm` header ([rails.md](rails.md)),
+  or an `AppError` with a `service` from a handler;
+- a queue can list services in `hosts` (`"hosts":["service:crm"]`).
+
+Service circuits work like host circuits in every other way: the same settings, the same
+API with the key in the path (`GET /circuits/service:crm`), the same alerts and metrics.
+
 ## Which jobs are held
 
 A job is known to call a host, and is held while that host's circuit is open, when one of
@@ -39,7 +57,8 @@ these is true:
 
 1. its queue lists the host in `hosts`: `{"name":"payments","hosts":["api.stripe.com"]}`
    (`z-strawberries queue update payments --hosts api.stripe.com`);
-2. it is a `webhook` job and its payload `url` is on the host;
+2. it is a `webhook` job and its payload `url` is on the host, or its payload names a
+   `service` (then the job is held by that service's circuit, not by the host's);
 3. an earlier attempt of the job failed on the host (a failure that counts, see below).
    This holds the retries of any job, also one in a queue without `hosts`.
 
@@ -142,6 +161,9 @@ state works at any version.
 
 ## Limits
 
+- Error texts and `lastError` are stored with secrets redacted: query parameters such as
+  `token`, `key`, `secret` or `signature`, and user info in URLs, show as `***`
+  ([errors.md](errors.md)).
 - Hosts are known from the names of side effects; a call made outside `ctx.http`, or a
   script worker's own calls, is not counted. Declare such hosts on the queue (`hosts`) and
   force the circuit by hand if needed.

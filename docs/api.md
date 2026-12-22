@@ -253,8 +253,9 @@ knows alerts yet).
 
 ## Circuit breakers
 
-One circuit breaker per host the project's jobs call; see
-[circuit-breaker.md](circuit-breaker.md). `{host}` is a host name like `api.stripe.com`.
+One circuit breaker per host the project's jobs call, or per named service; see
+[circuit-breaker.md](circuit-breaker.md). `{host}` is a host name like `api.stripe.com` or a
+service key like `service:billing`.
 Changing settings and forcing a state answer 409 while a cluster is being upgraded (not
 every node runs 0.13.0 yet).
 
@@ -271,6 +272,38 @@ every node runs 0.13.0 yet).
 
 A queue's `hosts` (in `QueueConfig`) names hosts its jobs call: they are held while one of
 those circuits is open. `GET /queues` counts held jobs in `waiting` and `heldByCircuit`.
+
+## Error groups
+
+Every failed attempt is grouped by job kind, error class and normalized message (ids,
+numbers and quoted strings left out); see [errors.md](errors.md). Reading needs viewer,
+changing a status and retrying need operator. Changes answer 409 while a cluster is being
+upgraded (not every node runs 0.15.0 yet).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/errors?status=open&limit=100` | Error groups, newest `lastSeen` first. `status`: `open` (default), `resolved`, `ignored` or `all`; `limit` 1 to 1000. Each `ErrorGroup`: `id`, `project`, `jobKind`, `errorClass`, `message` (the latest), `normalized`, `count` (failed attempts), `jobs` (distinct jobs), `firstSeen`, `lastSeen`, `lastJobId`, `recentJobs`, `status`, `hourly` (24 counts, the current hour last), `queue`, `handler`, `service`, `statusAt`, `statusBy`, `regressedAt`, `regressions` | 400 bad status or limit |
+| GET | `/errors/{errorId}` | `ErrorGroupDetails`: `group`, the recent `jobs` still kept, the `latest` failure and its `backtrace` | 404 |
+| POST | `/errors/{errorId}/resolve` | Mark it resolved (body `{"by":"ann"}` optional; the caller's name otherwise). A new failure in the group opens it again and counts a regression | 404, 409 |
+| POST | `/errors/{errorId}/ignore` | Ignore it: it stays ignored when it fails again and raises no alert | 404, 409 |
+| POST | `/errors/{errorId}/reopen` | Open it again | 404, 409 |
+| POST | `/errors/{errorId}/retry` | Run again the group's jobs that ended `Failed` with their last failure in the group; answers a `RetryResult` | 404 |
+
+`GET /jobs/{id}` has the job's last failed attempts in `failures` (at most 10): `attempt`,
+`at`, `errorClass`, `message`, `group`, `backtrace`, `service` and `retry`.
+
+## Webhook signing secrets
+
+The secrets that sign the project's webhook calls (`X-ZS-Signature`, see
+[rails.md](rails.md)). Admins only. The secret itself is answered once, when it is added;
+afterwards only its last 4 characters are shown. Stored encrypted like other secrets when
+`ZSTRAWBERRIES_ENCRYPTION_KEY` is set ([encryption.md](encryption.md)).
+
+| Method | Path | Description | Errors |
+|---|---|---|---|
+| GET | `/webhooks/secrets` | `secrets` (each `id`, `last4`, `createdAt`, `primary` for the newest), `fromEnvironment` (no secret of its own, `ZSTRAWBERRIES_WEBHOOK_SECRET` signs), `max` (2) | |
+| POST | `/webhooks/secrets` | Add one: body `{"secret":"..."}` (16 to 256 printable ASCII characters) or `{}` for a random one. Answers `info` and `secret` | 400 bad secret, 409 two secrets already, the same secret, or an upgrade |
+| DELETE | `/webhooks/secrets/{secretId}` | Remove one; answers the list | 404, 409 |
 
 ## Replays
 

@@ -26,6 +26,8 @@ object AlertRoutes:
       val needed = r.kind match
         case AlertKind.CircuitOpen => Some(zstrawberries.cluster.Protocol.circuits)
         case AlertKind.SchemaDrift => Some(zstrawberries.cluster.Protocol.schemas)
+        case AlertKind.NewError | AlertKind.ErrorSpike =>
+          Some(zstrawberries.cluster.Protocol.errorGroups)
         case _                     => None
       for
         _     <- gate

@@ -29,8 +29,11 @@ object Protocol:
     * 9: 0.13.0: CallRecorded (a job's outside calls, for replays, docs/replay.md) in project
     *    logs.
     * 10: 0.13.0: SchemaChanged (payload schema settings, pins and versions) in project logs,
-    *    and the SchemaDrift alert rule kind (docs/schemas.md). */
-  val version: Int = 10
+    *    and the SchemaDrift alert rule kind (docs/schemas.md).
+    * 11: 0.15.0: AttemptFailed, FailureKept and ErrorChanged (failed attempts and error
+    *    groups, docs/errors.md) and WebhookChanged (webhook signing secrets, docs/rails.md)
+    *    in project logs, and the NewError and ErrorSpike alert rule kinds. */
+  val version: Int = 11
 
   /** The version that brought the lease release marker (graceful handover). */
   val leaseMarker: Int = 1
@@ -65,6 +68,13 @@ object Protocol:
   /** The version that brought payload schemas and the SchemaDrift alert kind. Before it,
     * schemas are still learned and checked in memory, but nothing about them is written. */
   val schemas: Int = 10
+
+  /** The version that brought failed attempts, error groups, webhook signing secrets and the
+    * NewError and ErrorSpike alert kinds. Before it, failures are not grouped or kept with
+    * their attempt, nothing about them is written, and webhook calls are not signed with a
+    * project secret (the server-wide ZSTRAWBERRIES_WEBHOOK_SECRET still signs). */
+  val errorGroups: Int = 11
+
   /** Why this node must not run with this cluster version, if it must not. */
   def tooOld(clusterVersion: Int): Option[String] =
     Option.when(clusterVersion > version)(

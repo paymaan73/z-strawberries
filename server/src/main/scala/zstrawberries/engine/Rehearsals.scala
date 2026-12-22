@@ -109,7 +109,9 @@ final class Rehearsals private (
       events  <- Recorder.make(own)
       box     <- Sandbox.make(calls, Option.when(req.allowLive)(tools))
       ctx     <- JobContext.make(copy, box.wrap(tools), events, own, record = false)
-      _       <- ctx.startAttempt(1)
+      // The replay runs as the job's last attempt (ctx.attempt), so what the handler sends
+      // (a webhook's body carries the attempt) matches what that attempt recorded.
+      _       <- ctx.startAttempt(job.attempts.max(1))
       _       <- events.event(job.id, EventKind.Started, s"replay $id of ${handler.name} in " +
                    s"${job.queue}, in a sandbox" +
                    (if req.allowLive then ", live calls allowed" else ""))

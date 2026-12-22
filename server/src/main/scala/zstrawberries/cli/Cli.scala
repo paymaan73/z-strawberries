@@ -198,7 +198,8 @@ object Cli:
       .replace("\nAssistant (needs",
         s"\nAlerts (see docs/alerts.md)\n${AlertsCli.usage}\n\nCircuit breakers per host " +
           s"(see docs/circuit-breaker.md)\n${CircuitsCli.usage}\n\nPayload schemas (see " +
-          s"docs/schemas.md)\n${SchemaCli.usage}\n\nAssistant (needs")
+          s"docs/schemas.md)\n${SchemaCli.usage}\n\nError groups and webhook signing (see " +
+          s"docs/errors.md, docs/rails.md)\n${ErrorsCli.usage}\n\nAssistant (needs")
       .replace("\n\n--unique KEY", s"\n${ReplayCli.usage}\n\n--unique KEY")
 
   /** Runs one command and returns the process exit code. */
@@ -350,6 +351,8 @@ object Cli:
       case ("replay" | "replays" | "calls") :: _ =>
         ReplayCli.run(api, words, o, json, flags, readFile, resolve(api, _))
       case "schema" :: rest => SchemaCli.run(api, rest, o, json, flags, readFile)
+      case ("errors" | "error" | "webhook-secrets" | "webhook-secret") :: _ =>
+        ErrorsCli.run(api, words, o, json)
       case "queues" :: Nil =>
         raw(api.get("/queues"))(t => api.as[List[QueueInfo]](t).map(View.queues))
       case "jobs" :: Nil =>

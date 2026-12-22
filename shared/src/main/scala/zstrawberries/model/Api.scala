@@ -41,7 +41,8 @@ final case class JobDetails(
     job: Job,
     timeline: List[TimelineEvent],
     sideEffects: List[SideEffect],
-    children: List[Job]
+    children: List[Job],
+    failures: List[AttemptFailure] = Nil // the newest failed attempts, with backtraces
 ) derives JsonCodec, Schema
 
 final case class QueueInfo(

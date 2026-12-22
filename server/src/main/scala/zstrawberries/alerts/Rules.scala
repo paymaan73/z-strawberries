@@ -27,7 +27,11 @@ final case class Snapshot(
     downSince: Map[String, Long] = Map.empty,
     circuits: List[CircuitInfo] = Nil,
     // SchemaDrift: the newest drift checks of every handler, oldest first
-    drift: Map[String, Vector[zstrawberries.schemas.DriftCheck]] = Map.empty
+    drift: Map[String, Vector[zstrawberries.schemas.DriftCheck]] = Map.empty,
+    // NewError: groups seen for the first time or regressed lately (the time it happened)
+    newErrors: List[(ErrorGroup, Long)] = Nil,
+    // ErrorSpike: open groups with the times of their newest failures
+    errorGroups: List[(ErrorGroup, Vector[Long])] = Nil
 )
 
 /** A group of a rule that fires now. `count` and `jobs` add up for JobFailed. */
@@ -41,7 +45,7 @@ final case class Signal(
 
 object Rules:
   val labelNames =
-    List("project", "queue", "handler", "errorCode", "job", "node", "host", "field")
+    List("project", "queue", "handler", "errorCode", "job", "node", "host", "field", "error")
 
   def defaultGroupBy(kind: AlertKind): List[String] = kind match
     case AlertKind.JobFailed         => List("queue", "errorCode")
@@ -53,6 +57,8 @@ object Rules:
     case AlertKind.ProjectLeaderless => List("project")
     case AlertKind.CircuitOpen       => List("host")
     case AlertKind.SchemaDrift       => List("handler", "field")
+    case AlertKind.NewError          => List("error")
+    case AlertKind.ErrorSpike        => List("error")
 
   /** The time limit of a duration rule, with the kind's default. */
   def limitSeconds(r: AlertRule): Long = r.seconds.getOrElse(r.kind match
@@ -63,7 +69,7 @@ object Rules:
     case _                      => 60L)
 
   /** Event rules count occurrences; the others fire while a condition holds. */
-  def counts(kind: AlertKind): Boolean = kind == AlertKind.JobFailed
+  def counts(kind: AlertKind): Boolean = kind == AlertKind.JobFailed || kind == AlertKind.NewError
 
   /** Rules about the whole cluster, evaluated by the leader of the default project. */
   def clusterWide(kind: AlertKind): Boolean =
@@ -80,6 +86,8 @@ object Rules:
       case AlertKind.ProjectLeaderless => leaderless(r, s)
       case AlertKind.CircuitOpen       => circuitOpen(r, s)
       case AlertKind.SchemaDrift       => schemaDrift(r, s)
+      case AlertKind.NewError          => newError(r, s)
+      case AlertKind.ErrorSpike        => errorSpike(r, s)
     // One signal per group: several candidates of one group (two stuck jobs grouped by
     // queue) become one, with the counts added.
     signals.groupBy(_.group).values.map { same =>
@@ -100,10 +108,12 @@ object Rules:
     val key = by.map(l => s"$l=${all.getOrElse(l, "")}").mkString(",")
     (if key.isEmpty then "all" else key, kept)
 
+  // Titles and details carry error texts: no secret from a URL goes out (Redact).
   private def signal(r: AlertRule, labels: Map[String, String], title: String, detail: String,
       count: Int = 1, jobs: List[String] = Nil): Signal =
     val (key, kept) = group(r, labels)
-    Signal(key, kept, title, detail, count, jobs)
+    Signal(key, kept, zstrawberries.engine.Redact.text(title),
+      zstrawberries.engine.Redact.text(detail), count, jobs)
 
   private def jobFailed(r: AlertRule, s: Snapshot): List[Signal] =
     val hits = s.failures.filter(f =>
@@ -271,6 +281,37 @@ object Rules:
           }
         }
       }
+
+  private def errorLabels(project: String, g: ErrorGroup): Map[String, String] =
+    Map("project" -> project, "queue" -> g.queue, "handler" -> g.handler,
+      "errorCode" -> g.errorClass, "error" -> g.id)
+
+  private def errorWanted(r: AlertRule, g: ErrorGroup): Boolean =
+    wanted(r, g.queue, g.handler) && (r.errorCodes.isEmpty || r.errorCodes.contains(g.errorClass))
+
+  // A group seen for the first time, or a resolved one that failed again (regressed).
+  private def newError(r: AlertRule, s: Snapshot): List[Signal] =
+    s.newErrors.filter((g, _) => errorWanted(r, g)).map { (g, at) =>
+      val again = g.regressedAt.contains(at)
+      val title =
+        if again then s"Error regressed in ${g.jobKind}: ${g.errorClass}"
+        else s"New error in ${g.jobKind}: ${g.errorClass}"
+      val detail = (if again then "Resolved before, failing again: " else "") +
+        s"${g.message.take(300)} (${g.count} failed attempts, ${g.jobs} jobs; last job " +
+        s"${short(g.lastJobId)})"
+      signal(r, errorLabels(s.project, g), title, detail, jobs = g.recentJobs.take(5))
+    }
+
+  // An open group with at least minFailures failed attempts in the last windowMinutes.
+  private def errorSpike(r: AlertRule, s: Snapshot): List[Signal] =
+    val from = s.now - r.windowMinutes.toLong * 60000L
+    s.errorGroups.filter((g, _) => errorWanted(r, g)).flatMap { (g, times) =>
+      val n = times.count(_ > from)
+      Option.when(n >= r.minFailures)(signal(r, errorLabels(s.project, g),
+        s"Error spike in ${g.jobKind}: ${g.errorClass} failed $n times in ${r.windowMinutes} min",
+        s"${g.message.take(300)} (limit ${r.minFailures} in ${r.windowMinutes} min; " +
+          s"${g.count} failed attempts in all)", jobs = g.recentJobs.take(5)))
+    }
 
   /** What is down in a cluster now, as keys for `downSince`. */
   def downKeys(c: ClusterOverview): Set[String] =

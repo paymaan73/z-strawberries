@@ -79,6 +79,18 @@ final class LogStore(memory: InMemoryStore, writer: BatchWriter[LogEntry], lock:
   def saveSchema(c: zstrawberries.schemas.SchemaChange): Task[Unit] =
     change(memory.saveSchema(c).orDie, SchemaChanged(c)).flatMap(_.await)
 
+  def recordFailure(f: AttemptFailure): UIO[Unit] =
+    change(memory.recordFailure(f), AttemptFailed(f)).unit
+  def failures(id: String): UIO[List[AttemptFailure]] = memory.failures(id)
+
+  def errors: UIO[zstrawberries.engine.ErrorBook] = memory.errors
+  def saveError(c: zstrawberries.engine.ErrorChange): Task[Unit] =
+    change(memory.saveError(c).orDie, ErrorChanged(c)).flatMap(_.await)
+
+  def webhooks: UIO[zstrawberries.engine.WebhookBook] = memory.webhooks
+  def saveWebhook(c: zstrawberries.engine.WebhookChange): Task[Unit] =
+    change(memory.saveWebhook(c).orDie, WebhookChanged(c)).flatMap(_.await)
+
 object LogStore:
   /** Replays the files in the data dir, then starts the batch writer. */
   def make(config: LogStoreConfig): ZIO[Scope, Throwable, LogStore] =

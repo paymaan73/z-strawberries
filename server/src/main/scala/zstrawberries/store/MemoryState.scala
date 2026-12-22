@@ -23,7 +23,12 @@ final case class MemoryState(
     circuits: zstrawberries.engine.CircuitBook = zstrawberries.engine.CircuitBook(),
     calls: Map[String, Vector[RecordedCall]] = Map.empty, // recorded outside calls, by job
     // docs/schemas.md
-    schemas: zstrawberries.schemas.SchemaState = zstrawberries.schemas.SchemaState()
+    schemas: zstrawberries.schemas.SchemaState = zstrawberries.schemas.SchemaState(),
+    // docs/errors.md: the newest failed attempts of each job, and the error groups
+    failures: Map[String, Vector[AttemptFailure]] = Map.empty,
+    errors: zstrawberries.engine.ErrorBook = zstrawberries.engine.ErrorBook(),
+    // docs/rails.md: webhook signing secrets
+    webhooks: zstrawberries.engine.WebhookBook = zstrawberries.engine.WebhookBook()
 ):
   def saveScript(script: ScriptWorker): MemoryState = copy(scripts = scripts.updated(script.name, script))
   def deleteScript(name: String): MemoryState        = copy(scripts = scripts - name)
@@ -47,7 +52,7 @@ final case class MemoryState(
   def deleteJob(id: String): MemoryState =
     val keys = indexUnique(jobs.get(id).flatMap(_.unique).map(_.key), None, id)
     copy(jobs = jobs - id, timelines = timelines - id, effects = effects - id, calls = calls - id,
-      uniques = keys)
+      failures = failures - id, uniques = keys)
 
   /** The remembered jobs with this unique key. */
   def byUniqueKey(key: String): List[Job] =
@@ -85,6 +90,30 @@ final case class MemoryState(
       val old = calls.getOrElse(c.jobId, Vector.empty)
       if old.exists(_.n == c.n) then this
       else copy(calls = calls.updated(c.jobId, (old :+ c).sortBy(_.n)))
+
+  /** A failed attempt: counted in its group (once per job in `jobs`) and kept with its job.
+    * The same attempt twice (same job, attempt and time) is ignored, so replaying is safe. */
+  def attemptFailed(f: AttemptFailure): MemoryState =
+    val old = failures.getOrElse(f.jobId, Vector.empty)
+    if old.exists(o => o.attempt == f.attempt && o.at == f.at) then this
+    else
+      val known  = jobs.contains(f.jobId)
+      val newJob =
+        if known then !old.exists(_.group == f.group)
+        else !errors.groups.get(f.group).exists(_.recentJobs.contains(f.jobId))
+      keepFailure(f).copy(errors = errors.failed(f, newJob))
+
+  /** A failed attempt kept with its job only (the newest few per job); unknown jobs are
+    * ignored. */
+  def keepFailure(f: AttemptFailure): MemoryState =
+    if !jobs.contains(f.jobId) then this
+    else
+      val old = failures.getOrElse(f.jobId, Vector.empty)
+      if old.exists(o => o.attempt == f.attempt && o.at == f.at) then this
+      else
+        val kept = (old :+ f).sortBy(x => (x.at, x.attempt))
+          .takeRight(zstrawberries.engine.ErrorBook.keepPerJob)
+        copy(failures = failures.updated(f.jobId, kept))
 
   // Retention: when too many finished jobs are remembered, forget the oldest one.
   private def rememberFinished(id: String): MemoryState =

@@ -293,7 +293,8 @@ final class Jobs(
       timeline <- store.timeline(id)
       effects  <- store.sideEffects(id)
       children <- store.children(id)
-    yield JobDetails(job, timeline, effects, children)
+      failures <- store.failures(id)
+    yield JobDetails(job, timeline, effects, children, failures)
 
   def list(queue: Option[String], status: Option[JobStatus], limit: Int): UIO[List[Job]] =
     store.list(queue, status, limit)

@@ -1526,6 +1526,48 @@ details.more .facts { margin-top: 10px; }
 .bk-summary { background: var(--surface-2); }
 .pj-badge { background: var(--accent-soft); color: var(--accent); }
 
+/* Errors: groups of failed attempts, hourly bars, backtraces (docs/errors.md) */
+.nav-badge { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; min-width: 20px;
+  height: 18px; padding: 0 6px; border-radius: var(--r-full); background: var(--bad-bg); color: var(--bad);
+  font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.nav-link.active .nav-badge { background: var(--bad); color: var(--surface); }
+@media (min-width: 901px) {
+  .shell.collapsed .nav-badge { position: absolute; top: 2px; right: 4px; min-width: 16px; height: 16px;
+    padding: 0 4px; font-size: 10px; }
+}
+.errors-card { padding: 0; overflow: hidden; }
+.errors-card .card-title-row { padding: 16px 20px 0; }
+.errors-card table, .errors-card .table-scroll table { border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+.errors-table .error-cell { min-width: 0; max-width: 520px; }
+.error-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.error-head a { color: var(--text); }
+.error-message { color: var(--text-2); font-size: 12.5px; margin-top: 2px; max-width: 520px; }
+.hour-bars { display: block; width: 100%; height: 72px; }
+.hour-bars.small { width: 96px; height: 24px; }
+.hour-bars svg { width: 100%; height: 100%; display: block; }
+.hour-bars .bar { fill: var(--bad); opacity: .75; }
+.hour-bars .bar.zero { fill: var(--border-strong); opacity: 1; }
+.error-detail .card { margin-bottom: 16px; }
+.error-detail h1 .badge { vertical-align: middle; }
+.error-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.error-fact { display: flex; flex-direction: column; gap: 2px; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r-lg); padding: 12px 14px; box-shadow: var(--shadow-sm); }
+.error-fact strong { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.error-sample, .backtrace { margin: 0 0 8px; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--r-md); font: 12.5px/1.55 var(--mono); color: var(--text); white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+.backtrace { white-space: pre; overflow-x: auto; max-height: 420px; overflow-y: auto; }
+.attempt-failures { margin-top: 8px; }
+.attempt-failure { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+  padding: 8px 12px; margin-bottom: 8px; }
+.attempt-failure summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.attempt-failure[open] summary { margin-bottom: 6px; }
+.webhook-card { margin-top: 20px; }
+.webhook-card .data-table { margin-bottom: 12px; }
+.secret-value { display: inline-block; margin: 0 8px; padding: 2px 8px; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r-sm); user-select: all; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .errors-table .error-cell { max-width: 260px; } .error-message { max-width: 260px; } }
+
 /* Busy, cluster */
 .busy-table tr.stuck-row td { background: var(--warn-bg); }
 

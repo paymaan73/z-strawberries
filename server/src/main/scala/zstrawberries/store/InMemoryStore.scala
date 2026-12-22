@@ -73,6 +73,19 @@ final class InMemoryStore(state: Ref[MemoryState]) extends JobStore:
   def saveSchema(change: zstrawberries.schemas.SchemaChange): Task[Unit] =
     state.update(s => LogEntry.applyTo(s, LogEntry.SchemaChanged(change)))
 
+  def recordFailure(f: AttemptFailure): UIO[Unit] =
+    state.update(s => LogEntry.applyTo(s, LogEntry.AttemptFailed(f)))
+  def failures(id: String): UIO[List[AttemptFailure]] =
+    state.get.map(_.failures.getOrElse(id, Vector.empty).toList)
+
+  def errors: UIO[zstrawberries.engine.ErrorBook] = state.get.map(_.errors)
+  def saveError(change: zstrawberries.engine.ErrorChange): Task[Unit] =
+    state.update(s => LogEntry.applyTo(s, LogEntry.ErrorChanged(change)))
+
+  def webhooks: UIO[zstrawberries.engine.WebhookBook] = state.get.map(_.webhooks)
+  def saveWebhook(change: zstrawberries.engine.WebhookChange): Task[Unit] =
+    state.update(s => LogEntry.applyTo(s, LogEntry.WebhookChanged(change)))
+
   def waitingSince: UIO[Map[String, (Int, Long)]] =
     state.get.map { s =>
       val out = scala.collection.mutable.HashMap.empty[String, (Int, Long)]

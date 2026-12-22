@@ -41,7 +41,9 @@ object ProjectsPage:
           )
         )
       },
-      div(cls := "pj-forms one", newProjectForm(reload))
+      div(cls := "pj-forms one", newProjectForm(reload)),
+      // Webhook signing secrets are for admins (docs/rails.md).
+      child <-- SecurityApi.isAdmin.map(admin => if admin then WebhookSecretsCard.view else emptyNode)
     )
 
   private def projectRow(name: String, info: Signal[ProjectInfo], reload: () => Unit): HtmlElement =

@@ -26,7 +26,8 @@ object PermissionsSpec extends ZIOSpecDefault:
     "circuits.host-settings", "circuits.host-settings-remove", "circuits.open",
     "circuits.close", "circuits.reset", "jobs.replay", "jobs.replay-promote", "schemas.edit",
     "schemas.import", "schemas.pin", "schemas.unpin", "schemas.settings",
-    "schemas.settings-reset")
+    "schemas.settings-reset", "errors.resolve", "errors.ignore", "errors.reopen",
+    "errors.retry")
 
   val adminActions = Set("projects.create", "projects.update", "projects.delete",
     "assistant.context.update", "keys.list", "keys.create", "keys.read", "keys.rotate",
@@ -36,7 +37,8 @@ object PermissionsSpec extends ZIOSpecDefault:
     "migrate.run", "topics.create", "topics.update", "topics.delete", "topics.subscribe",
     "topics.resubscribe", "topics.unsubscribe", "backup.download", "backup.restore",
     "console.run", "alerts.rule-create", "alerts.rule-update", "alerts.rule-delete",
-    "alerts.channel-save", "alerts.channel-delete", "alerts.channel-test")
+    "alerts.channel-save", "alerts.channel-delete", "alerts.channel-test",
+    "webhooks.secrets-list", "webhooks.secret-add", "webhooks.secret-remove")
 
   val rules = Permissions.org ++ Permissions.project
 
@@ -102,7 +104,8 @@ object PermissionsSpec extends ZIOSpecDefault:
       val missing = (Endpoints.all.map(_.route.render) ++ SecurityEndpoints.all.map(_.route.render)
         ++ AlertEndpoints.all.map(_.route.render) ++ ReplayEndpoints.all.map(_.route.render)
         ++ zstrawberries.schemas.SchemaEndpoints.all.map(_.route.render)
-        ++ zstrawberries.api.CircuitEndpoints.all.map(_.route.render))
+        ++ zstrawberries.api.CircuitEndpoints.all.map(_.route.render)
+        ++ zstrawberries.api.ErrorEndpoints.all.map(_.route.render))
         .filterNot(r => Permissions.covered(r, rules))
       assertTrue(missing.isEmpty)
     },

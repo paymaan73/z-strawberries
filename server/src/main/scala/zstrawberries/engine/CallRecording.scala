@@ -69,8 +69,10 @@ final class CallLog private (
   private def on: Boolean = tools.recordCalls && tools.clusterVersion() >= Protocol.replay
 
   /** Runs the call and keeps it with its answer (`show` turns the answer into text). */
-  def around[A](kind: String, method: String, target: String, body: String)(call: Task[A])(
+  def around[A](kind: String, method: String, rawTarget: String, body: String)(call: Task[A])(
       show: A => String): Task[A] =
+    // A URL is kept with its secrets redacted; a replay redacts the same way to match it.
+    val target = if kind == "http" then Redact.text(rawTarget) else rawTarget
     if !on then call
     else
       for
@@ -100,8 +102,8 @@ final class CallLog private (
                   }
       _        <- next match
                     case Some(seq) =>
-                      val failed = exit.causeOption.map(c => c.failureOption.map(errorOf)
-                        .getOrElse(c.prettyPrint.linesIterator.nextOption.getOrElse("died")))
+                      val failed = exit.causeOption.map(c => Redact.text(c.failureOption.map(errorOf)
+                        .getOrElse(c.prettyPrint.linesIterator.nextOption.getOrElse("died"))))
                       store.recordCall(RecordedCall(job.id, seq, n, kind, method, url, req,
                         Option.when(exit.isSuccess)(answer._1), exit.isSuccess, failed, start,
                         millis, inEffect, inUndo, c1 || c2 || answer._2, statusOf(exit)))
@@ -133,6 +135,10 @@ object CallLog:
 final class RecordingHttp(inner: HttpCalls, log: CallLog) extends HttpCalls:
   def post(url: String, body: String): Task[String] =
     log.around("http", "POST", url, body)(inner.post(url, body))(identity)
+
+  // The headers are not recorded: a replay matches by method, URL and body only.
+  override def send(url: String, body: String, headers: List[(String, String)]): Task[HttpReply] =
+    log.around("http", "POST", url, body)(inner.send(url, body, headers))(_.body)
 
 /** Database calls that are recorded. */
 final class RecordingDb(inner: AppDb, log: CallLog) extends AppDb:
